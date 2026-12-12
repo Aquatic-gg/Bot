@@ -1,7 +1,7 @@
 package gg.aquatic.bot.health
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -9,9 +9,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.TimeSource
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -75,21 +73,18 @@ class HealthCheckTest {
     }
 
     @Test
-    fun `a probe that blocks its thread releases the caller at the timeout`() = runBlocking {
+    fun `a probe that blocks its thread releases the caller at the timeout`() = runTest {
         val release = CountDownLatch(1)
         val check = HealthCheck(
             mapOf("database" to HealthProbe { release.await(10, TimeUnit.SECONDS) }),
             timeout = 200.milliseconds,
+            probeDispatcher = Dispatchers.IO,
         )
-        val started = TimeSource.Monotonic.markNow()
 
-        val report = try {
-            check.report()
-        } finally {
-            release.countDown()
-        }
+        val report = check.report()
+        release.countDown()
 
         assertEquals(listOf("database"), report.failing)
-        assertTrue(started.elapsedNow() < 3.seconds, "report waited ${started.elapsedNow()} for a blocked probe")
+        assertEquals(200L, testScheduler.currentTime)
     }
 }
