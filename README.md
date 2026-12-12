@@ -108,4 +108,4 @@ Tests are selected by the [TestImpact](https://github.com/Aquatic-gg/TestImpact)
 
 Apache License 2.0, see `LICENSE`. Copyright 2026 Aquatic.
 
-Third-party: the panel serves [htmx](https://htmx.org) 2.0.11 (`src/main/resources/panel/static/htmx.min.js`, unmodified, licence header kept) under the 0BSD licence.
+Third-party: the panel serves [htmx](https://htmx.org) 2.0.11 (`src/main/resources/panel/static/htmx.min.js`, unmodified) under the 0BSD licence.
