@@ -14,7 +14,7 @@ import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import kotlin.concurrent.thread
@@ -47,24 +47,30 @@ class BotApplication(private val config: BotConfig) {
     )
     private val lifecycle = Lifecycle(services)
 
-    /** Blocks until SIGTERM / SIGINT (exit code 0) or a failed start (exit code 1). */
+    /**
+     * Blocks until SIGTERM / SIGINT (returns 0) or a failed start (returns 1). The work runs in a child job that the
+     * shutdown hook cancels, so the cancellation never fails [runBlocking] itself.
+     */
     fun run(): Int = runBlocking {
-        val main = coroutineContext.job
+        var exitCode = 0
+        val work = launch {
+            try {
+                lifecycle.start()
+                logger.info("Bot started")
+                awaitCancellation()
+            } catch (shutdown: CancellationException) {
+                logger.info("Shutdown requested")
+            } catch (failure: Exception) {
+                logger.error("Startup failed", failure)
+                exitCode = 1
+            }
+        }
         thread(start = false, name = "bot-shutdown") {
-            main.cancel()
+            work.cancel()
             runBlocking { lifecycle.stop() }
         }.also { Runtime.getRuntime().addShutdownHook(it) }
 
-        try {
-            lifecycle.start()
-            logger.info("Bot started")
-            awaitCancellation()
-        } catch (shutdown: CancellationException) {
-            logger.info("Shutdown requested")
-            0
-        } catch (failure: Exception) {
-            logger.error("Startup failed", failure)
-            1
-        }
+        work.join()
+        exitCode
     }
 }
