@@ -1,6 +1,10 @@
 package gg.aquatic.bot.app
 
 import gg.aquatic.bot.config.BotConfig
+import gg.aquatic.bot.health.HealthCheck
+import gg.aquatic.bot.http.HealthRoutes
+import gg.aquatic.bot.http.HttpRoutes
+import gg.aquatic.bot.http.HttpServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.job
@@ -15,7 +19,12 @@ import kotlin.concurrent.thread
 class BotApplication(private val config: BotConfig) {
     private val logger = LoggerFactory.getLogger(BotApplication::class.java)
 
-    private val services: List<Service> = emptyList()
+    private val healthCheck = HealthCheck(emptyMap())
+    private val routes: List<HttpRoutes> = listOf(HealthRoutes(healthCheck))
+
+    private val services: List<Service> = listOf(
+        HttpServer(config.httpHost, config.httpPort, routes),
+    )
     private val lifecycle = Lifecycle(services)
 
     /** Blocks until SIGTERM / SIGINT (exit code 0) or a failed start (exit code 1). */
