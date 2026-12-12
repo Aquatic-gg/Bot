@@ -5,6 +5,7 @@ import gg.aquatic.bot.health.HealthCheck
 import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
+import gg.aquatic.bot.persistence.Database
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.job
@@ -19,10 +20,12 @@ import kotlin.concurrent.thread
 class BotApplication(private val config: BotConfig) {
     private val logger = LoggerFactory.getLogger(BotApplication::class.java)
 
-    private val healthCheck = HealthCheck(emptyMap())
+    private val database = Database(config)
+    private val healthCheck = HealthCheck(mapOf("database" to database.probe))
     private val routes: List<HttpRoutes> = listOf(HealthRoutes(healthCheck))
 
     private val services: List<Service> = listOf(
+        database,
         HttpServer(config.httpHost, config.httpPort, routes),
     )
     private val lifecycle = Lifecycle(services)
