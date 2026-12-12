@@ -10,6 +10,7 @@ object EnvConfig {
     const val HTTP_PORT = "HTTP_PORT"
     const val DATABASE_POOL_SIZE = "DATABASE_POOL_SIZE"
     const val DATABASE_SOCKET_TIMEOUT_SECONDS = "DATABASE_SOCKET_TIMEOUT_SECONDS"
+    const val LOG_LEVEL = "LOG_LEVEL"
 
     private const val JDBC_PREFIX = "jdbc:postgresql://"
     private val CREDENTIAL_PARAMETERS = listOf("user", "password", "sslpassword")
@@ -40,6 +41,14 @@ object EnvConfig {
             return value
         }
 
+        fun logLevel(): LogLevel {
+            val raw = env[LOG_LEVEL]?.trim()
+            if (raw.isNullOrEmpty()) return LogLevel.DEFAULT
+            return LogLevel.parse(raw) ?: LogLevel.DEFAULT.also {
+                problems += "$LOG_LEVEL must be one of ${LogLevel.entries.joinToString(", ")}"
+            }
+        }
+
         val token = required(DISCORD_TOKEN)
         val guildRaw = required(DISCORD_GUILD_ID)
         val guildId = guildRaw?.toLongOrNull()?.takeIf { it > 0 }
@@ -54,6 +63,7 @@ object EnvConfig {
         val port = number(HTTP_PORT, 8080, PORTS)
         val poolSize = number(DATABASE_POOL_SIZE, 5, POOL_SIZES)
         val socketTimeout = number(DATABASE_SOCKET_TIMEOUT_SECONDS, BotConfig.DEFAULT_SOCKET_TIMEOUT_SECONDS, SOCKET_TIMEOUTS)
+        val logLevel = logLevel()
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
@@ -66,6 +76,7 @@ object EnvConfig {
             httpPort = port,
             poolSize = poolSize,
             databaseSocketTimeoutSeconds = socketTimeout,
+            logLevel = logLevel,
         )
     }
 

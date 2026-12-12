@@ -3,6 +3,7 @@ package gg.aquatic.bot
 import gg.aquatic.bot.app.BotApplication
 import gg.aquatic.bot.config.ConfigException
 import gg.aquatic.bot.config.EnvConfig
+import gg.aquatic.bot.logging.Logging
 import kotlin.system.exitProcess
 
 private const val EXIT_BAD_CONFIG = 2
@@ -15,6 +16,7 @@ fun main() {
         exitProcess(EXIT_BAD_CONFIG)
     }
 
+    Logging.apply(config.logLevel)
     val code = BotApplication(config).run()
     if (code != 0) exitProcess(code)
 }

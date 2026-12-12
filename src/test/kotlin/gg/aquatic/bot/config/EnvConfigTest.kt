@@ -124,6 +124,28 @@ class EnvConfigTest {
     }
 
     @Test
+    fun `an empty or blank LOG_LEVEL falls back to the default`() {
+        for (raw in listOf("", "   ")) {
+            assertEquals(LogLevel.INFO, EnvConfig.load(valid + ("LOG_LEVEL" to raw)).logLevel, "[$raw]")
+        }
+        assertEquals(LogLevel.INFO, EnvConfig.load(valid).logLevel)
+    }
+
+    @Test
+    fun `LOG_LEVEL accepts a level in any case`() {
+        assertEquals(LogLevel.DEBUG, EnvConfig.load(valid + ("LOG_LEVEL" to "debug")).logLevel)
+        assertEquals(LogLevel.WARN, EnvConfig.load(valid + ("LOG_LEVEL" to " Warn ")).logLevel)
+    }
+
+    @Test
+    fun `an invalid LOG_LEVEL fails the start naming the variable and the choices`() {
+        val problem = problems(valid + ("LOG_LEVEL" to "verbose-sentinel-6")).single()
+
+        assertTrue(problem.startsWith("LOG_LEVEL must be one of TRACE, DEBUG, INFO, WARN, ERROR"), problem)
+        assertFalse("verbose-sentinel-6" in problem)
+    }
+
+    @Test
     fun `toString redacts the token and the password`() {
         val text = EnvConfig.load(valid).toString()
 

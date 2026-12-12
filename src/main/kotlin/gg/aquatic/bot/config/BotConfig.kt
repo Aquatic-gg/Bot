@@ -10,6 +10,7 @@ data class BotConfig(
     val httpPort: Int = 8080,
     val poolSize: Int = 5,
     val databaseSocketTimeoutSeconds: Int = DEFAULT_SOCKET_TIMEOUT_SECONDS,
+    val logLevel: LogLevel = LogLevel.DEFAULT,
 ) {
     companion object {
         const val DEFAULT_SOCKET_TIMEOUT_SECONDS = 30
@@ -17,5 +18,5 @@ data class BotConfig(
 
     override fun toString(): String =
         "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, " +
-            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, discordToken=<redacted>, databasePassword=<redacted>)"
+            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, discordToken=<redacted>, databasePassword=<redacted>)"
 }
