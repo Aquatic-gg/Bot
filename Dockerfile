@@ -11,7 +11,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew installDist --no-daemon
 FROM eclipse-temurin:25-jre
 RUN useradd --system --uid 10001 --no-create-home bot
 WORKDIR /app
-COPY --from=build --chown=bot:bot /src/build/install/bot /app
+COPY --from=build /src/build/install/bot /app
 USER bot
 
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
