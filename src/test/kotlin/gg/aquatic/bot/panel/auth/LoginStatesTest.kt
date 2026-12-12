@@ -43,6 +43,20 @@ class LoginStatesTest {
     }
 
     @Test
+    fun `a sweep drops only the expired states and counts them`() {
+        val old = assertNotNull(states.create("/panel/old"))
+        clock.advance(Duration.ofMinutes(6))
+        val young = assertNotNull(states.create("/panel/young"))
+        clock.advance(Duration.ofMinutes(5))
+
+        assertEquals(1, states.sweep())
+
+        assertEquals(1, states.size())
+        assertNull(states.consume(old))
+        assertEquals("/panel/young", states.consume(young))
+    }
+
+    @Test
     fun `a full store refuses new states until some expire or are used`() {
         val small = LoginStates(clock, capacity = 2)
         val first = assertNotNull(small.create("/panel"))

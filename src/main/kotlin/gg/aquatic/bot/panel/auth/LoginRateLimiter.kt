@@ -64,7 +64,7 @@ class LoginRateLimiter(
 
     companion object {
         const val PER_KEY_LIMIT = 10
-        const val GLOBAL_LIMIT = 60
+        const val GLOBAL_LIMIT = 300
         const val MAX_KEYS = 10_000
         const val WINDOW_MILLIS = 60_000L
     }

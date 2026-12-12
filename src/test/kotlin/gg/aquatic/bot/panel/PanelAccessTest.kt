@@ -1,5 +1,9 @@
 package gg.aquatic.bot.panel
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.panel.PanelTestKit.Companion.ADMIN_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.OUTSIDER_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.STAFF_ROLE
@@ -16,6 +20,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import kotlinx.html.p
+import org.slf4j.LoggerFactory
+import java.nio.channels.ClosedChannelException
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -207,6 +213,50 @@ class PanelAccessTest {
         assertEquals(callsAfterFirst + 1, kit.directoryCalls.get())
         assertEquals(HttpStatusCode.OK, third.status)
         assertTrue(kit.audit.of(PanelAuditAction.SESSION_ENDED).isEmpty())
+    }
+
+    @Test
+    fun `logout works during a discord outage and the old cookie is dead afterwards`() = testApplication {
+        val client = kit.start(this)
+        val session = kit.loggedIn()
+        kit.members[STAFF_USER] = MemberRoles.Unavailable
+        kit.clock.advance(Duration.ofMinutes(6))
+
+        val callsBefore = kit.directoryCalls.get()
+        val response = kit.post(client, "/panel/logout", session)
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("/panel/login", response.headers["HX-Redirect"])
+        assertEquals(callsBefore, kit.directoryCalls.get(), "logout does not ask Discord")
+        assertEquals(HttpStatusCode.Found, kit.get(client, "/panel", sessionCookie(session.cookie)).status)
+        assertEquals(1, kit.audit.of(PanelAuditAction.LOGOUT).size)
+    }
+
+    @Test
+    fun `a client that disconnects mid-response is not an error`() = testApplication {
+        val dropping = PanelTestKit { _, _ ->
+            listOf(
+                PanelScreen {
+                    page("/gone", Permission.DASHBOARD_VIEW) { throw ClosedChannelException() }
+                    page("/boom", Permission.DASHBOARD_VIEW) { error("real failure") }
+                },
+            )
+        }
+        val client = dropping.start(this)
+        val session = dropping.loggedIn()
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        val panelLogger = LoggerFactory.getLogger("gg.aquatic.bot.panel.web.PanelErrors") as Logger
+        panelLogger.addAppender(appender)
+        try {
+            val gone = runCatching { dropping.get(client, "/panel/gone", sessionCookie(session.cookie)) }
+            assertTrue(appender.list.none { it.level == Level.ERROR }, "a disconnect is not logged as an error")
+            assertFalse("incident id" in gone.getOrNull()?.bodyAsText().orEmpty(), "the panel error page is not sent")
+
+            dropping.get(client, "/panel/boom", sessionCookie(session.cookie))
+            assertEquals(1, appender.list.count { it.level == Level.ERROR })
+        } finally {
+            panelLogger.detachAppender(appender)
+        }
     }
 
     @Test

@@ -38,12 +38,12 @@ class LoginRateLimiterTest {
     }
 
     @Test
-    fun `the 61st request across 61 keys is denied`() {
+    fun `the 301st request across 301 keys is denied`() {
         val limiter = LoginRateLimiter(clock)
 
-        val results = (1..61).map { limiter.allow("key-$it") }
+        val results = (1..301).map { limiter.allow("key-$it") }
 
-        assertEquals(List(60) { true } + false, results)
+        assertEquals(List(300) { true } + false, results)
     }
 
     @Test

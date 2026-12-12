@@ -41,14 +41,14 @@ class PanelSessionGate(
 ) : SessionGate {
     private val unavailableAt = ConcurrentHashMap<String, Instant>()
 
-    override suspend fun resolve(call: ApplicationCall): StaffSession? {
+    override suspend fun resolve(call: ApplicationCall, recheckRoles: Boolean): StaffSession? {
         val cookie = PanelCookies.read(call, PanelCookies.SESSION)
         val session = cookie?.let(store::resolve)
         if (cookie == null || session == null) {
             unauthenticated(call)
             return null
         }
-        if (Duration.between(session.rolesCheckedAt, clock.instant()) < recheckAfter) return session
+        if (!recheckRoles || Duration.between(session.rolesCheckedAt, clock.instant()) < recheckAfter) return session
         return recheck(call, cookie, session)
     }
 

@@ -36,18 +36,21 @@ class PanelRouting internal constructor(
 
     fun page(path: String, permission: Permission, handler: suspend StaffCall.() -> Unit) {
         claim(HttpMethod.Get, path)
-        route.get(path) { process(call, permission, state = false, audited = false, handler) }
+        route.get(path) { process(call, permission, state = false, audited = false, recheckRoles = true, handler) }
     }
 
     fun action(path: String, permission: Permission, handler: suspend StaffCall.() -> Unit) {
         claim(HttpMethod.Post, path)
-        route.post(path) { process(call, permission, state = true, audited = true, handler) }
+        route.post(path) { process(call, permission, state = true, audited = true, recheckRoles = true, handler) }
     }
 
-    /** POST that needs a session and the CSRF check but no permission (logout); the handler records its own audit event. */
+    /**
+     * POST that needs a session and the CSRF check but no permission and no role re-check (logout, which must work
+     * while Discord is down); the handler records its own audit event.
+     */
     internal fun sessionAction(path: String, handler: suspend StaffCall.() -> Unit) {
         claim(HttpMethod.Post, path)
-        route.post(path) { process(call, null, state = true, audited = false, handler) }
+        route.post(path) { process(call, null, state = true, audited = false, recheckRoles = false, handler) }
     }
 
     private fun claim(method: HttpMethod, path: String) {
@@ -59,9 +62,10 @@ class PanelRouting internal constructor(
         permission: Permission?,
         state: Boolean,
         audited: Boolean,
+        recheckRoles: Boolean,
         handler: suspend StaffCall.() -> Unit,
     ) {
-        val staff = gate.resolve(call) ?: return
+        val staff = gate.resolve(call, recheckRoles) ?: return
         val path = call.request.path()
         if (state && !passesCsrf(call, staff)) {
             auditor.record(PanelAuditAction.CSRF_REJECTED, PanelAuditOutcome.DENIED, path, staff)

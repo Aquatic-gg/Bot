@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
@@ -59,7 +60,13 @@ class DiscordService(
     suspend fun memberRoles(userId: Long): MemberRoles {
         val guild = jda?.getGuildById(guildId) ?: return MemberRoles.Unavailable
         return try {
-            val member = guild.retrieveMemberById(userId).useCache(false).await()
+            val member = withTimeoutOrNull(ROLE_LOOKUP_TIMEOUT) {
+                guild.retrieveMemberById(userId).useCache(false).await()
+            }
+            if (member == null) {
+                logger.warn("Reading the roles of user {} timed out after {}", userId, ROLE_LOOKUP_TIMEOUT)
+                return MemberRoles.Unavailable
+            }
             MemberRoles.Member(member.roles.map { it.idLong }.toSet())
         } catch (failure: CancellationException) {
             throw failure
@@ -122,6 +129,7 @@ class DiscordService(
 
     private companion object {
         const val GRACEFUL_SECONDS = 3L
+        val ROLE_LOOKUP_TIMEOUT: KotlinDuration = 10.seconds
 
         // JDA 6 has no GUILDS constant: JDABuilder always ORs the GUILDS bit into the identify payload, so an empty
         // collection still receives GUILD_CREATE and fills the guild cache. Nothing privileged is requested.

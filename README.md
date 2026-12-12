@@ -29,7 +29,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DISCORD_CLIENT_ID` | with the panel | OAuth2 client id of the Discord application |
 | `DISCORD_CLIENT_SECRET` | with the panel | OAuth2 client secret of the Discord application |
 | `PANEL_ROLE_PERMISSIONS` | with the panel | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys below |
-| `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy sets `X-Forwarded-For`, default `false`; used only to tell visitors apart for the login rate limit |
+| `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; used only to tell visitors apart for the login rate limit |
 
 The four panel variables work as a group: none set means no panel, a partly set group stops the start naming the missing variables.
 
@@ -46,15 +46,15 @@ A server-rendered web panel under `/panel` for staff, off unless the panel varia
 
 1. In the Discord developer portal create (or reuse) an application and add the redirect URI `<PANEL_BASE_URL>/panel/auth/callback`. Put its client id and secret into `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. The login asks for the `identify` scope only; Discord shows a consent screen on the first login.
 2. Set `PANEL_ROLE_PERMISSIONS`, for example `111111111111111111:dashboard.view;222222222222222222:*`. Permission keys: `dashboard.view` (the dashboard) and `sessions.manage` (list and end panel sessions). A member holding no listed role cannot sign in; the bot learns roles by asking Discord, so no privileged intent is needed.
-3. Terminate TLS at a reverse proxy and point it at `HTTP_PORT`. Session cookies are `Secure`, so the panel needs https (except on `localhost`). Set `PANEL_TRUST_PROXY=true` only when the proxy overwrites `X-Forwarded-For`.
+3. Terminate TLS at a reverse proxy and point it at `HTTP_PORT`. Session cookies are `Secure`, so the panel needs https (except on `localhost`). Set `PANEL_TRUST_PROXY=true` only when the proxy puts the client address into `X-Forwarded-For` (the last entry is used). `PANEL_BASE_URL` is lowercased and its default port (443 for https, 80 for http) dropped, so it matches the `Origin` browsers send.
 
 Security model:
 
 - Login uses OAuth2 with a single-use `state` bound to the browser by a cookie; the post-login redirect only goes to a `/panel` path.
-- Sessions live in memory (a restart logs everyone out): random 256-bit cookie (`__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`), 30 minutes idle, 8 hours absolute, at most 5 per user. Roles are re-checked every 5 minutes, so leaving the guild or losing a role ends the session; while Discord cannot answer, the panel answers 503 instead of trusting the session, and retries at most every 15 seconds per session.
-- Every state-changing request needs the session's CSRF token and a matching `Origin`. Every route names the permission it needs.
+- Sessions live in memory (a restart logs everyone out): random 256-bit cookie (`__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`), 30 minutes idle, 8 hours absolute, at most 5 per user. Roles are re-checked every 5 minutes, so leaving the guild ends the session, losing a role removes that role's permissions, and losing every mapped staff role ends the session; a role lookup that takes longer than 10 seconds counts as Discord not answering. While Discord cannot answer, the panel answers 503 instead of trusting the session, and retries at most every 15 seconds per session; logout still works then.
+- Every state-changing request needs the session's CSRF token, and its `Origin` must match the base URL whenever the browser sends one. Every route names the permission it needs.
 - Responses carry a strict content security policy (no inline script or style), `nosniff`, `no-referrer`, `no-store`, and HSTS when the base URL is https. Error pages show only an incident id.
-- Login and callback are limited to 10 requests per minute per client each, and 60 per minute in total.
+- Login and callback are limited to 10 requests per minute per client each, and 300 per minute in total.
 - Every login, denied login, logout, denied permission, rejected CSRF check, ended session and state-changing action goes through the `PanelAuditTrail` interface with the actor, roles, action, outcome and path, never a token. The default implementation writes one log line each; `BotApplication` passes it to `Panel`, and the audit log feature (BOT-7) plugs in there.
 
 ## Layout
@@ -75,7 +75,7 @@ src/main/resources/db/migration   SQL migrations
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, HTTP, Discord, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
+Services start in order (database, panel, HTTP, Discord, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
 
 ## Extending
 

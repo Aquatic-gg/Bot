@@ -49,7 +49,11 @@ object PanelEnvConfig {
             problems += "$PANEL_BASE_URL $problem"
             return null
         }
-        return URI(raw).let { "${it.scheme.lowercase()}://${it.rawAuthority}" }
+        val uri = URI(raw)
+        val scheme = uri.scheme.lowercase()
+        val defaultPort = if (scheme == "https") 443 else 80
+        val port = uri.port.takeIf { it != -1 && it != defaultPort }
+        return "$scheme://${uri.host.lowercase()}${port?.let { ":$it" }.orEmpty()}"
     }
 
     private fun baseUrlProblem(raw: String): String? {

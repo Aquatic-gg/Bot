@@ -51,7 +51,7 @@ class Panel(
         screens = screens,
     )
 
-    val sweepJob: ScheduledJob = SessionSweepJob(store)
+    val sweepJob: ScheduledJob = SessionSweepJob(store, states)
 
     override suspend fun start() = Unit
 

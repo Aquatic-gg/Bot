@@ -37,9 +37,14 @@ class LoginStates(
         return entry.next.takeIf { clock.instant().isBefore(entry.expiresAt) }
     }
 
-    fun sweep() {
+    /** Drops the expired states and returns how many there were. */
+    fun sweep(): Int {
+        val before = pending.size
         prune(clock.instant())
+        return before - pending.size
     }
+
+    fun size(): Int = pending.size
 
     fun clear() {
         pending.clear()

@@ -115,6 +115,23 @@ class PanelEnvConfigTest {
     }
 
     @Test
+    fun `base url is normalised to what a browser sends as Origin`() {
+        val cases = mapOf(
+            "https://Panel.Example" to "https://panel.example",
+            "HTTPS://PANEL.EXAMPLE:443/" to "https://panel.example",
+            "https://panel.example:8443" to "https://panel.example:8443",
+            "http://LOCALHOST:80" to "http://localhost",
+            "http://localhost:8080" to "http://localhost:8080",
+            "http://[::1]:9000" to "http://[::1]:9000",
+        )
+        for ((raw, origin) in cases) {
+            val config = assertNotNull(EnvConfig.load(valid + ("PANEL_BASE_URL" to raw)).panel, raw)
+
+            assertEquals(origin, config.origin, raw)
+        }
+    }
+
+    @Test
     fun `client id and secret are validated`() {
         for (id in listOf("abc", "0", "-3")) {
             assertEquals(listOf("DISCORD_CLIENT_ID"), problems(valid + ("DISCORD_CLIENT_ID" to id)).map { it.substringBefore(' ') }, id)
