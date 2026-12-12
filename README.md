@@ -17,7 +17,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | --- | --- | --- |
 | `DISCORD_TOKEN` | yes | Bot token from the Discord developer portal |
 | `DISCORD_GUILD_ID` | yes | The community guild; commands are registered for it only |
-| `DATABASE_URL` | yes | `jdbc:postgresql://host:port/database`, without credentials in the URL |
+| `DATABASE_URL` | yes | `jdbc:postgresql://host:port/database`, without credentials and without `socketTimeout` in the URL (use `DATABASE_SOCKET_TIMEOUT_SECONDS`) |
 | `DATABASE_USER` | yes | Database user |
 | `DATABASE_PASSWORD` | yes | Database password |
 | `HTTP_HOST` | no | Bind address of the HTTP server, default `0.0.0.0` |
