@@ -20,6 +20,18 @@ class AuditScope internal constructor(
 
     private var staffSubject: Long? = null
 
+    private val commitHooks = mutableListOf<suspend () -> Unit>()
+
+    /** Runs [action] once the transaction has committed; a rolled-back write never runs it. */
+    fun afterCommit(action: suspend () -> Unit) {
+        commitHooks += action
+    }
+
+    internal fun commitActions(): List<suspend () -> Unit> = commitHooks.toList()
+
+    /** How a snapshot names a person: the subject id, which stays valid after the Discord id is erased. */
+    fun pseudonym(discordUserId: Long): String = "subject:${subjectOf(discordUserId)}"
+
     /** [affected] is a Discord user id; it is stored as a pseudonymous subject, created on first use. */
     fun record(
         action: AuditAction,
