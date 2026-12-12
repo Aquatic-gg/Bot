@@ -22,6 +22,8 @@ import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Resolves the session cookie of a call and re-asks Discord for the member's roles once [recheckAfter] has passed
@@ -35,7 +37,9 @@ class PanelSessionGate(
     private val auditor: PanelAuditor,
     private val clock: Clock,
     private val recheckAfter: Duration = ROLE_RECHECK,
+    private val unavailableRetry: Duration = UNAVAILABLE_RETRY,
 ) : SessionGate {
+    private val unavailableAt = ConcurrentHashMap<String, Instant>()
 
     override suspend fun resolve(call: ApplicationCall): StaffSession? {
         val cookie = PanelCookies.read(call, PanelCookies.SESSION)
@@ -48,18 +52,39 @@ class PanelSessionGate(
         return recheck(call, cookie, session)
     }
 
-    private suspend fun recheck(call: ApplicationCall, cookie: String, session: StaffSession): StaffSession? =
-        when (val roles = directory.roles(session.userId)) {
+    private suspend fun recheck(call: ApplicationCall, cookie: String, session: StaffSession): StaffSession? {
+        if (waitingAfterOutage(session.handle)) {
+            Pages.serviceUnavailable(call)
+            return null
+        }
+        return when (val roles = directory.roles(session.userId)) {
             is MemberRoles.Member -> {
+                unavailableAt.remove(session.handle)
                 val granted = permissions.permissionsFor(roles.roleIds)
                 if (granted.isEmpty()) end(call, cookie, session) else renew(call, cookie, roles.roleIds, granted)
             }
-            MemberRoles.NotMember -> end(call, cookie, session)
+            MemberRoles.NotMember -> {
+                unavailableAt.remove(session.handle)
+                end(call, cookie, session)
+            }
             MemberRoles.Unavailable -> {
+                markOutage(session.handle)
                 Pages.serviceUnavailable(call)
                 null
             }
         }
+    }
+
+    private fun waitingAfterOutage(handle: String): Boolean {
+        val failedAt = unavailableAt[handle] ?: return false
+        return Duration.between(failedAt, clock.instant()) < unavailableRetry
+    }
+
+    private fun markOutage(handle: String) {
+        val now = clock.instant()
+        if (unavailableAt.size >= MAX_TRACKED) unavailableAt.values.removeIf { Duration.between(it, now) >= unavailableRetry }
+        if (unavailableAt.size < MAX_TRACKED) unavailableAt[handle] = now
+    }
 
     private suspend fun renew(call: ApplicationCall, cookie: String, roleIds: Set<Long>, granted: Set<Permission>): StaffSession? {
         val checkedAt = clock.instant()
@@ -90,5 +115,7 @@ class PanelSessionGate(
 
     companion object {
         val ROLE_RECHECK: Duration = Duration.ofMinutes(5)
+        val UNAVAILABLE_RETRY: Duration = Duration.ofSeconds(15)
+        private const val MAX_TRACKED = 2000
     }
 }

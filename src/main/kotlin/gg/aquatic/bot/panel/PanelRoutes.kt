@@ -78,7 +78,7 @@ class PanelRoutes(
             call.respondRedirect(RedirectTarget.DEFAULT)
             return
         }
-        if (!limiter.allow(ClientAddress.of(call, config.trustProxy))) {
+        if (!limiter.allow("login:" + ClientAddress.of(call, config.trustProxy))) {
             Pages.tooManyRequests(call)
             return
         }
@@ -92,7 +92,7 @@ class PanelRoutes(
     }
 
     private suspend fun callback(call: ApplicationCall) {
-        if (!limiter.allow(ClientAddress.of(call, config.trustProxy))) {
+        if (!limiter.allow("callback:" + ClientAddress.of(call, config.trustProxy))) {
             Pages.tooManyRequests(call)
             return
         }

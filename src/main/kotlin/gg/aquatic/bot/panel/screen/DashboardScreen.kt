@@ -10,9 +10,11 @@ class DashboardScreen : PanelScreen {
     override val navigation = listOf(NavEntry("Dashboard", "/panel", Permission.DASHBOARD_VIEW))
 
     override fun PanelRouting.install() {
-        page("/", Permission.DASHBOARD_VIEW) {
-            respondPage("Dashboard") {
-                p { +"Signed in as Discord user ${staff.userId}." }
+        for (path in listOf("", "/")) {
+            page(path, Permission.DASHBOARD_VIEW) {
+                respondPage("Dashboard") {
+                    p { +"Signed in as Discord user ${staff.userId}." }
+                }
             }
         }
     }
