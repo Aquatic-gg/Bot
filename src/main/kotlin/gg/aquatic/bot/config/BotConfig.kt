@@ -10,8 +10,9 @@ data class BotConfig(
     val httpPort: Int = 8080,
     val poolSize: Int = 5,
     val logLevel: LogLevel = LogLevel.DEFAULT,
+    val panel: PanelConfig? = null,
 ) {
     override fun toString(): String =
         "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, " +
-            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, logLevel=$logLevel, discordToken=<redacted>, databasePassword=<redacted>)"
+            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, logLevel=$logLevel, panel=$panel, discordToken=<redacted>, databasePassword=<redacted>)"
 }

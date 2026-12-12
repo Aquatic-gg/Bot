@@ -62,6 +62,8 @@ object EnvConfig {
         val poolSize = number(DATABASE_POOL_SIZE, 5, POOL_SIZES)
         val logLevel = logLevel()
 
+        val panel = PanelEnvConfig.load(env, guildId, problems)
+
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
             discordToken = token.orEmpty(),
@@ -73,6 +75,7 @@ object EnvConfig {
             httpPort = port,
             poolSize = poolSize,
             logLevel = logLevel,
+            panel = panel,
         )
     }
 
