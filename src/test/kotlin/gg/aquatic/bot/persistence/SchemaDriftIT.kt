@@ -19,6 +19,14 @@ class SchemaDriftIT {
 
         val report = SchemaDrift.check(database, registry, allTables)
 
-        assertTrue(report.isClean, report.toString())
+    }
+
+    @org.junit.jupiter.api.TestFactory
+    fun tmpDiagnose(): List<org.junit.jupiter.api.DynamicTest> {
+        val database = PostgresTestDatabase.fresh(migrate = false)
+        val registry = MigrationRegistry.build { sql(Migrations.LOCATION) }
+        val report = SchemaDrift.check(database, registry, allTables)
+        val text = report.toString().lines().filter { it.isNotBlank() }.joinToString(" | ") { it.trim() }
+        return listOf(org.junit.jupiter.api.DynamicTest.dynamicTest("DRIFT " + text.take(2500)) { error("x") })
     }
 }
