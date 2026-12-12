@@ -6,14 +6,14 @@ CREATE TABLE subjects (
 
 CREATE TABLE audit_log (
     id               BIGSERIAL PRIMARY KEY,
-    occurred_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    occurred_at      TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
     actor_kind       VARCHAR(8)   NOT NULL,
-    actor_subject    BIGINT       REFERENCES subjects (id),
+    actor_subject    BIGINT       CONSTRAINT fk_audit_log_actor_subject__id REFERENCES subjects (id),
     actor_source     VARCHAR(40),
     action           VARCHAR(80)  NOT NULL,
     target_kind      VARCHAR(16)  NOT NULL,
     target_id        BIGINT       NOT NULL,
-    affected_subject BIGINT       REFERENCES subjects (id),
+    affected_subject BIGINT       CONSTRAINT fk_audit_log_affected_subject__id REFERENCES subjects (id),
     reason           VARCHAR(500) NOT NULL,
     before_state     TEXT,
     after_state      TEXT,
