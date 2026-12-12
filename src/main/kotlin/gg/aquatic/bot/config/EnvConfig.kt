@@ -11,12 +11,14 @@ object EnvConfig {
     const val DATABASE_POOL_SIZE = "DATABASE_POOL_SIZE"
     const val DATABASE_SOCKET_TIMEOUT_SECONDS = "DATABASE_SOCKET_TIMEOUT_SECONDS"
     const val LOG_LEVEL = "LOG_LEVEL"
+    const val AUDIT_RETENTION_DAYS = "AUDIT_RETENTION_DAYS"
 
     private const val JDBC_PREFIX = "jdbc:postgresql://"
     private val CREDENTIAL_PARAMETERS = listOf("user", "password", "sslpassword")
     private val PORTS = 1..65535
     private val POOL_SIZES = 1..50
     private val SOCKET_TIMEOUTS = 1..3600
+    private val RETENTION_DAYS = 30..3650
 
     fun load(env: Map<String, String>): BotConfig {
         val problems = mutableListOf<String>()
@@ -30,16 +32,18 @@ object EnvConfig {
             return value
         }
 
-        fun number(name: String, default: Int, range: IntRange): Int {
+        fun optionalNumber(name: String, range: IntRange): Int? {
             val raw = env[name]?.trim()
-            if (raw.isNullOrEmpty()) return default
+            if (raw.isNullOrEmpty()) return null
             val value = raw.toIntOrNull()
             if (value == null || value !in range) {
                 problems += "$name must be a whole number from ${range.first} to ${range.last}"
-                return default
+                return null
             }
             return value
         }
+
+        fun number(name: String, default: Int, range: IntRange): Int = optionalNumber(name, range) ?: default
 
         fun logLevel(): LogLevel {
             val raw = env[LOG_LEVEL]?.trim()
@@ -63,6 +67,7 @@ object EnvConfig {
         val port = number(HTTP_PORT, 8080, PORTS)
         val poolSize = number(DATABASE_POOL_SIZE, 5, POOL_SIZES)
         val socketTimeout = number(DATABASE_SOCKET_TIMEOUT_SECONDS, BotConfig.DEFAULT_SOCKET_TIMEOUT_SECONDS, SOCKET_TIMEOUTS)
+        val auditRetentionDays = optionalNumber(AUDIT_RETENTION_DAYS, RETENTION_DAYS)
         val logLevel = logLevel()
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
@@ -77,6 +82,7 @@ object EnvConfig {
             poolSize = poolSize,
             databaseSocketTimeoutSeconds = socketTimeout,
             logLevel = logLevel,
+            auditRetentionDays = auditRetentionDays,
         )
     }
 

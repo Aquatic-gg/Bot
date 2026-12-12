@@ -25,6 +25,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DATABASE_POOL_SIZE` | no | Connection pool size 1 to 50, default `5` |
 | `DATABASE_SOCKET_TIMEOUT_SECONDS` | no | Seconds a database connection may wait for the server before the call fails (pgjdbc `socketTimeout`), 1 to 3600, default `30`; a statement that legitimately runs longer, such as a large migration, needs a higher value |
 | `LOG_LEVEL` | no | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` (case-insensitive), default `INFO`; empty means the default, anything else stops the start |
+| `AUDIT_RETENTION_DAYS` | no | Days to keep audit entries, 30 to 3650; empty keeps them forever (the default), anything else stops the start |
 
 The bot requests no privileged gateway intent (JDA always adds the unprivileged `GUILDS` one). A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
 
@@ -32,6 +33,14 @@ The bot requests no privileged gateway intent (JDA always adds the unprivileged 
 
 - `GET /health/live` answers 200 while the process runs.
 - `GET /health/ready` answers 200 when the database and the Discord gateway are healthy, otherwise 503 with the names of the failing probes. The container healthcheck uses it.
+
+## Audit
+
+Every staff-initiated or system change is recorded in the `audit_log` table in the same transaction as the change (`AuditedTransactions.write`); a write that records no entry is rolled back. Staff with the Manage Server permission query it with `/audit product id:`, `/audit license id:` and `/audit user user:` (private answer, newest entries, oldest first, with the count of older ones not shown).
+
+- **Append-only**: a database trigger refuses `UPDATE` and `TRUNCATE`, and `DELETE` outside the retention function. The bot has no code path that changes or removes an entry. The database owner can still disable triggers, so the guarantee holds against the bot, not against the operator.
+- **Retention**: with `AUDIT_RETENTION_DAYS` set, a daily job calls `audit_log_purge(days)`, the only way to delete entries; it removes whole entries older than the horizon and refuses less than 30 days. Unset, nothing is scheduled and entries are kept forever.
+- **Personal data**: people appear as a pseudonymous subject id; the Discord id lives only in the `subjects` table, so erasing a person means clearing that one column and the history stays intact (the actor then shows as `erased`). Snapshots never hold a Discord id. The reason text is free text kept immutably: staff must not put personal data in it.
 
 ## Layout
 
@@ -41,7 +50,8 @@ src/main/kotlin/gg/aquatic/bot
   app/               BotApplication (composition root), Lifecycle, Service
   config/            environment to BotConfig, validation
   discord/           DiscordService: login, guild command sync, gateway probe
-  command/           SlashCommand, CommandRegistry, HealthCommand
+  command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
+  audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   http/              HttpServer, HttpRoutes, HealthRoutes
   health/            HealthCheck and its probes
   persistence/       Database (Hikari + Exposed), Migrations

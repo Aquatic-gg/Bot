@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EnvConfigTest {
@@ -59,6 +60,7 @@ class EnvConfigTest {
             "DATABASE_POOL_SIZE" to listOf("0", "51", "many"),
             "DATABASE_SOCKET_TIMEOUT_SECONDS" to listOf("0", "3601", "-1", "soon"),
             "DATABASE_URL" to listOf("jdbc:mysql://db/bot", "db:5432/bot"),
+            "AUDIT_RETENTION_DAYS" to listOf("0", "29", "3651", "-30", "forever", "30.5"),
         )
         for ((name, values) in cases) {
             for (value in values) {
@@ -143,6 +145,14 @@ class EnvConfigTest {
 
         assertTrue(problem.startsWith("LOG_LEVEL must be one of TRACE, DEBUG, INFO, WARN, ERROR"), problem)
         assertFalse("verbose-sentinel-6" in problem)
+    }
+
+    @Test
+    fun `audit retention is unset by default and accepts the boundaries`() {
+        assertNull(EnvConfig.load(valid).auditRetentionDays)
+        assertNull(EnvConfig.load(valid + ("AUDIT_RETENTION_DAYS" to "  ")).auditRetentionDays)
+        assertEquals(30, EnvConfig.load(valid + ("AUDIT_RETENTION_DAYS" to "30")).auditRetentionDays)
+        assertEquals(3650, EnvConfig.load(valid + ("AUDIT_RETENTION_DAYS" to " 3650 ")).auditRetentionDays)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package gg.aquatic.bot.audit
 
 import gg.aquatic.bot.persistence.PostgresTestDatabase
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -50,6 +51,30 @@ class AuditRetentionIT {
         assertFailsWith<ExposedSQLException> { purge(29) }
 
         assertEquals(listOf("forty days old"), reasons())
+    }
+
+    @Test
+    fun `the retention job purges with its configured horizon`() {
+        val service = PostgresTestDatabase.startedService()
+        runBlocking {
+            service.transaction {
+                for ((age, text) in listOf(40L to "forty days old", 10L to "ten days old")) {
+                    AuditTable.insert {
+                        it[occurredAt] = OffsetDateTime.now().minusDays(age)
+                        it[actorKind] = "SYSTEM"
+                        it[actorSource] = "test"
+                        it[action] = "product.create"
+                        it[targetKind] = "PRODUCT"
+                        it[targetId] = 1L
+                        it[reason] = text
+                    }
+                }
+            }
+
+            AuditRetentionJob(service, 30).run()
+
+            assertEquals(listOf("ten days old"), service.transaction { AuditTable.selectAll().map { it[AuditTable.reason] } })
+        }
     }
 
     @Test

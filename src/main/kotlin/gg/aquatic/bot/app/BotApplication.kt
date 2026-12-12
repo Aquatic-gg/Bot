@@ -1,5 +1,8 @@
 package gg.aquatic.bot.app
 
+import gg.aquatic.bot.audit.AuditCommand
+import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditRetentionJob
 import gg.aquatic.bot.config.BotConfig
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.command.HealthCommand
@@ -34,10 +37,13 @@ class BotApplication(private val config: BotConfig) {
 
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
+        register(AuditCommand(AuditLog(database)))
     }
     private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands)
 
-    private val jobs: List<ScheduledJob> = emptyList()
+    private val jobs: List<ScheduledJob> = listOfNotNull(
+        config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
+    )
 
     private val services: List<Service> = listOf(
         database,
