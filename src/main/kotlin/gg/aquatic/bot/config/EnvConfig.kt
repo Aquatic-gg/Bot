@@ -1,0 +1,76 @@
+package gg.aquatic.bot.config
+
+object EnvConfig {
+    const val DISCORD_TOKEN = "DISCORD_TOKEN"
+    const val DISCORD_GUILD_ID = "DISCORD_GUILD_ID"
+    const val DATABASE_URL = "DATABASE_URL"
+    const val DATABASE_USER = "DATABASE_USER"
+    const val DATABASE_PASSWORD = "DATABASE_PASSWORD"
+    const val HTTP_HOST = "HTTP_HOST"
+    const val HTTP_PORT = "HTTP_PORT"
+    const val DATABASE_POOL_SIZE = "DATABASE_POOL_SIZE"
+
+    private const val JDBC_PREFIX = "jdbc:postgresql://"
+    private val PORTS = 1..65535
+    private val POOL_SIZES = 1..50
+
+    fun load(env: Map<String, String>): BotConfig {
+        val problems = mutableListOf<String>()
+
+        fun required(name: String): String? {
+            val value = env[name]?.trim()
+            if (value.isNullOrEmpty()) {
+                problems += "$name is required"
+                return null
+            }
+            return value
+        }
+
+        fun number(name: String, default: Int, range: IntRange): Int {
+            val raw = env[name]?.trim()
+            if (raw.isNullOrEmpty()) return default
+            val value = raw.toIntOrNull()
+            if (value == null || value !in range) {
+                problems += "$name must be a whole number from ${range.first} to ${range.last}"
+                return default
+            }
+            return value
+        }
+
+        val token = required(DISCORD_TOKEN)
+        val guildRaw = required(DISCORD_GUILD_ID)
+        val guildId = guildRaw?.toLongOrNull()?.takeIf { it > 0 }
+        if (guildRaw != null && guildId == null) problems += "$DISCORD_GUILD_ID must be a positive whole number"
+
+        val url = required(DATABASE_URL)
+        if (url != null) urlProblem(url)?.let { problems += "$DATABASE_URL $it" }
+        val user = required(DATABASE_USER)
+        val password = required(DATABASE_PASSWORD)
+
+        val host = env[HTTP_HOST]?.trim().takeUnless { it.isNullOrEmpty() } ?: "0.0.0.0"
+        val port = number(HTTP_PORT, 8080, PORTS)
+        val poolSize = number(DATABASE_POOL_SIZE, 5, POOL_SIZES)
+
+        if (problems.isNotEmpty()) throw ConfigException(problems)
+        return BotConfig(
+            discordToken = token.orEmpty(),
+            guildId = guildId ?: 0,
+            databaseUrl = url.orEmpty(),
+            databaseUser = user.orEmpty(),
+            databasePassword = password.orEmpty(),
+            httpHost = host,
+            httpPort = port,
+            poolSize = poolSize,
+        )
+    }
+
+    private fun urlProblem(url: String): String? {
+        if (!url.startsWith(JDBC_PREFIX)) return "must start with $JDBC_PREFIX"
+        val rest = url.substring(JDBC_PREFIX.length)
+        val authority = rest.substringBefore('/').substringBefore('?')
+        val query = rest.substringAfter('?', "").lowercase()
+        val carriesCredentials = '@' in authority ||
+            query.split('&', ';').any { it.startsWith("user=") || it.startsWith("password=") }
+        return if (carriesCredentials) "must not carry credentials, use $DATABASE_USER and $DATABASE_PASSWORD" else null
+    }
+}

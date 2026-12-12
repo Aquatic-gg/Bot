@@ -1,0 +1,114 @@
+package gg.aquatic.bot.config
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class EnvConfigTest {
+    private val valid = mapOf(
+        "DISCORD_TOKEN" to "token-sentinel-1",
+        "DISCORD_GUILD_ID" to "123456789",
+        "DATABASE_URL" to "jdbc:postgresql://db:5432/bot",
+        "DATABASE_USER" to "bot",
+        "DATABASE_PASSWORD" to "password-sentinel-2",
+    )
+
+    private fun problems(env: Map<String, String>): List<String> =
+        assertFailsWith<ConfigException> { EnvConfig.load(env) }.problems
+
+    @Test
+    fun `load reads required values and applies defaults`() {
+        val config = EnvConfig.load(valid)
+
+        assertEquals(123456789L, config.guildId)
+        assertEquals("0.0.0.0", config.httpHost)
+        assertEquals(8080, config.httpPort)
+        assertEquals(5, config.poolSize)
+    }
+
+    @Test
+    fun `load lists every missing required variable by name`() {
+        val problems = problems(emptyMap())
+
+        val required = listOf("DISCORD_TOKEN", "DISCORD_GUILD_ID", "DATABASE_URL", "DATABASE_USER", "DATABASE_PASSWORD")
+        assertEquals(required, problems.map { it.substringBefore(' ') })
+    }
+
+    @Test
+    fun `load treats a blank value as missing`() {
+        val problems = problems(valid + ("DISCORD_TOKEN" to "   "))
+
+        assertEquals(1, problems.size)
+        assertTrue(problems.single().startsWith("DISCORD_TOKEN"))
+    }
+
+    @Test
+    fun `load rejects invalid values by variable name`() {
+        val cases = mapOf(
+            "DISCORD_GUILD_ID" to listOf("abc", "0", "-5"),
+            "HTTP_PORT" to listOf("0", "65536", "http"),
+            "DATABASE_POOL_SIZE" to listOf("0", "51", "many"),
+            "DATABASE_URL" to listOf("jdbc:mysql://db/bot", "db:5432/bot"),
+        )
+        for ((name, values) in cases) {
+            for (value in values) {
+                val problems = problems(valid + (name to value))
+                assertEquals(listOf(name), problems.map { it.substringBefore(' ') }, "$name=$value")
+            }
+        }
+    }
+
+    @Test
+    fun `load collects invalid values together with missing ones`() {
+        val problems = problems(mapOf("DISCORD_GUILD_ID" to "abc", "HTTP_PORT" to "0"))
+
+        val names = problems.map { it.substringBefore(' ') }
+        assertTrue(names.containsAll(listOf("DISCORD_TOKEN", "DISCORD_GUILD_ID", "HTTP_PORT", "DATABASE_URL")))
+    }
+
+    @Test
+    fun `load error never contains a variable value`() {
+        val env = valid + mapOf(
+            "DISCORD_GUILD_ID" to "guild-sentinel-3",
+            "HTTP_PORT" to "port-sentinel-4",
+            "DATABASE_URL" to "jdbc:postgresql://user:url-sentinel-5@db/bot",
+        )
+
+        val message = assertFailsWith<ConfigException> { EnvConfig.load(env) }.message.orEmpty()
+
+        for (sentinel in listOf("token-sentinel-1", "password-sentinel-2", "guild-sentinel-3", "port-sentinel-4", "url-sentinel-5")) {
+            assertFalse(sentinel in message, sentinel)
+        }
+    }
+
+    @Test
+    fun `load rejects a DATABASE_URL carrying credentials`() {
+        val urls = listOf(
+            "jdbc:postgresql://bot:secret@db:5432/bot",
+            "jdbc:postgresql://db:5432/bot?password=secret",
+            "jdbc:postgresql://db:5432/bot?ssl=true&PASSWORD=secret",
+            "jdbc:postgresql://db:5432/bot?user=bot",
+        )
+        for (url in urls) {
+            val problems = problems(valid + ("DATABASE_URL" to url))
+            assertEquals(listOf("DATABASE_URL"), problems.map { it.substringBefore(' ') }, url)
+        }
+    }
+
+    @Test
+    fun `load accepts a DATABASE_URL with harmless parameters`() {
+        val config = EnvConfig.load(valid + ("DATABASE_URL" to "jdbc:postgresql://db:5432/bot?sslmode=require"))
+
+        assertEquals("jdbc:postgresql://db:5432/bot?sslmode=require", config.databaseUrl)
+    }
+
+    @Test
+    fun `toString redacts the token and the password`() {
+        val text = EnvConfig.load(valid).toString()
+
+        assertFalse("token-sentinel-1" in text)
+        assertFalse("password-sentinel-2" in text)
+    }
+}
