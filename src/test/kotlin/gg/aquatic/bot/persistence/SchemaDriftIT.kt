@@ -6,6 +6,7 @@ import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
 import io.github.mrlarkyy.exposedshift.testing.SchemaDrift
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 @Tag("integration")
 class SchemaDriftIT {
@@ -16,6 +17,8 @@ class SchemaDriftIT {
         val database = PostgresTestDatabase.fresh(migrate = false)
         val registry = MigrationRegistry.build { sql(Migrations.LOCATION) }
 
-        SchemaDrift.check(database, registry, allTables).assertNoDrift()
+        val report = SchemaDrift.check(database, registry, allTables)
+
+        assertTrue(report.isClean, report.toString())
     }
 }
