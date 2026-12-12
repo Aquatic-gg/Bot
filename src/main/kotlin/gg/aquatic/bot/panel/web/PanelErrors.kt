@@ -29,7 +29,7 @@ val PanelErrors = createRouteScopedPlugin("PanelErrors") {
             Pages.notFound(call)
             return@on
         }
-        val incidentId =SecureTokens.newToken().take(12)
+        val incidentId = SecureTokens.newToken().take(12)
         logger.error("Panel request failed, incident {}", incidentId, cause)
         Pages.error(call, incidentId)
     }
