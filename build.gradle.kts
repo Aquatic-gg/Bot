@@ -33,7 +33,6 @@ dependencies {
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.mockk)
     testImplementation(libs.testcontainers.postgresql)
-    testImplementation(libs.exposed.shift.testing)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

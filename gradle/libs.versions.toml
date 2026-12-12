@@ -25,7 +25,6 @@ ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref 
 exposed-core = { module = "org.jetbrains.exposed:exposed-core", version.ref = "exposed" }
 exposed-jdbc = { module = "org.jetbrains.exposed:exposed-jdbc", version.ref = "exposed" }
 exposed-shift = { module = "gg.aquatic:exposed-shift-exposed", version.ref = "exposed-shift" }
-exposed-shift-testing = { module = "gg.aquatic:exposed-shift-testing", version.ref = "exposed-shift" }
 hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
