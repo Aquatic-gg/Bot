@@ -4,6 +4,9 @@ package gg.aquatic.bot.product
 sealed interface ProductError {
     data class SlugTaken(val slug: String) : ProductError
 
+    /** The product already has licenses, so its slug can no longer change. */
+    data class SlugLocked(val slug: String) : ProductError
+
     data class RoleTaken(val discordRoleId: Long) : ProductError
 
     data class NotFound(val slug: String) : ProductError

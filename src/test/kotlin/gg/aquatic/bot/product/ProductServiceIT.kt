@@ -7,6 +7,8 @@ import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.license.LicenseSource
+import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.persistence.PostgresTestDatabase
 import kotlinx.coroutines.runBlocking
@@ -19,7 +21,9 @@ import kotlin.test.assertNull
 @Tag("integration")
 class ProductServiceIT {
     private val database: Database = PostgresTestDatabase.startedService()
-    private val service = ProductService(AuditedTransactions(database))
+    private val audited = AuditedTransactions(database)
+    private val service = ProductService(audited)
+    private val licenses = LicenseStore(database)
     private val catalog = ProductCatalog(database)
     private val log = AuditLog(database)
     private val staff = Actor.Staff(111L)
@@ -115,6 +119,20 @@ class ProductServiceIT {
 
         assertEquals(ProductResult.Rejected(ProductError.SlugTaken("tags")), service.update(staff, reason, "crates", patch(newSlug = "tags")))
         assertEquals(listOf("crates", "tags"), catalog.adminList().map { it.slug })
+    }
+
+    @Test
+    fun `a slug is locked once a license exists while other fields stay editable`() = runBlocking {
+        val created = ok(service.create(staff, reason, input("crates")))
+        audited.write(staff, reason) { licenses.create(it, created.id, 424242L, LicenseSource.MANUAL) }
+
+        assertEquals(ProductResult.Rejected(ProductError.SlugLocked("crates")), service.update(staff, reason, "crates", patch(newSlug = "crates-pro")))
+        assertEquals(ProductResult.Rejected(ProductError.SlugLocked("crates")), service.update(staff, reason, "crates", patch(newSlug = "crates-pro", name = "Pro")))
+        assertEquals("crates", catalog.admin("crates")?.slug)
+        assertEquals("Aquatic Crates", catalog.admin("crates")?.name)
+        assertEquals(listOf("product.create"), history(created.id).map { it.action.value })
+
+        assertEquals("Pro", ok(service.update(staff, reason, "crates", patch(name = "Pro"))).name)
     }
 
     @Test

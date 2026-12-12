@@ -164,6 +164,7 @@ class ProductCommand(
         is ProductResult.Ok -> done(value)
         is ProductResult.Rejected -> when (val failure = error) {
             is ProductError.SlugTaken -> "The slug ${code(failure.slug)} is already used by a product."
+            is ProductError.SlugLocked -> "${code(failure.slug)} has licenses, so its slug can no longer change."
             is ProductError.RoleTaken -> "That role already belongs to another product."
             is ProductError.NotFound -> "Unknown product ${code(failure.slug)}."
             is ProductError.AlreadyArchived -> "${code(failure.slug)} is already archived."

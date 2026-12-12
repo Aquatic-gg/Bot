@@ -8,6 +8,7 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.license.LicenseTable
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -54,6 +55,7 @@ class ProductService(private val audited: AuditedTransactions) {
             val newName = checkNotNull(after["name"])
             val changed = after.filter { (key, value) -> before[key] != value }
             if (changed.isEmpty()) reject(ProductError.NothingToChange)
+            if ("slug" in changed && hasLicenses(id)) reject(ProductError.SlugLocked(slug))
             guarded(newSlug, (patch.discordRoleId as? Change.To)?.value) {
                 ProductTable.update({ ProductTable.id eq id }) {
                     it[ProductTable.slug] = newSlug
@@ -130,6 +132,13 @@ class ProductService(private val audited: AuditedTransactions) {
     private fun JdbcTransaction.lock(slug: String): ResultRow =
         ProductTable.selectAll().where { ProductTable.slug eq slug }.forUpdate().singleOrNull()
             ?: reject(ProductError.NotFound(slug))
+
+    /**
+     * Read under the product row lock: a concurrent license insert holds a key-share lock on that row, so the rename
+     * waits for its commit and then sees the license.
+     */
+    private fun hasLicenses(productId: Long): Boolean =
+        !LicenseTable.selectAll().where { LicenseTable.productId eq productId }.limit(1).empty()
 
     private fun JdbcTransaction.existingListing(productId: Long, marketplace: Marketplace): Listing? =
         with(ProductQueries) {
