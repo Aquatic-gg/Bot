@@ -65,7 +65,10 @@ class Database(private val config: BotConfig) : Service {
     /** The block is not suspending on purpose: a suspension inside would free the thread while the connection stays held. */
     suspend fun <T> transaction(block: JdbcTransaction.() -> T): T = withContext(dispatcher) { inTransaction(block) }
 
-    /** Cancelling the probe interrupts a wait for a connection or a running statement. */
+    /**
+     * Cancelling the probe interrupts a wait for a connection; a statement already running is not interrupted and
+     * holds its thread and connection until the driver or the pool gives up. The caller is released at its deadline.
+     */
     val probe: HealthProbe = HealthProbe {
         runInterruptible(dispatcher) { inTransaction { exec("SELECT 1") { it.next() && it.getInt(1) == 1 } == true } }
     }
