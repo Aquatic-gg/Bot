@@ -11,6 +11,7 @@ object EnvConfig {
     const val DATABASE_POOL_SIZE = "DATABASE_POOL_SIZE"
 
     private const val JDBC_PREFIX = "jdbc:postgresql://"
+    private val CREDENTIAL_PARAMETERS = listOf("user", "password", "sslpassword")
     private val PORTS = 1..65535
     private val POOL_SIZES = 1..50
 
@@ -70,7 +71,7 @@ object EnvConfig {
         val authority = rest.substringBefore('/').substringBefore('?')
         val query = rest.substringAfter('?', "").lowercase()
         val carriesCredentials = '@' in authority ||
-            query.split('&', ';').any { it.startsWith("user=") || it.startsWith("password=") }
+            query.split('&', ';').any { parameter -> CREDENTIAL_PARAMETERS.any { parameter.startsWith("$it=") } }
         return if (carriesCredentials) "must not carry credentials, use $DATABASE_USER and $DATABASE_PASSWORD" else null
     }
 }

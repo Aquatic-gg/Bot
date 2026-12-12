@@ -90,6 +90,7 @@ class EnvConfigTest {
             "jdbc:postgresql://db:5432/bot?password=secret",
             "jdbc:postgresql://db:5432/bot?ssl=true&PASSWORD=secret",
             "jdbc:postgresql://db:5432/bot?user=bot",
+            "jdbc:postgresql://db:5432/bot?sslmode=require&sslpassword=secret",
         )
         for (url in urls) {
             val problems = problems(valid + ("DATABASE_URL" to url))
