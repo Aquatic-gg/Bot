@@ -1,0 +1,46 @@
+package gg.aquatic.bot.product
+
+import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.selectAll
+
+/** Reads products with their listings; shared by the catalog and by the service, which returns what it wrote. */
+internal object ProductQueries {
+    fun load(tx: JdbcTransaction, where: Op<Boolean>? = null): List<Product> = tx.run {
+        val rows = ProductTable.selectAll().let { query -> if (where == null) query else query.where(where) }
+            .orderBy(ProductTable.slug)
+            .toList()
+        val listings = if (rows.isEmpty()) emptyMap() else {
+            ProductListingTable.selectAll()
+                .where { ProductListingTable.productId inList rows.map { it[ProductTable.id] } }
+                .map { it[ProductListingTable.productId] to it.toListing() }
+                .groupBy({ it.first }, { it.second })
+        }
+        rows.map { row ->
+            row.toProduct(listings[row[ProductTable.id]].orEmpty().sortedBy { it.marketplace.ordinal })
+        }
+    }
+
+    fun ResultRow.toListing() = Listing(
+        marketplace = Marketplace.valueOf(this[ProductListingTable.marketplace]),
+        url = this[ProductListingTable.url],
+        priceMinor = this[ProductListingTable.priceMinor],
+        currency = ListingCurrency.valueOf(this[ProductListingTable.currency]),
+    )
+
+    private fun ResultRow.toProduct(listings: List<Listing>) = Product(
+        id = this[ProductTable.id],
+        slug = this[ProductTable.slug],
+        name = this[ProductTable.name],
+        discordRoleId = this[ProductTable.discordRoleId],
+        ticketCategoryId = this[ProductTable.ticketCategoryId],
+        versionSource = this[ProductTable.versionSource],
+        supportedVersions = this[ProductTable.supportedVersions],
+        status = ProductStatus.valueOf(this[ProductTable.status]),
+        createdAt = this[ProductTable.createdAt],
+        updatedAt = this[ProductTable.updatedAt],
+        listings = listings,
+    )
+}

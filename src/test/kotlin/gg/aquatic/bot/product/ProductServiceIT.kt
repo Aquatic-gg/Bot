@@ -1,0 +1,152 @@
+package gg.aquatic.bot.product
+
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditAction
+import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.persistence.PostgresTestDatabase
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+
+@Tag("integration")
+class ProductServiceIT {
+    private val database: Database = PostgresTestDatabase.startedService()
+    private val service = ProductService(AuditedTransactions(database))
+    private val catalog = ProductCatalog(database)
+    private val log = AuditLog(database)
+    private val staff = Actor.Staff(111L)
+    private val reason = checkNotNull(Reason.parse("because tests"))
+
+    private fun input(slug: String = "crates", role: Long? = null) =
+        assertIs<Validation.Valid<ProductInput>>(ProductRules.input(slug, "Aquatic Crates", role, 7L, "https://example.com/v", "1.21")).value
+
+    private fun listing(marketplace: Marketplace, url: String, price: String = "9.99") =
+        assertIs<Validation.Valid<ListingInput>>(ProductRules.listing(marketplace, url, price, "USD")).value
+
+    private fun patch(name: String? = null, newSlug: String? = null) =
+        assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(newSlug = newSlug, name = name)).value
+
+    private fun <T> ok(result: ProductResult<T>): T = assertIs<ProductResult.Ok<T>>(result).value
+
+    private fun history(id: Long) = runBlocking { log.history(AuditTarget(AuditTargetKind.PRODUCT, id)) }
+
+    @Test
+    fun `archived product is absent from the public catalog but present for staff`() = runBlocking {
+        ok(service.create(staff, reason, input("crates")))
+        ok(service.create(staff, reason, input("tags", role = 9L).copy(name = "Aquatic Tags")))
+        ok(service.setListing(staff, reason, "crates", listing(Marketplace.BUILTBYBIT, "https://builtbybit.com/resources/1")))
+
+        ok(service.archive(staff, reason, "tags"))
+
+        assertEquals(
+            listOf(
+                ProductView(
+                    slug = "crates",
+                    name = "Aquatic Crates",
+                    status = ProductStatus.ACTIVE,
+                    listings = listOf(Listing(Marketplace.BUILTBYBIT, "https://builtbybit.com/resources/1", 999, ListingCurrency.USD)),
+                    versionSource = "https://example.com/v",
+                    supportedVersions = "1.21",
+                ),
+            ),
+            catalog.publicProducts(),
+        )
+        assertEquals(listOf("crates", "tags"), catalog.adminList().map { it.slug })
+        assertEquals(ProductStatus.ARCHIVED, catalog.admin("tags")?.status)
+        assertEquals(9L, catalog.admin("tags")?.discordRoleId)
+        assertNull(catalog.admin("missing"))
+    }
+
+    @Test
+    fun `duplicate slug is refused with one product and one audit entry`() = runBlocking {
+        val first = ok(service.create(staff, reason, input("crates")))
+
+        val second = service.create(staff, reason, input("crates"))
+
+        assertEquals(ProductResult.Rejected(ProductError.SlugTaken("crates")), second)
+        assertEquals(1, catalog.adminList().size)
+        assertEquals(listOf(AuditAction("product.create")), history(first.id).map { it.action })
+        assertEquals(1, log.page(AuditTarget(AuditTargetKind.PRODUCT, first.id)).entries.size)
+    }
+
+    @Test
+    fun `a role can belong to one product only`() = runBlocking {
+        ok(service.create(staff, reason, input("crates", role = 9L)))
+
+        assertEquals(ProductResult.Rejected(ProductError.RoleTaken(9L)), service.create(staff, reason, input("tags", role = 9L)))
+        assertEquals(listOf("crates"), catalog.adminList().map { it.slug })
+    }
+
+    @Test
+    fun `edit records before and after of the changed fields only`() = runBlocking {
+        val created = ok(service.create(staff, reason, input("crates")))
+
+        val edited = ok(service.update(staff, reason, "crates", patch(name = "Crates Pro", newSlug = "crates-pro")))
+
+        assertEquals("Crates Pro", edited.name)
+        assertEquals("crates-pro", edited.slug)
+        val entry = history(created.id).last()
+        assertEquals(AuditAction("product.update"), entry.action)
+        assertEquals(mapOf<String, String?>("name" to "Aquatic Crates", "slug" to "crates"), entry.before?.values)
+        assertEquals(mapOf<String, String?>("name" to "Crates Pro", "slug" to "crates-pro"), entry.after?.values)
+    }
+
+    @Test
+    fun `an edit that changes nothing and a write to a missing product are refused without an entry`() = runBlocking {
+        val created = ok(service.create(staff, reason, input("crates")))
+
+        assertEquals(ProductResult.Rejected(ProductError.NothingToChange), service.update(staff, reason, "crates", patch(name = "Aquatic Crates")))
+        assertEquals(ProductResult.Rejected(ProductError.NotFound("nope")), service.archive(staff, reason, "nope"))
+        assertEquals(1, history(created.id).size)
+    }
+
+    @Test
+    fun `renaming to a taken slug is refused and keeps the product`() = runBlocking {
+        ok(service.create(staff, reason, input("crates")))
+        ok(service.create(staff, reason, input("tags")))
+
+        assertEquals(ProductResult.Rejected(ProductError.SlugTaken("tags")), service.update(staff, reason, "crates", patch(newSlug = "tags")))
+        assertEquals(listOf("crates", "tags"), catalog.adminList().map { it.slug })
+    }
+
+    @Test
+    fun `a product with several listings can be edited, relisted, delisted and archived`() = runBlocking {
+        val created = ok(service.create(staff, reason, input("crates")))
+        ok(service.setListing(staff, reason, "crates", listing(Marketplace.POLYMART, "https://polymart.org/product/1", "5")))
+        ok(service.setListing(staff, reason, "crates", listing(Marketplace.BUILTBYBIT, "https://builtbybit.com/resources/1")))
+        ok(service.setListing(staff, reason, "crates", listing(Marketplace.SPIGOTMC, "https://www.spigotmc.org/resources/1", "0")))
+        ok(service.update(staff, reason, "crates", patch(name = "Crates 2")))
+
+        val replaced = ok(service.setListing(staff, reason, "crates", listing(Marketplace.POLYMART, "https://polymart.org/product/1", "7.5")))
+        assertEquals(
+            listOf(Marketplace.BUILTBYBIT, Marketplace.SPIGOTMC, Marketplace.POLYMART),
+            replaced.listings.map { it.marketplace },
+        )
+        assertEquals(750, replaced.listings.last().priceMinor)
+
+        val delisted = ok(service.removeListing(staff, reason, "crates", Marketplace.BUILTBYBIT))
+        assertEquals(listOf(Marketplace.SPIGOTMC, Marketplace.POLYMART), delisted.listings.map { it.marketplace })
+        assertEquals(
+            ProductResult.Rejected(ProductError.ListingMissing("crates", Marketplace.BUILTBYBIT)),
+            service.removeListing(staff, reason, "crates", Marketplace.BUILTBYBIT),
+        )
+
+        val archived = ok(service.archive(staff, reason, "crates"))
+        assertEquals(ProductStatus.ARCHIVED, archived.status)
+        assertEquals(2, archived.listings.size)
+        assertEquals(ProductResult.Rejected(ProductError.AlreadyArchived("crates")), service.archive(staff, reason, "crates"))
+        assertEquals(
+            listOf("product.create", "product.listing_set", "product.listing_set", "product.listing_set", "product.update",
+                "product.listing_set", "product.listing_remove", "product.archive"),
+            history(created.id).map { it.action.value },
+        )
+    }
+}
