@@ -34,13 +34,13 @@ class MigrationsIT {
     )
 
     @Test
-    fun `migrate on an empty database applies the baseline and a second run has nothing pending`() {
+    fun `migrate on an empty database applies every migration and a second run has nothing pending`() {
         val database = ExposedDatabase.connect(postgres.jdbcUrl, user = postgres.username, password = postgres.password)
 
         val first = Migrations.migrate(database)
         val second = Migrations.migrate(database)
 
-        assertEquals(1, first.applied.size)
+        assertEquals(2, first.applied.size)
         assertTrue(second.applied.isEmpty(), "second run applied ${second.applied}")
     }
 

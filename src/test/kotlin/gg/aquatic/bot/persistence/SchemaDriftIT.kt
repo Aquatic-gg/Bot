@@ -1,0 +1,21 @@
+package gg.aquatic.bot.persistence
+
+import gg.aquatic.bot.audit.AuditTable
+import gg.aquatic.bot.audit.SubjectTable
+import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
+import io.github.mrlarkyy.exposedshift.testing.SchemaDrift
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+
+@Tag("integration")
+class SchemaDriftIT {
+    private val allTables = listOf(SubjectTable, AuditTable)
+
+    @Test
+    fun `migrations produce the schema the Exposed tables declare`() {
+        val database = PostgresTestDatabase.fresh(migrate = false)
+        val registry = MigrationRegistry.build { sql(Migrations.LOCATION) }
+
+        SchemaDrift.check(database, registry, allTables).assertNoDrift()
+    }
+}
