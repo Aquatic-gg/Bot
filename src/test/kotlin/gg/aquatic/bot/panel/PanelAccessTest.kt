@@ -19,8 +19,10 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ClosedWriteChannelException
 import kotlinx.html.p
 import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.nio.channels.ClosedChannelException
 import java.time.Duration
 import kotlin.test.Test
@@ -254,6 +256,36 @@ class PanelAccessTest {
 
             dropping.get(client, "/panel/boom", sessionCookie(session.cookie))
             assertEquals(1, appender.list.count { it.level == Level.ERROR })
+        } finally {
+            panelLogger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `an io failure whose message says connection reset is still an incident`() = testApplication {
+        val failing = PanelTestKit { _, _ ->
+            listOf(
+                PanelScreen {
+                    page("/db", Permission.DASHBOARD_VIEW) {
+                        throw IllegalStateException("query failed", IOException("Connection reset"))
+                    }
+                    page("/closed", Permission.DASHBOARD_VIEW) { throw ClosedWriteChannelException(null) }
+                },
+            )
+        }
+        val client = failing.start(this)
+        val session = failing.loggedIn()
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        val panelLogger = LoggerFactory.getLogger("gg.aquatic.bot.panel.web.PanelErrors") as Logger
+        panelLogger.addAppender(appender)
+        try {
+            val db = failing.get(client, "/panel/db", sessionCookie(session.cookie))
+            assertEquals(HttpStatusCode.InternalServerError, db.status)
+            assertContains(db.bodyAsText(), "incident")
+            assertEquals(1, appender.list.count { it.level == Level.ERROR })
+
+            runCatching { failing.get(client, "/panel/closed", sessionCookie(session.cookie)) }
+            assertEquals(1, appender.list.count { it.level == Level.ERROR }, "a closed channel adds no error")
         } finally {
             panelLogger.detachAppender(appender)
         }

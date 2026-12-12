@@ -3,14 +3,14 @@ package gg.aquatic.bot.panel.web
 import gg.aquatic.bot.panel.session.SecureTokens
 import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.hooks.CallFailed
+import io.ktor.utils.io.ClosedReadChannelException
+import io.ktor.utils.io.ClosedWriteChannelException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import org.slf4j.LoggerFactory
-import java.io.IOException
 import java.nio.channels.ClosedChannelException
 
 private val logger = LoggerFactory.getLogger("gg.aquatic.bot.panel.web.PanelErrors")
-
-private val PEER_GONE_MESSAGES = listOf("broken pipe", "connection reset")
 
 /**
  * Turns an unhandled failure into a 500 page showing only a random incident id; the cause goes to the log under that id.
@@ -32,7 +32,9 @@ val PanelErrors = createRouteScopedPlugin("PanelErrors") {
 internal fun isClientDisconnect(failure: Throwable): Boolean =
     generateSequence(failure) { it.cause }.take(MAX_CAUSE_DEPTH).any {
         it is ClosedChannelException ||
-            (it is IOException && PEER_GONE_MESSAGES.any { text -> it.message.orEmpty().contains(text, ignoreCase = true) })
+            it is ClosedWriteChannelException ||
+            it is ClosedReadChannelException ||
+            it is ClosedSendChannelException
     }
 
 private const val MAX_CAUSE_DEPTH = 8

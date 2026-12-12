@@ -56,6 +56,8 @@ class LoginStates(
 
     companion object {
         val TTL: Duration = Duration.ofMinutes(10)
-        const val CAPACITY = 1000
+
+        /** Above what the global login limit can create within one [TTL] (300 per minute x 10 minutes = 3000). */
+        const val CAPACITY = 5000
     }
 }
