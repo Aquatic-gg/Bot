@@ -26,7 +26,7 @@ dependencies {
     implementation(libs.hikari)
     implementation(libs.postgresql)
     implementation(libs.slf4j.api)
-    runtimeOnly(libs.logback.classic)
+    implementation(libs.logback.classic)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(kotlin("test"))

@@ -17,13 +17,14 @@ Environment variables only. A missing or invalid value stops the start with exit
 | --- | --- | --- |
 | `DISCORD_TOKEN` | yes | Bot token from the Discord developer portal |
 | `DISCORD_GUILD_ID` | yes | The community guild; commands are registered for it only |
-| `DATABASE_URL` | yes | `jdbc:postgresql://host:port/database`, without credentials in the URL |
+| `DATABASE_URL` | yes | `jdbc:postgresql://host:port/database`, without credentials and without `socketTimeout` in the URL (use `DATABASE_SOCKET_TIMEOUT_SECONDS`) |
 | `DATABASE_USER` | yes | Database user |
 | `DATABASE_PASSWORD` | yes | Database password |
 | `HTTP_HOST` | no | Bind address of the HTTP server, default `0.0.0.0` |
 | `HTTP_PORT` | no | HTTP port, default `8080` |
 | `DATABASE_POOL_SIZE` | no | Connection pool size 1 to 50, default `5` |
-| `LOG_LEVEL` | no | Logback root level, default `INFO` |
+| `DATABASE_SOCKET_TIMEOUT_SECONDS` | no | Seconds a database connection may wait for the server before the call fails (pgjdbc `socketTimeout`), 1 to 3600, default `30`; a statement that legitimately runs longer, such as a large migration, needs a higher value |
+| `LOG_LEVEL` | no | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` (case-insensitive), default `INFO`; empty means the default, anything else stops the start |
 
 The bot requests no privileged gateway intent (JDA always adds the unprivileged `GUILDS` one). A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
 
