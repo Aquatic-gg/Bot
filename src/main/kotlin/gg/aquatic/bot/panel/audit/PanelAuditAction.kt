@@ -1,0 +1,13 @@
+package gg.aquatic.bot.panel.audit
+
+/** Keys follow the `[a-z]+(\.[a-z_]+)+` pattern of the planned audit log, so a later writer only maps them. */
+enum class PanelAuditAction(val key: String) {
+    LOGIN("panel.login"),
+    LOGIN_DENIED("panel.login_denied"),
+    LOGOUT("panel.logout"),
+    PERMISSION_DENIED("panel.permission_denied"),
+    CSRF_REJECTED("panel.csrf_rejected"),
+    ACTION("panel.action"),
+    SESSION_REVOKED("panel.session_revoked"),
+    SESSION_ENDED("panel.session_ended"),
+}

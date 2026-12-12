@@ -5,6 +5,8 @@ import dev.minn.jda.ktx.events.CoroutineEventManager
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.health.HealthProbe
+import gg.aquatic.bot.panel.auth.MemberRoles
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,8 +17,10 @@ import kotlinx.coroutines.withContext
 import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
+import net.dv8tion.jda.api.exceptions.ErrorResponseException
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
 import net.dv8tion.jda.api.hooks.IEventManager
+import net.dv8tion.jda.api.requests.ErrorResponse
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -47,6 +51,30 @@ class DiscordService(
 
     /** Gateway latency in milliseconds, or -1 while there is no connection. */
     fun gatewayPing(): Long = jda?.gatewayPing ?: -1
+
+    /**
+     * The guild roles of [userId], read over REST on every call: the light client receives no member updates, so a
+     * cached member would never notice a role change. Never blocks a thread.
+     */
+    suspend fun memberRoles(userId: Long): MemberRoles {
+        val guild = jda?.getGuildById(guildId) ?: return MemberRoles.Unavailable
+        return try {
+            val member = guild.retrieveMemberById(userId).useCache(false).await()
+            MemberRoles.Member(member.roles.map { it.idLong }.toSet())
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: ErrorResponseException) {
+            if (failure.errorResponse == ErrorResponse.UNKNOWN_MEMBER || failure.errorResponse == ErrorResponse.UNKNOWN_USER) {
+                MemberRoles.NotMember
+            } else {
+                logger.warn("Could not read the roles of user {}: {}", userId, failure.errorResponse)
+                MemberRoles.Unavailable
+            }
+        } catch (failure: Exception) {
+            logger.warn("Could not read the roles of user {}: {}", userId, failure.javaClass.simpleName)
+            MemberRoles.Unavailable
+        }
+    }
 
     override suspend fun start() {
         val listenerScope = CoroutineScope(
