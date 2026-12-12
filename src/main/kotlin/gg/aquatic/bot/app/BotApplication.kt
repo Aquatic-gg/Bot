@@ -10,6 +10,8 @@ import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.schedule.JobScheduler
+import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.job
@@ -35,10 +37,13 @@ class BotApplication(private val config: BotConfig) {
     }
     private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands)
 
+    private val jobs: List<ScheduledJob> = emptyList()
+
     private val services: List<Service> = listOf(
         database,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
+        JobScheduler(jobs),
     )
     private val lifecycle = Lifecycle(services)
 
