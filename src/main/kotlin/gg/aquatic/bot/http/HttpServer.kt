@@ -5,6 +5,8 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 class HttpServer(
     private val host: String,
@@ -21,8 +23,13 @@ class HttpServer(
                 routes.forEach { with(it) { install() } }
             }
         }
+        try {
+            created.startSuspend(wait = false)
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { created.stopSuspend(0, 0) }
+            throw failure
+        }
         server = created
-        created.startSuspend(wait = false)
     }
 
     override suspend fun stop() {
