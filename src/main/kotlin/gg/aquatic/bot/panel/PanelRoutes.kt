@@ -61,6 +61,7 @@ class PanelRoutes(
             install(PanelErrors)
             staticResources("/static", "panel/static")
             get("/login") { login(call) }
+            get("/signed-out") { Pages.login(call) }
             get("/auth/callback") { callback(call) }
 
             val navigation = screens.flatMap { it.navigation }
@@ -98,18 +99,22 @@ class PanelRoutes(
         }
         val path = call.request.path()
         val loginCookie = PanelCookies.read(call, PanelCookies.LOGIN)
-        PanelCookies.clear(call, PanelCookies.LOGIN)
+        val state = call.request.queryParameters["state"]
+        val matches = state != null && loginCookie != null && state.length <= MAX_STATE_LENGTH &&
+            SecureTokens.constantTimeEquals(state, loginCookie)
+        // A callback that is not the browser's own (no or another state) must not end the login it did not start.
+        val next = if (matches) {
+            PanelCookies.clear(call, PanelCookies.LOGIN)
+            states.consume(state.orEmpty())
+        } else {
+            null
+        }
 
         if (call.request.queryParameters["error"] != null) {
-            loginCookie?.let(states::consume)
             auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, path, detail = "cancelled")
             Pages.loginCancelled(call)
             return
         }
-        val state = call.request.queryParameters["state"]
-        val matches = state != null && loginCookie != null && state.length <= MAX_STATE_LENGTH &&
-            SecureTokens.constantTimeEquals(state, loginCookie)
-        val next = if (matches) states.consume(state.orEmpty()) else null
         val code = call.request.queryParameters["code"]
         if (next == null || code.isNullOrEmpty() || code.length > MAX_CODE_LENGTH) {
             auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, path, detail = "invalid_request")
@@ -166,11 +171,13 @@ class PanelRoutes(
         PanelCookies.read(call, PanelCookies.SESSION)?.let(store::invalidate)
         PanelCookies.clear(call, PanelCookies.SESSION)
         auditor.record(PanelAuditAction.LOGOUT, PanelAuditOutcome.SUCCEEDED, call.request.path(), staffCall.staff)
-        call.response.header("HX-Redirect", "/panel/login")
+        call.response.header("HX-Redirect", SIGNED_OUT_PATH)
         call.respondText("")
     }
 
     private companion object {
+        // A page, not the login start: Discord would send a signed-out browser straight back in.
+        const val SIGNED_OUT_PATH = "/panel/signed-out"
         const val MAX_STATE_LENGTH = 64
         const val MAX_CODE_LENGTH = 256
     }

@@ -72,6 +72,8 @@ class PanelEnvConfigTest {
             "123456789:dashboard.view",
             "111:",
             "111",
+            ";",
+            " ; ;",
             "111:dashboard.view;111:sessions.manage",
             (1..51).joinToString(";") { "${1000 + it}:dashboard.view" },
         )
@@ -148,6 +150,17 @@ class PanelEnvConfigTest {
     fun `trust proxy defaults to false and rejects other values`() {
         assertTrue(assertNotNull(EnvConfig.load(valid + ("PANEL_TRUST_PROXY" to "true")).panel).trustProxy)
         assertEquals(listOf("PANEL_TRUST_PROXY"), problems(valid + ("PANEL_TRUST_PROXY" to "yes")).map { it.substringBefore(' ') })
+    }
+
+    @Test
+    fun `an https panel without trust proxy is flagged for the startup warning`() {
+        val plain = assertNotNull(EnvConfig.load(valid).panel)
+        val trusted = assertNotNull(EnvConfig.load(valid + ("PANEL_TRUST_PROXY" to "true")).panel)
+        val local = assertNotNull(EnvConfig.load(valid + ("PANEL_BASE_URL" to "http://localhost:8080")).panel)
+
+        assertTrue(plain.proxyLikelyUntrusted)
+        assertFalse(trusted.proxyLikelyUntrusted)
+        assertFalse(local.proxyLikelyUntrusted)
     }
 
     @Test

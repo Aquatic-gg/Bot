@@ -13,6 +13,9 @@ data class PanelConfig(
     val redirectUri: String get() = "$origin/panel/auth/callback"
     val https: Boolean get() = baseUrl.startsWith("https://")
 
+    /** An https panel is reached through a proxy; without trusting it every visitor is keyed as the proxy's address. */
+    val proxyLikelyUntrusted: Boolean get() = https && !trustProxy
+
     override fun toString(): String =
         "PanelConfig(baseUrl=$baseUrl, clientId=$clientId, roles=${rolePermissions.size}, " +
             "trustProxy=$trustProxy, clientSecret=<redacted>)"

@@ -29,7 +29,6 @@ class DiscordOAuth(private val client: HttpClient, private val config: PanelConf
         parameters.append("scope", "identify")
         parameters.append("redirect_uri", config.redirectUri)
         parameters.append("state", state)
-        parameters.append("prompt", "none")
     }.buildString()
 
     /** Exchanges the authorization [code] and returns the id of the Discord user it belongs to. */

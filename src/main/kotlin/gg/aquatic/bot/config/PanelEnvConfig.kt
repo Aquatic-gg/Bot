@@ -77,6 +77,10 @@ object PanelEnvConfig {
 
     private fun rolePermissions(raw: String, guildId: Long?, problems: MutableList<String>): Map<Long, Set<Permission>> {
         val entries = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        if (entries.isEmpty()) {
+            problems += "$PANEL_ROLE_PERMISSIONS lists no role"
+            return emptyMap()
+        }
         if (entries.size > MAX_ROLES) {
             problems += "$PANEL_ROLE_PERMISSIONS must not list more than $MAX_ROLES roles"
             return emptyMap()

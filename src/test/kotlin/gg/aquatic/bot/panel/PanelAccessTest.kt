@@ -135,8 +135,13 @@ class PanelAccessTest {
 
         assertEquals(HttpStatusCode.Forbidden, rejected.status)
         assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("/panel/login", response.headers["HX-Redirect"])
+        val target = assertNotNull(response.headers["HX-Redirect"])
+        assertEquals("/panel/signed-out", target)
         assertTrue("Max-Age=0" in assertNotNull(kit.setCookie(response, PanelCookies.SESSION)))
+        val landing = kit.get(client, target)
+        assertEquals(HttpStatusCode.OK, landing.status)
+        assertNull(landing.headers[HttpHeaders.Location])
+        assertContains(landing.bodyAsText(), "href=\"/panel/login\"")
         assertEquals(HttpStatusCode.Found, kit.get(client, "/panel", sessionCookie(session.cookie)).status)
         assertEquals(1, kit.audit.of(PanelAuditAction.LOGOUT).size)
     }
@@ -228,7 +233,7 @@ class PanelAccessTest {
         val response = kit.post(client, "/panel/logout", session)
 
         assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("/panel/login", response.headers["HX-Redirect"])
+        assertEquals("/panel/signed-out", response.headers["HX-Redirect"])
         assertEquals(callsBefore, kit.directoryCalls.get(), "logout does not ask Discord")
         assertEquals(HttpStatusCode.Found, kit.get(client, "/panel", sessionCookie(session.cookie)).status)
         assertEquals(1, kit.audit.of(PanelAuditAction.LOGOUT).size)

@@ -19,6 +19,7 @@ import gg.aquatic.bot.schedule.ScheduledJob
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
+import org.slf4j.LoggerFactory
 import java.time.Clock
 
 /**
@@ -26,7 +27,7 @@ import java.time.Clock
  * root its [routes] and [sweepJob]. Add a feature by adding a [PanelScreen] to [screens].
  */
 class Panel(
-    config: PanelConfig,
+    private val config: PanelConfig,
     directory: StaffDirectory,
     trail: PanelAuditTrail,
     clock: Clock,
@@ -53,7 +54,14 @@ class Panel(
 
     val sweepJob: ScheduledJob = SessionSweepJob(store, states)
 
-    override suspend fun start() = Unit
+    override suspend fun start() {
+        if (config.proxyLikelyUntrusted) {
+            LoggerFactory.getLogger(Panel::class.java).warn(
+                "PANEL_BASE_URL is https but PANEL_TRUST_PROXY is off: behind a reverse proxy every visitor shares " +
+                    "the proxy's address and the login rate limit. Set PANEL_TRUST_PROXY=true when a proxy sits in front.",
+            )
+        }
+    }
 
     override suspend fun stop() {
         httpClient.close()

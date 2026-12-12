@@ -44,6 +44,7 @@ class PanelLoginTest {
         assertEquals("/oauth2/authorize", target.encodedPath)
         assertEquals("identify", target.parameters["scope"])
         assertEquals("42", target.parameters["client_id"])
+        assertNull(target.parameters["prompt"])
         assertEquals("https://panel.example/panel/auth/callback", target.parameters["redirect_uri"])
         val cookie = assertNotNull(kit.setCookie(response, PanelCookies.LOGIN))
         assertEquals(target.parameters["state"], kit.cookieValue(response, PanelCookies.LOGIN))
@@ -140,6 +141,23 @@ class PanelLoginTest {
         assertEquals(HttpStatusCode.SeeOther, first.status)
         assertEquals(HttpStatusCode.BadRequest, replay.status)
         assertEquals(1, kit.discord.tokenCalls.get())
+    }
+
+    @Test
+    fun `a callback that is not the browser's own leaves its pending login alone`() = testApplication {
+        val client = kit.start(this)
+        kit.members[STAFF_USER] = MemberRoles.Member(setOf(STAFF_ROLE))
+        val state = startLogin(client)
+        val other = startLogin(client)
+
+        val foreignError = kit.get(client, "/panel/auth/callback?error=access_denied&state=$other", loginCookie(state))
+        val bareError = kit.get(client, "/panel/auth/callback?error=access_denied", loginCookie(state))
+        val foreignCode = kit.get(client, "/panel/auth/callback?state=$other&code=abc", loginCookie(state))
+
+        for (response in listOf(foreignError, bareError, foreignCode)) assertNull(kit.setCookie(response, PanelCookies.LOGIN))
+        assertEquals(HttpStatusCode.BadRequest, foreignCode.status)
+        val own = kit.get(client, "/panel/auth/callback?state=$state&code=abc", loginCookie(state))
+        assertEquals(HttpStatusCode.SeeOther, own.status)
     }
 
     @Test

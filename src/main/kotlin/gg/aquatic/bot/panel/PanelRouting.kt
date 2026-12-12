@@ -54,7 +54,9 @@ class PanelRouting internal constructor(
     }
 
     private fun claim(method: HttpMethod, path: String) {
-        check(registered.add("${method.value} $path")) { "Panel route ${method.value} $path is registered twice" }
+        // Ktor reads "x" as "/x"; the root ("") and "/" stay two routes, the dashboard answers both.
+        val normalised = if (path.isEmpty() || path.startsWith('/')) path else "/$path"
+        check(registered.add("${method.value} $normalised")) { "Panel route ${method.value} $path is registered twice" }
     }
 
     private suspend fun process(

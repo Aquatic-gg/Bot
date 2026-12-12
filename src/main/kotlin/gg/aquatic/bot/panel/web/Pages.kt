@@ -43,6 +43,11 @@ object Pages {
             p { a(href = "/panel/login") { +"Start again" } }
         }
 
+    suspend fun notFound(call: ApplicationCall) =
+        show(call, HttpStatusCode.NotFound, "Not found") {
+            p { +"There is nothing at this address." }
+        }
+
     suspend fun serviceUnavailable(call: ApplicationCall) =
         show(call, HttpStatusCode.ServiceUnavailable, "Service unavailable") {
             p { +"The panel cannot check your access right now. Try again in a moment." }

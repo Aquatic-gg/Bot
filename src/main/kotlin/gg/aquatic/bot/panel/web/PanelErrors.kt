@@ -3,6 +3,7 @@ package gg.aquatic.bot.panel.web
 import gg.aquatic.bot.panel.session.SecureTokens
 import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.hooks.CallFailed
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.utils.io.ClosedReadChannelException
 import io.ktor.utils.io.ClosedWriteChannelException
 import kotlinx.coroutines.CancellationException
@@ -23,7 +24,12 @@ val PanelErrors = createRouteScopedPlugin("PanelErrors") {
             logger.debug("Panel client disconnected: {}", cause.javaClass.simpleName)
             return@on
         }
-        val incidentId = SecureTokens.newToken().take(12)
+        if (cause is BadRequestException) {
+            logger.debug("Panel request rejected: {}", cause.javaClass.simpleName)
+            Pages.notFound(call)
+            return@on
+        }
+        val incidentId =SecureTokens.newToken().take(12)
         logger.error("Panel request failed, incident {}", incidentId, cause)
         Pages.error(call, incidentId)
     }
