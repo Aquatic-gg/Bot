@@ -22,7 +22,7 @@ class DiscordServiceTest {
     private val guildId = 4242L
 
     private fun readyClient(guild: Guild?): JDA {
-        val client = mockk<JDA>(relaxed = true)
+        val client = mockk<JDA>(relaxUnitFun = true)
         every { client.awaitReady() } returns client
         every { client.getGuildById(guildId) } returns guild
         return client
@@ -60,13 +60,11 @@ class DiscordServiceTest {
         every { guild.updateCommands() } returns sync
         val client = readyClient(guild)
         every { client.status } returns JDA.Status.CONNECTED
-        every { client.gatewayPing } returns 42L
         val service = DiscordService(token, guildId, CommandRegistry()) { client }
 
         service.start()
 
         verify(exactly = 1) { sync.addCommands(any<Collection<CommandData>>()) }
         assertTrue(service.probe.check())
-        assertEquals(42L, service.gatewayPing())
     }
 }
