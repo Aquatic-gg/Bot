@@ -1,5 +1,7 @@
 package gg.aquatic.bot.persistence
 
+import gg.aquatic.bot.config.BotConfig
+import kotlinx.coroutines.runBlocking
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.DriverManager
 import java.util.concurrent.atomic.AtomicInteger
@@ -17,13 +19,28 @@ internal object PostgresTestDatabase {
     }
 
     fun fresh(migrate: Boolean = true): ExposedDatabase {
+        val config = freshConfig()
+        val database = ExposedDatabase.connect(config.databaseUrl, user = config.databaseUser, password = config.databasePassword)
+        if (migrate) Migrations.migrate(database)
+        return database
+    }
+
+    /** An empty database, not migrated; start a [Database] on it to get the service under test. */
+    fun freshConfig(): BotConfig {
         val name = "it_${counter.incrementAndGet()}"
         DriverManager.getConnection(container.jdbcUrl, container.username, container.password).use { connection ->
             connection.createStatement().use { it.execute("CREATE DATABASE $name") }
         }
-        val url = "jdbc:postgresql://${container.host}:${container.firstMappedPort}/$name"
-        val database = ExposedDatabase.connect(url, user = container.username, password = container.password)
-        if (migrate) Migrations.migrate(database)
-        return database
+        return BotConfig(
+            discordToken = "unused",
+            guildId = 1L,
+            databaseUrl = "jdbc:postgresql://${container.host}:${container.firstMappedPort}/$name",
+            databaseUser = container.username,
+            databasePassword = container.password,
+            poolSize = 3,
+        )
     }
+
+    /** A started [Database] service on a fresh migrated database. */
+    fun startedService(): Database = Database(freshConfig()).also { runBlocking { it.start() } }
 }
