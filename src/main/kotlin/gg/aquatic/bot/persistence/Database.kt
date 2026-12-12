@@ -8,18 +8,19 @@ import gg.aquatic.bot.health.HealthProbe
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
-import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import org.jetbrains.exposed.v1.jdbc.Database as ExposedDatabase
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction as exposedTransaction
 
 /**
  * The only door to Postgres. JDBC blocks, so every [transaction] runs on a dispatcher as wide as the pool:
- * callers on JDA or Ktor threads never hold a connection and never wait on one.
+ * callers on JDA or Ktor threads never hold a connection; a caller waits for a free slot only as a suspended coroutine.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class Database(private val config: BotConfig) : Service {
@@ -49,20 +50,29 @@ class Database(private val config: BotConfig) : Service {
         }
     }
 
+    /** Closing the pool blocks while connections are in use, so it runs interruptibly and the stop limit can release the caller. */
     override suspend fun stop() {
-        exposed?.let(TransactionManager::closeAndUnregister)
+        val database = exposed
+        val pool = dataSource
         exposed = null
-        dataSource?.close()
         dataSource = null
+        runInterruptible(Dispatchers.IO) {
+            database?.let(TransactionManager::closeAndUnregister)
+            pool?.close()
+        }
     }
 
-    suspend fun <T> transaction(block: suspend JdbcTransaction.() -> T): T {
-        val database = checkNotNull(exposed) { "The database is not started" }
-        return withContext(dispatcher) { suspendTransaction(database) { block() } }
-    }
+    /** The block is not suspending on purpose: a suspension inside would free the thread while the connection stays held. */
+    suspend fun <T> transaction(block: JdbcTransaction.() -> T): T = withContext(dispatcher) { inTransaction(block) }
 
+    /** Cancelling the probe interrupts a wait for a connection or a running statement. */
     val probe: HealthProbe = HealthProbe {
-        transaction { exec("SELECT 1") { it.next() && it.getInt(1) == 1 } == true }
+        runInterruptible(dispatcher) { inTransaction { exec("SELECT 1") { it.next() && it.getInt(1) == 1 } == true } }
+    }
+
+    private fun <T> inTransaction(block: JdbcTransaction.() -> T): T {
+        val database = checkNotNull(exposed) { "The database is not started" }
+        return exposedTransaction(database) { block() }
     }
 
     private fun hikariConfig() = HikariConfig().apply {
