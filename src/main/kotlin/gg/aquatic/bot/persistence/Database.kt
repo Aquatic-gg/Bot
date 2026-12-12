@@ -78,13 +78,15 @@ class Database(private val config: BotConfig) : Service {
         return exposedTransaction(database) { block() }
     }
 
-    private fun hikariConfig() = HikariConfig().apply {
+    /** `socketTimeout` is pgjdbc's read timeout in seconds: without it a hung server blocks a pooled thread forever. */
+    internal fun hikariConfig() = HikariConfig().apply {
         jdbcUrl = config.databaseUrl
         username = config.databaseUser
         password = config.databasePassword
         maximumPoolSize = config.poolSize
         poolName = "bot-db"
         connectionTimeout = CONNECTION_TIMEOUT_MILLIS
+        addDataSourceProperty("socketTimeout", config.databaseSocketTimeoutSeconds.toString())
     }
 
     private companion object {

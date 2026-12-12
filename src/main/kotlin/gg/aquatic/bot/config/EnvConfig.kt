@@ -9,12 +9,14 @@ object EnvConfig {
     const val HTTP_HOST = "HTTP_HOST"
     const val HTTP_PORT = "HTTP_PORT"
     const val DATABASE_POOL_SIZE = "DATABASE_POOL_SIZE"
+    const val DATABASE_SOCKET_TIMEOUT_SECONDS = "DATABASE_SOCKET_TIMEOUT_SECONDS"
     const val LOG_LEVEL = "LOG_LEVEL"
 
     private const val JDBC_PREFIX = "jdbc:postgresql://"
     private val CREDENTIAL_PARAMETERS = listOf("user", "password", "sslpassword")
     private val PORTS = 1..65535
     private val POOL_SIZES = 1..50
+    private val SOCKET_TIMEOUTS = 1..3600
 
     fun load(env: Map<String, String>): BotConfig {
         val problems = mutableListOf<String>()
@@ -60,6 +62,7 @@ object EnvConfig {
         val host = env[HTTP_HOST]?.trim().takeUnless { it.isNullOrEmpty() } ?: "0.0.0.0"
         val port = number(HTTP_PORT, 8080, PORTS)
         val poolSize = number(DATABASE_POOL_SIZE, 5, POOL_SIZES)
+        val socketTimeout = number(DATABASE_SOCKET_TIMEOUT_SECONDS, BotConfig.DEFAULT_SOCKET_TIMEOUT_SECONDS, SOCKET_TIMEOUTS)
         val logLevel = logLevel()
 
         val panel = PanelEnvConfig.load(env, guildId, problems)
@@ -74,6 +77,7 @@ object EnvConfig {
             httpHost = host,
             httpPort = port,
             poolSize = poolSize,
+            databaseSocketTimeoutSeconds = socketTimeout,
             logLevel = logLevel,
             panel = panel,
         )
@@ -86,6 +90,9 @@ object EnvConfig {
         val query = rest.substringAfter('?', "").lowercase()
         val carriesCredentials = '@' in authority ||
             query.split('&', ';').any { parameter -> CREDENTIAL_PARAMETERS.any { parameter.startsWith("$it=") } }
-        return if (carriesCredentials) "must not carry credentials, use $DATABASE_USER and $DATABASE_PASSWORD" else null
+        if (carriesCredentials) return "must not carry credentials, use $DATABASE_USER and $DATABASE_PASSWORD"
+        // A URL parameter beats the pool's property, so it would silently override the configured timeout.
+        val setsSocketTimeout = query.split('&', ';').any { it.startsWith("sockettimeout=") }
+        return if (setsSocketTimeout) "must not set socketTimeout, use $DATABASE_SOCKET_TIMEOUT_SECONDS" else null
     }
 }

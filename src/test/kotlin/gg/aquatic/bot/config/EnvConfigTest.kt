@@ -29,6 +29,13 @@ class EnvConfigTest {
     }
 
     @Test
+    fun `the database socket timeout defaults to 30 seconds and is configurable`() {
+        assertEquals(30, EnvConfig.load(valid).databaseSocketTimeoutSeconds)
+        assertEquals(30, EnvConfig.load(valid + ("DATABASE_SOCKET_TIMEOUT_SECONDS" to " ")).databaseSocketTimeoutSeconds)
+        assertEquals(120, EnvConfig.load(valid + ("DATABASE_SOCKET_TIMEOUT_SECONDS" to "120")).databaseSocketTimeoutSeconds)
+    }
+
+    @Test
     fun `load lists every missing required variable by name`() {
         val problems = problems(emptyMap())
 
@@ -50,6 +57,7 @@ class EnvConfigTest {
             "DISCORD_GUILD_ID" to listOf("abc", "0", "-5"),
             "HTTP_PORT" to listOf("0", "65536", "http"),
             "DATABASE_POOL_SIZE" to listOf("0", "51", "many"),
+            "DATABASE_SOCKET_TIMEOUT_SECONDS" to listOf("0", "3601", "-1", "soon"),
             "DATABASE_URL" to listOf("jdbc:mysql://db/bot", "db:5432/bot"),
         )
         for ((name, values) in cases) {
@@ -95,6 +103,16 @@ class EnvConfigTest {
         for (url in urls) {
             val problems = problems(valid + ("DATABASE_URL" to url))
             assertEquals(listOf("DATABASE_URL"), problems.map { it.substringBefore(' ') }, url)
+        }
+    }
+
+    @Test
+    fun `load rejects a socketTimeout in the DATABASE_URL because it would override the configured one`() {
+        for (url in listOf("jdbc:postgresql://db/bot?socketTimeout=0", "jdbc:postgresql://db/bot?ssl=true&SOCKETTIMEOUT=5")) {
+            val problems = problems(valid + ("DATABASE_URL" to url))
+
+            assertEquals(listOf("DATABASE_URL"), problems.map { it.substringBefore(' ') }, url)
+            assertTrue("DATABASE_SOCKET_TIMEOUT_SECONDS" in problems.single(), url)
         }
     }
 
