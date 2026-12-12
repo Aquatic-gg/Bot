@@ -1,6 +1,9 @@
 package gg.aquatic.bot.app
 
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,6 +50,19 @@ class LifecycleTest {
         val failure = assertFailsWith<IllegalStateException> { lifecycle.start() }
 
         assertEquals("login rejected", failure.message)
+        assertEquals(listOf("start database", "start http", "stop http", "stop database"), events)
+    }
+
+    @Test
+    fun `cancelling a start in progress still stops the services already started`() = runTest {
+        val suspended = FakeService("discord", onStart = { awaitCancellation() })
+        val lifecycle = Lifecycle(listOf(FakeService("database"), FakeService("http"), suspended))
+        val starting = launch { lifecycle.start() }
+        advanceUntilIdle()
+        assertEquals(listOf("start database", "start http"), events)
+
+        starting.cancelAndJoin()
+
         assertEquals(listOf("start database", "start http", "stop http", "stop database"), events)
     }
 
