@@ -2,6 +2,7 @@ package gg.aquatic.bot.app
 
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.AuditRetentionJob
 import gg.aquatic.bot.config.BotConfig
 import gg.aquatic.bot.command.CommandRegistry
@@ -13,6 +14,9 @@ import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.product.ProductCommand
+import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
@@ -35,9 +39,12 @@ class BotApplication(private val config: BotConfig) {
     private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
     private val routes: List<HttpRoutes> = listOf(HealthRoutes(healthCheck))
 
+    private val productCatalog = ProductCatalog(database)
+
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
-        register(AuditCommand(AuditLog(database)))
+        register(AuditCommand(AuditLog(database), productCatalog))
+        register(ProductCommand(ProductService(AuditedTransactions(database)), productCatalog))
     }
     private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands)
 

@@ -3,6 +3,7 @@ package gg.aquatic.bot.audit
 import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.command.SlashCommand
 import gg.aquatic.bot.command.StaffGate
+import gg.aquatic.bot.product.ProductCatalog
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.commands.OptionType
 import net.dv8tion.jda.api.interactions.commands.build.Commands
@@ -11,10 +12,11 @@ import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import net.dv8tion.jda.api.interactions.commands.build.SubcommandData
 
 /** Staff query of the audit history of a product, a license or a user. Always ephemeral. */
-class AuditCommand(private val log: AuditLog) : SlashCommand {
+class AuditCommand(private val log: AuditLog, private val products: ProductCatalog) : SlashCommand {
     override val data: SlashCommandData = StaffGate.restrict(
         Commands.slash("audit", "Shows the recorded changes of a product, license or user").addSubcommands(
-            SubcommandData("product", "Changes of a product").addOptions(idOption("id", "The product id")),
+            SubcommandData("product", "Changes of a product")
+                .addOption(OptionType.STRING, "slug", "The product slug, archived products included", true),
             SubcommandData("license", "Changes of a license").addOptions(idOption("id", "The license id")),
             SubcommandData("user", "Changes of a user and changes that affected them")
                 .addOption(OptionType.USER, "user", "The member", true),
@@ -25,8 +27,17 @@ class AuditCommand(private val log: AuditLog) : SlashCommand {
         if (!StaffGate.requireStaff(event)) return
         // The query may take longer than Discord's 3 second window.
         event.deferReply(true).await()
+        if (event.subcommandName == "product") {
+            val slug = event.getOption("slug")?.asString.orEmpty().trim()
+            val product = if (slug.isEmpty()) null else products.admin(slug)
+            if (product == null) {
+                event.hook.sendMessage("Unknown product.").await()
+                return
+            }
+            event.hook.sendMessage(AuditFormatter.format(log.page(AuditTarget(AuditTargetKind.PRODUCT, product.id)))).await()
+            return
+        }
         val page = when (event.subcommandName) {
-            "product" -> idOf(event)?.let { log.page(AuditTarget(AuditTargetKind.PRODUCT, it)) }
             "license" -> idOf(event)?.let { log.page(AuditTarget(AuditTargetKind.LICENSE, it)) }
             "user" -> event.getOption("user")?.asUser?.let { log.pageOfUser(it.idLong) }
             else -> null

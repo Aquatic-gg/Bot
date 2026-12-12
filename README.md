@@ -36,11 +36,25 @@ The bot requests no privileged gateway intent (JDA always adds the unprivileged 
 
 ## Audit
 
-Every staff-initiated or system change is recorded in the `audit_log` table in the same transaction as the change (`AuditedTransactions.write`); a write that records no entry is rolled back. Staff with the Manage Server permission query it with `/audit product id:`, `/audit license id:` and `/audit user user:` (private answer, newest entries, oldest first, with the count of older ones not shown).
+Every staff-initiated or system change is recorded in the `audit_log` table in the same transaction as the change (`AuditedTransactions.write`); a write that records no entry is rolled back. Staff with the Manage Server permission query it with `/audit product slug:` (archived products too), `/audit license id:` and `/audit user user:` (private answer, newest entries, oldest first, with the count of older ones not shown).
 
 - **Append-only**: a database trigger refuses `UPDATE` and `TRUNCATE`, and `DELETE` outside the retention function. The bot has no code path that changes or removes an entry. The database owner can still disable triggers, so the guarantee holds against the bot, not against the operator.
 - **Retention**: with `AUDIT_RETENTION_DAYS` set, a daily job calls `audit_log_purge(days)`, the only way to delete entries; it removes whole entries older than the horizon and refuses less than 30 days. Unset, nothing is scheduled and entries are kept forever.
 - **Personal data**: people appear as a pseudonymous subject id; the Discord id lives only in the `subjects` table, so erasing a person means clearing that one column and the history stays intact (the actor then shows as `erased`). Snapshots never hold a Discord id. The reason text is free text kept immutably: staff must not put personal data in it.
+
+## Products
+
+Staff with the Manage Server permission manage the catalog; every answer is private and every write is audited with the invoking member and a required `reason` (3 to 500 characters).
+
+- `/product add slug name reason [role] [category] [version-source] [supported-versions]`
+- `/product edit slug reason [new-slug] [name] [role] [category] [version-source] [supported-versions] [clear]`: only the given fields change; `clear` empties one of role, category, version-source or supported-versions. An edit that changes nothing is refused.
+- `/product remove slug reason`: archives the product.
+- `/product list`: every product, archived ones included, cut to one message with a count of those left out.
+- `/product listing set slug marketplace url price currency reason` and `/product listing remove slug marketplace reason`: one listing per marketplace (BuiltByBit, SpigotMC, Polymart); the URL must be https on that marketplace, the price 0 to 10000 with at most two decimals, the currency USD or EUR.
+
+A product role cannot be @everyone, a role managed by an integration, a role above the bot, or a role another product already uses. The ticket category must be a category channel.
+
+The **public read model** (`ProductCatalog.publicProducts`, `ProductView`) exposes the slug, name, status, listings, version source and supported versions only, never Discord ids or timestamps; the **admin model** (`Product`, `/product list`) adds the role, ticket category, id and timestamps. **Archiving** keeps the row, its listings, its history and (later) its licenses: an archived product stays in the admin list and in `/audit product`, is marked archived in the public read model, and cannot be archived twice.
 
 ## Layout
 
@@ -52,6 +66,7 @@ src/main/kotlin/gg/aquatic/bot
   discord/           DiscordService: login, guild command sync, gateway probe
   command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
+  product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   http/              HttpServer, HttpRoutes, HealthRoutes
   health/            HealthCheck and its probes
   persistence/       Database (Hikari + Exposed), Migrations
