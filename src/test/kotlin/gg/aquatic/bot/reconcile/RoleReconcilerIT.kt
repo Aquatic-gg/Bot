@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Tag
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -47,6 +48,10 @@ class RoleReconcilerIT {
 
     private fun reconciler(gateway: GuildRoleGateway, grants: SubuserGrants = SubuserGrants.None): RoleReconciler =
         RoleReconciler(database, store, gateway, CUSTOMER_ROLE, grants, limiter = RoleChangeLimiter(changes = 1_000))
+
+    // Each test builds its own pool; releasing it keeps the shared server under its connection limit.
+    @AfterTest
+    fun closeDatabase() = runBlocking { database.stop() }
 
     private suspend fun eventually(condition: () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(10) }
 
