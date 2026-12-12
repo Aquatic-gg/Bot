@@ -1,7 +1,11 @@
 package gg.aquatic.bot.app
 
 import gg.aquatic.bot.config.BotConfig
+import gg.aquatic.bot.command.CommandRegistry
+import gg.aquatic.bot.command.HealthCommand
+import gg.aquatic.bot.discord.DiscordService
 import gg.aquatic.bot.health.HealthCheck
+import gg.aquatic.bot.health.HealthProbe
 import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
@@ -21,12 +25,20 @@ class BotApplication(private val config: BotConfig) {
     private val logger = LoggerFactory.getLogger(BotApplication::class.java)
 
     private val database = Database(config)
-    private val healthCheck = HealthCheck(mapOf("database" to database.probe))
+
+    // The health check and /health reach the Discord service through lambdas: it is built after them, from the registry they feed.
+    private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
     private val routes: List<HttpRoutes> = listOf(HealthRoutes(healthCheck))
+
+    private val commands: CommandRegistry = CommandRegistry().apply {
+        register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
+    }
+    private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands)
 
     private val services: List<Service> = listOf(
         database,
         HttpServer(config.httpHost, config.httpPort, routes),
+        discord,
     )
     private val lifecycle = Lifecycle(services)
 
