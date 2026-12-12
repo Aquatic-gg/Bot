@@ -23,6 +23,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `HTTP_HOST` | no | Bind address of the HTTP server, default `0.0.0.0` |
 | `HTTP_PORT` | no | HTTP port, default `8080` |
 | `DATABASE_POOL_SIZE` | no | Connection pool size 1 to 50, default `5` |
+| `DATABASE_SOCKET_TIMEOUT_SECONDS` | no | Seconds a database connection may wait for the server before the call fails (pgjdbc `socketTimeout`), 1 to 3600, default `30`; a statement that legitimately runs longer, such as a large migration, needs a higher value |
 | `LOG_LEVEL` | no | Logback root level, default `INFO` |
 
 The bot requests no privileged gateway intent (JDA always adds the unprivileged `GUILDS` one). A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
