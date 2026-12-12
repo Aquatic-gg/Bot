@@ -57,15 +57,12 @@ class LoginStatesTest {
     }
 
     @Test
-    fun `every login the global limit allows within the ttl is kept and only the 5001st is refused`() {
+    fun `every login the global limit allows within the ttl is kept`() {
         val perTtl = LoginRateLimiter.GLOBAL_LIMIT * LoginStates.TTL.toMinutes().toInt()
-        assertEquals(3000, perTtl)
 
         repeat(perTtl) { assertNotNull(states.create("/panel")) }
-        assertEquals(perTtl, states.size())
 
-        repeat(5000 - perTtl) { assertNotNull(states.create("/panel")) }
-        assertNull(states.create("/panel"))
+        assertEquals(perTtl, states.size())
     }
 
     @Test

@@ -235,57 +235,48 @@ class PanelAccessTest {
     }
 
     @Test
-    fun `a client that disconnects mid-response is not an error`() = testApplication {
-        val dropping = PanelTestKit { _, _ ->
+    fun `a client disconnect, however wrapped, is not an error and any other failure is an incident`() = testApplication {
+        val disconnects = mapOf(
+            "/gone-plain" to { ClosedChannelException() },
+            "/gone-write" to { ClosedWriteChannelException(null) },
+            "/gone-wrapped" to { IllegalStateException("response failed", ClosedWriteChannelException(null)) },
+            "/gone-deep" to {
+                RuntimeException("outer", IllegalStateException("middle", ClosedChannelException()))
+            },
+        )
+        val incidents = mapOf(
+            "/boom" to { IllegalStateException("real failure") },
+            "/db" to { IllegalStateException("query failed", IOException("Connection reset")) },
+        )
+        val kit = PanelTestKit { _, _ ->
             listOf(
                 PanelScreen {
-                    page("/gone", Permission.DASHBOARD_VIEW) { throw ClosedChannelException() }
-                    page("/boom", Permission.DASHBOARD_VIEW) { error("real failure") }
-                },
-            )
-        }
-        val client = dropping.start(this)
-        val session = dropping.loggedIn()
-        val appender = ListAppender<ILoggingEvent>().also { it.start() }
-        val panelLogger = LoggerFactory.getLogger("gg.aquatic.bot.panel.web.PanelErrors") as Logger
-        panelLogger.addAppender(appender)
-        try {
-            val gone = runCatching { dropping.get(client, "/panel/gone", sessionCookie(session.cookie)) }
-            assertTrue(appender.list.none { it.level == Level.ERROR }, "a disconnect is not logged as an error")
-            assertFalse("incident id" in gone.getOrNull()?.bodyAsText().orEmpty(), "the panel error page is not sent")
-
-            dropping.get(client, "/panel/boom", sessionCookie(session.cookie))
-            assertEquals(1, appender.list.count { it.level == Level.ERROR })
-        } finally {
-            panelLogger.detachAppender(appender)
-        }
-    }
-
-    @Test
-    fun `an io failure whose message says connection reset is still an incident`() = testApplication {
-        val failing = PanelTestKit { _, _ ->
-            listOf(
-                PanelScreen {
-                    page("/db", Permission.DASHBOARD_VIEW) {
-                        throw IllegalStateException("query failed", IOException("Connection reset"))
+                    (disconnects + incidents).forEach { (path, failure) ->
+                        page(path, Permission.DASHBOARD_VIEW) { throw failure() }
                     }
-                    page("/closed", Permission.DASHBOARD_VIEW) { throw ClosedWriteChannelException(null) }
                 },
             )
         }
-        val client = failing.start(this)
-        val session = failing.loggedIn()
+        val client = kit.start(this)
+        val session = kit.loggedIn()
         val appender = ListAppender<ILoggingEvent>().also { it.start() }
         val panelLogger = LoggerFactory.getLogger("gg.aquatic.bot.panel.web.PanelErrors") as Logger
         panelLogger.addAppender(appender)
         try {
-            val db = failing.get(client, "/panel/db", sessionCookie(session.cookie))
-            assertEquals(HttpStatusCode.InternalServerError, db.status)
-            assertContains(db.bodyAsText(), "incident")
-            assertEquals(1, appender.list.count { it.level == Level.ERROR })
+            for (path in disconnects.keys) {
+                val gone = runCatching { kit.get(client, "/panel$path", sessionCookie(session.cookie)) }
+                assertTrue(appender.list.none { it.level == Level.ERROR }, "$path is not logged as an error")
+                assertFalse("incident id" in gone.getOrNull()?.bodyAsText().orEmpty(), "$path sends no error page")
+            }
 
-            runCatching { failing.get(client, "/panel/closed", sessionCookie(session.cookie)) }
-            assertEquals(1, appender.list.count { it.level == Level.ERROR }, "a closed channel adds no error")
+            var errors = 0
+            for (path in incidents.keys) {
+                val response = kit.get(client, "/panel$path", sessionCookie(session.cookie))
+                assertEquals(HttpStatusCode.InternalServerError, response.status, path)
+                assertContains(response.bodyAsText(), "incident")
+                errors++
+                assertEquals(errors, appender.list.count { it.level == Level.ERROR }, path)
+            }
         } finally {
             panelLogger.detachAppender(appender)
         }
