@@ -107,6 +107,16 @@ class EnvConfigTest {
     }
 
     @Test
+    fun `load rejects a socketTimeout in the DATABASE_URL because it would override the configured one`() {
+        for (url in listOf("jdbc:postgresql://db/bot?socketTimeout=0", "jdbc:postgresql://db/bot?ssl=true&SOCKETTIMEOUT=5")) {
+            val problems = problems(valid + ("DATABASE_URL" to url))
+
+            assertEquals(listOf("DATABASE_URL"), problems.map { it.substringBefore(' ') }, url)
+            assertTrue("DATABASE_SOCKET_TIMEOUT_SECONDS" in problems.single(), url)
+        }
+    }
+
+    @Test
     fun `load accepts a DATABASE_URL with harmless parameters`() {
         val config = EnvConfig.load(valid + ("DATABASE_URL" to "jdbc:postgresql://db:5432/bot?sslmode=require"))
 

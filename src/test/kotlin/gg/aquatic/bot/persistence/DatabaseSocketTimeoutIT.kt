@@ -6,6 +6,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.testcontainers.postgresql.PostgreSQLContainer
+import java.net.SocketTimeoutException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -38,10 +39,13 @@ class DatabaseSocketTimeoutIT {
         val database = Database(config(timeoutSeconds = 1))
         database.start()
         try {
+            lateinit var failure: Exception
             val elapsed = measureTime {
-                assertFailsWith<Exception> { database.transaction { exec("SELECT pg_sleep(30)") } }
+                failure = assertFailsWith<Exception> { database.transaction { exec("SELECT pg_sleep(30)") } }
             }
 
+            val causes = generateSequence<Throwable>(failure) { it.cause }
+            assertTrue(causes.any { it is SocketTimeoutException }, "failed for another reason: $failure")
             assertTrue(elapsed < 15.seconds, "the stalled query blocked for $elapsed")
             assertEquals(true, database.probe.check())
         } finally {
