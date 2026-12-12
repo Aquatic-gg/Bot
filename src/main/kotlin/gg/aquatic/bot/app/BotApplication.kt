@@ -13,10 +13,15 @@ import gg.aquatic.bot.health.HealthProbe
 import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
+import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductCommand
 import gg.aquatic.bot.product.ProductService
+import gg.aquatic.bot.product.RoleGuard
+import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
+import gg.aquatic.bot.reconcile.RoleReconcileJob
+import gg.aquatic.bot.reconcile.RoleReconciler
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
@@ -44,18 +49,28 @@ class BotApplication(private val config: BotConfig) {
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
-        register(ProductCommand(ProductService(AuditedTransactions(database)), productCatalog))
+        register(ProductCommand(ProductService(AuditedTransactions(database)), productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
     }
-    private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands)
+
+    // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
+    private val roleReconciler = RoleReconciler(
+        database,
+        LicenseStore(database),
+        JdaGuildRoleGateway { discord.guild() },
+        config.customerRoleId,
+    )
+    private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
 
     private val jobs: List<ScheduledJob> = listOfNotNull(
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
+        RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
     )
 
     private val services: List<Service> = listOf(
         database,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
+        roleReconciler,
         JobScheduler(jobs),
     )
     private val lifecycle = Lifecycle(services)

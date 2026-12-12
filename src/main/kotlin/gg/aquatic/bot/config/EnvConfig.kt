@@ -12,6 +12,8 @@ object EnvConfig {
     const val DATABASE_SOCKET_TIMEOUT_SECONDS = "DATABASE_SOCKET_TIMEOUT_SECONDS"
     const val LOG_LEVEL = "LOG_LEVEL"
     const val AUDIT_RETENTION_DAYS = "AUDIT_RETENTION_DAYS"
+    const val RECONCILE_INTERVAL_MINUTES = "RECONCILE_INTERVAL_MINUTES"
+    const val CUSTOMER_ROLE_ID = "CUSTOMER_ROLE_ID"
 
     private const val JDBC_PREFIX = "jdbc:postgresql://"
     private val CREDENTIAL_PARAMETERS = listOf("user", "password", "sslpassword")
@@ -19,6 +21,7 @@ object EnvConfig {
     private val POOL_SIZES = 1..50
     private val SOCKET_TIMEOUTS = 1..3600
     private val RETENTION_DAYS = 30..3650
+    private val RECONCILE_MINUTES = 5..1440
 
     fun load(env: Map<String, String>): BotConfig {
         val problems = mutableListOf<String>()
@@ -68,6 +71,10 @@ object EnvConfig {
         val poolSize = number(DATABASE_POOL_SIZE, 5, POOL_SIZES)
         val socketTimeout = number(DATABASE_SOCKET_TIMEOUT_SECONDS, BotConfig.DEFAULT_SOCKET_TIMEOUT_SECONDS, SOCKET_TIMEOUTS)
         val auditRetentionDays = optionalNumber(AUDIT_RETENTION_DAYS, RETENTION_DAYS)
+        val reconcileMinutes = number(RECONCILE_INTERVAL_MINUTES, BotConfig.DEFAULT_RECONCILE_INTERVAL_MINUTES, RECONCILE_MINUTES)
+        val customerRaw = env[CUSTOMER_ROLE_ID]?.trim().takeUnless { it.isNullOrEmpty() }
+        val customerRoleId = customerRaw?.toLongOrNull()?.takeIf { it > 0 }
+        if (customerRaw != null && customerRoleId == null) problems += "$CUSTOMER_ROLE_ID must be a positive whole number"
         val logLevel = logLevel()
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
@@ -83,6 +90,8 @@ object EnvConfig {
             databaseSocketTimeoutSeconds = socketTimeout,
             logLevel = logLevel,
             auditRetentionDays = auditRetentionDays,
+            reconcileIntervalMinutes = reconcileMinutes,
+            customerRoleId = customerRoleId,
         )
     }
 

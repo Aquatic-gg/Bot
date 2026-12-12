@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.statements.UpdateStatement
 import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
@@ -84,6 +85,11 @@ class LicenseStore(
     suspend fun licensesOf(discordUserId: Long): List<License> = database.transaction {
         LicenseTable.selectAll().where { LicenseTable.holderDiscordId eq discordUserId }
             .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    /** Every license whatever its status, read inside the caller's transaction so the reconciler sees one consistent state. */
+    fun all(tx: JdbcTransaction): List<License> = tx.run {
+        LicenseTable.selectAll().orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
     }
 
     /** Every license that gives its holder a product at [now], for the reconciler. */

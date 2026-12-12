@@ -26,8 +26,10 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DATABASE_SOCKET_TIMEOUT_SECONDS` | no | Seconds a database connection may wait for the server before the call fails (pgjdbc `socketTimeout`), 1 to 3600, default `30`; a statement that legitimately runs longer, such as a large migration, needs a higher value |
 | `LOG_LEVEL` | no | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` (case-insensitive), default `INFO`; empty means the default, anything else stops the start |
 | `AUDIT_RETENTION_DAYS` | no | Days to keep audit entries, 30 to 3650; empty keeps them forever (the default), anything else stops the start |
+| `RECONCILE_INTERVAL_MINUTES` | no | Minutes between full role reconciliation passes, 5 to 1440, default `60`; anything else stops the start |
+| `CUSTOMER_ROLE_ID` | no | Role every license holder gets besides the product role; empty means no customer role, otherwise a positive role id |
 
-The bot requests no privileged gateway intent (JDA always adds the unprivileged `GUILDS` one). A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
+The bot requests one privileged gateway intent, `GUILD_MEMBERS` (for member joins and for finding who holds a product role). Enable **Server Members Intent** in the developer portal under Bot, Privileged Gateway Intents. Members are not cached; the bot reads them from Discord when needed.
 
 ## Health
 
@@ -56,6 +58,14 @@ A product role cannot be @everyone, a role managed by an integration, a role abo
 
 The **public read model** (`ProductCatalog.publicProducts`, `ProductView`) exposes the slug, name, status, listings, version source and supported versions only, never Discord ids or timestamps; the **admin model** (`Product`, `/product list`) adds the role, ticket category, id and timestamps. **Archiving** keeps the row, its listings, its history and (later) its licenses: an archived product stays in the admin list and in `/audit product`, is marked archived in the public read model, and cannot be archived twice.
 
+## Licenses and roles
+
+Discord roles are a projection of the licenses: a member holds a product role exactly while an active, unsuspended, unexpired license of that product names them (and the customer role while they hold any). The bot adds and removes only product roles and the customer role, never any other role.
+
+- A change to a license, and a member joining the guild, reconciles that member shortly after the change commits. A full pass runs every `RECONCILE_INTERVAL_MINUTES` over every license holder and every member holding a product role, so a role edited by hand is reverted at the next pass.
+- Role changes are paced at five per second; a member who left the guild is skipped, and a failure for one member is logged and never stops the others. If the database cannot be read, no role is removed.
+- The bot's own role must sit above every product role and the customer role, otherwise Discord refuses the change; the refusal is logged.
+
 ## Layout
 
 ```
@@ -63,7 +73,9 @@ src/main/kotlin/gg/aquatic/bot
   Main.kt            entry point: config, start, exit code
   app/               BotApplication (composition root), Lifecycle, Service
   config/            environment to BotConfig, validation
-  discord/           DiscordService: login, guild command sync, gateway probe
+  discord/           DiscordService: login, guild command sync, member joins, gateway probe
+  reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
+  license/           licenses: LicenseStore
   command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand

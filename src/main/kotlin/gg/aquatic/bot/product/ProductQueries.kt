@@ -4,6 +4,7 @@ import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 
 /** Reads products with their listings; shared by the catalog and by the service, which returns what it wrote. */
@@ -21,6 +22,11 @@ internal object ProductQueries {
         rows.map { row ->
             row.toProduct(listings[row[ProductTable.id]].orEmpty().sortedBy { it.marketplace.ordinal })
         }
+    }
+
+    /** Role of every product, archived ones included; null for a product without a role. */
+    fun roleIds(tx: JdbcTransaction): Map<Long, Long?> = tx.run {
+        ProductTable.select(ProductTable.id, ProductTable.discordRoleId).associate { it[ProductTable.id] to it[ProductTable.discordRoleId] }
     }
 
     fun ResultRow.toListing() = Listing(

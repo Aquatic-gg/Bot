@@ -1,0 +1,174 @@
+package gg.aquatic.bot.reconcile
+
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.license.License
+import gg.aquatic.bot.license.LicenseSource
+import gg.aquatic.bot.license.LicenseStatus
+import gg.aquatic.bot.license.LicenseStore
+import gg.aquatic.bot.persistence.PostgresTestDatabase
+import gg.aquatic.bot.product.Product
+import gg.aquatic.bot.product.ProductInput
+import gg.aquatic.bot.product.ProductResult
+import gg.aquatic.bot.product.ProductRules
+import gg.aquatic.bot.product.ProductService
+import gg.aquatic.bot.product.Validation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+
+@Tag("integration")
+class RoleReconcilerIT {
+    private val database = PostgresTestDatabase.startedService()
+    private val audited = AuditedTransactions(database)
+    private val store = LicenseStore(database)
+    private val staff = Actor.Staff(111L)
+    private val reason = checkNotNull(Reason.parse("because tests"))
+
+    private val crates = product("crates", CRATES_ROLE)
+    private val tags = product("tags", TAGS_ROLE)
+
+    private fun product(slug: String, roleId: Long): Long = runBlocking {
+        val input = assertIs<Validation.Valid<ProductInput>>(ProductRules.input(slug, slug, roleId, null, null, null)).value
+        assertIs<ProductResult.Ok<Product>>(ProductService(audited).create(staff, reason, input)).value.id
+    }
+
+    private fun license(productId: Long, holder: Long, status: LicenseStatus = LicenseStatus.ACTIVE): License = runBlocking {
+        audited.write(staff, reason) { scope ->
+            store.create(scope, productId, holder, LicenseSource.MANUAL).also { if (status != LicenseStatus.ACTIVE) store.setStatus(scope, it.id, status) }
+        }
+    }
+
+    private fun reconciler(gateway: GuildRoleGateway, grants: SubuserGrants = SubuserGrants.None): RoleReconciler =
+        RoleReconciler(database, store, gateway, CUSTOMER_ROLE, grants, limiter = RoleChangeLimiter(changes = 1_000))
+
+    private suspend fun eventually(condition: () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(10) }
+
+    @Test
+    fun `a missing product role and the customer role are added`() = runBlocking {
+        license(crates, 1L)
+        val gateway = FakeGuildRoleGateway(mapOf(1L to setOf(UNMANAGED)))
+
+        reconciler(gateway).reconcile(1L)
+
+        assertEquals(setOf(UNMANAGED, CRATES_ROLE, CUSTOMER_ROLE), gateway.members.getValue(1L))
+    }
+
+    @Test
+    fun `a managed role without a license is removed and an unmanaged one is never touched`() = runBlocking {
+        license(crates, 2L, LicenseStatus.REVOKED)
+        val gateway = FakeGuildRoleGateway(mapOf(2L to setOf(CRATES_ROLE, TAGS_ROLE, CUSTOMER_ROLE, UNMANAGED)))
+
+        reconciler(gateway).reconcile(2L)
+
+        assertEquals(setOf(UNMANAGED), gateway.members.getValue(2L))
+        assertEquals(listOf(CRATES_ROLE, TAGS_ROLE, CUSTOMER_ROLE).map { "remove 2 $it" }.toSet(), gateway.changes().toSet())
+    }
+
+    @Test
+    fun `a second pass over a settled member makes no change, a manual removal is restored`() = runBlocking {
+        license(crates, 1L)
+        val gateway = FakeGuildRoleGateway(mapOf(1L to emptySet()))
+        val reconciler = reconciler(gateway)
+        reconciler.reconcile(1L)
+        gateway.calls.clear()
+
+        reconciler.reconcile(1L)
+        assertEquals(emptyList(), gateway.changes())
+
+        gateway.members[1L] = setOf(CUSTOMER_ROLE)
+        reconciler.reconcile(1L)
+        assertEquals(listOf("add 1 $CRATES_ROLE"), gateway.changes())
+    }
+
+    @Test
+    fun `a user who is not in the guild is skipped`() = runBlocking {
+        license(crates, 3L)
+        val gateway = FakeGuildRoleGateway()
+
+        reconciler(gateway).reconcile(3L)
+
+        assertEquals(listOf("read 3"), gateway.calls)
+    }
+
+    @Test
+    fun `a refused change is skipped and the member's other changes still run, a departed member stops them`() = runBlocking {
+        license(crates, 1L)
+        license(crates, 2L)
+        val gateway = FakeGuildRoleGateway(mapOf(1L to emptySet(), 2L to emptySet()))
+        gateway.results["add 1 $CRATES_ROLE"] = RoleChangeResult.Denied("hierarchy")
+        gateway.results["add 2 $CRATES_ROLE"] = RoleChangeResult.NotMember
+        val reconciler = reconciler(gateway)
+
+        reconciler.reconcile(1L)
+        reconciler.reconcile(2L)
+
+        assertEquals(setOf(CUSTOMER_ROLE), gateway.members.getValue(1L))
+        assertEquals(setOf("add 1 $CRATES_ROLE", "add 1 $CUSTOMER_ROLE", "add 2 $CRATES_ROLE"), gateway.changes().toSet())
+        assertEquals(emptySet(), gateway.members.getValue(2L))
+    }
+
+    @Test
+    fun `a state that cannot be loaded removes nothing`() = runBlocking {
+        license(crates, 4L, LicenseStatus.REVOKED)
+        val gateway = FakeGuildRoleGateway(mapOf(4L to setOf(CRATES_ROLE, CUSTOMER_ROLE)))
+
+        assertFailsWith<IllegalStateException> { reconciler(gateway, SubuserGrants { error("grants unavailable") }).reconcile(4L) }
+
+        assertEquals(emptyList(), gateway.calls)
+        assertEquals(setOf(CRATES_ROLE, CUSTOMER_ROLE), gateway.members.getValue(4L))
+    }
+
+    @Test
+    fun `a full pass reconciles license holders and role holders, and one failing user does not stop the rest`() = runBlocking {
+        license(crates, 1L)
+        license(tags, 2L)
+        val gateway = FakeGuildRoleGateway(mapOf(1L to emptySet(), 2L to emptySet(), 3L to setOf(TAGS_ROLE, UNMANAGED)))
+        gateway.failingReads += 2L
+        val reconciler = reconciler(gateway)
+
+        reconciler.fullPass()
+        eventually { gateway.members.getValue(1L).size == 2 && gateway.members.getValue(3L) == setOf(UNMANAGED) }
+
+        assertEquals(setOf(CRATES_ROLE, CUSTOMER_ROLE), gateway.members.getValue(1L))
+        assertEquals(emptySet(), gateway.members.getValue(2L))
+        assertEquals(setOf(UNMANAGED), gateway.members.getValue(3L))
+        reconciler.stop()
+    }
+
+    @Test
+    fun `a license change enqueues the holder only after its commit`() = runBlocking {
+        val gateway = FakeGuildRoleGateway(mapOf(5L to emptySet()))
+        val reconciler = reconciler(gateway)
+        val writer = LicenseStore(database, reconciler)
+
+        audited.write(staff, reason) { writer.create(it, crates, 5L, LicenseSource.MANUAL) }
+        eventually { gateway.members.getValue(5L) == setOf(CRATES_ROLE, CUSTOMER_ROLE) }
+
+        gateway.calls.clear()
+        assertFailsWith<IllegalStateException> {
+            audited.write(staff, reason) {
+                writer.create(it, tags, 5L, LicenseSource.MANUAL)
+                error("later step failed")
+            }
+        }
+        gateway.members[6L] = emptySet()
+        reconciler.enqueue(6L)
+        eventually { "read 6" in gateway.calls }
+        assertEquals(listOf("read 6"), gateway.calls.toList())
+        reconciler.stop()
+    }
+
+    private companion object {
+        const val CRATES_ROLE = 100L
+        const val TAGS_ROLE = 200L
+        const val CUSTOMER_ROLE = 900L
+        const val UNMANAGED = 555L
+    }
+}

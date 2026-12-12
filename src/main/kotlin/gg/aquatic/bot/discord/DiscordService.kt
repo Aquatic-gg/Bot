@@ -14,16 +14,21 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.JDABuilder
+import net.dv8tion.jda.api.entities.Guild
+import net.dv8tion.jda.api.events.guild.member.GuildMemberJoinEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
 import net.dv8tion.jda.api.hooks.IEventManager
+import net.dv8tion.jda.api.requests.GatewayIntent
+import net.dv8tion.jda.api.utils.ChunkingFilter
+import net.dv8tion.jda.api.utils.MemberCachePolicy
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration as KotlinDuration
 
 /**
- * Logs in without any privileged gateway intent (slash commands need none), syncs the guild's commands and routes
+ * Logs in with the Server Members intent only, syncs the guild's commands and routes
  * interactions to the [CommandRegistry]. A failed start releases its own connection, because a failed start is never stopped.
  *
  * [connect] builds and logs in the client around the given event manager; tests replace it.
@@ -32,6 +37,7 @@ class DiscordService(
     private val token: String,
     private val guildId: Long,
     private val registry: CommandRegistry,
+    private val onMemberJoin: suspend (Long) -> Unit = {},
     private val connect: (IEventManager) -> JDA = { manager -> defaultConnect(token, manager) },
 ) : Service {
     override val name: String = "discord"
@@ -48,6 +54,9 @@ class DiscordService(
     /** Gateway latency in milliseconds, or -1 while there is no connection. */
     fun gatewayPing(): Long = jda?.gatewayPing ?: -1
 
+    /** The configured guild, or null before the login completes and after the stop. */
+    fun guild(): Guild? = jda?.getGuildById(guildId)
+
     override suspend fun start() {
         val listenerScope = CoroutineScope(
             SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, failure ->
@@ -56,6 +65,9 @@ class DiscordService(
         )
         val manager = CoroutineEventManager(listenerScope)
         manager.listener<SlashCommandInteractionEvent> { registry.dispatch(it) }
+        manager.listener<GuildMemberJoinEvent> { event ->
+            if (event.guild.idLong == guildId && !event.user.isBot) onMemberJoin(event.user.idLong)
+        }
 
         var client: JDA? = null
         try {
@@ -95,9 +107,15 @@ class DiscordService(
     private companion object {
         const val GRACEFUL_SECONDS = 3L
 
-        // JDA 6 has no GUILDS constant: JDABuilder always ORs the GUILDS bit into the identify payload, so an empty
-        // collection still receives GUILD_CREATE and fills the guild cache. Nothing privileged is requested.
+        // JDA 6 has no GUILDS constant: JDABuilder always ORs the GUILDS bit into the identify payload, so the
+        // GUILD_MEMBERS intent (privileged) is the only one added. Members are never cached or chunked: the reconciler
+        // retrieves the ones it needs, and member joins arrive as events.
         fun defaultConnect(token: String, manager: IEventManager): JDA =
-            JDABuilder.createLight(token, emptyList()).setEventManager(manager).setEnableShutdownHook(false).build()
+            JDABuilder.createLight(token, listOf(GatewayIntent.GUILD_MEMBERS))
+                .setMemberCachePolicy(MemberCachePolicy.NONE)
+                .setChunkingFilter(ChunkingFilter.NONE)
+                .setEventManager(manager)
+                .setEnableShutdownHook(false)
+                .build()
     }
 }
