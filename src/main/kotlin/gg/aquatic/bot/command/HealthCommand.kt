@@ -24,10 +24,12 @@ class HealthCommand(
         .setDefaultPermissions(DefaultMemberPermissions.enabledFor(Permission.MANAGE_SERVER))
 
     override suspend fun execute(event: SlashCommandInteractionEvent) {
+        // Discord drops an interaction that is not acknowledged within 3 seconds; the probes may take longer.
+        event.deferReply(true).await()
         val report = healthCheck.report()
         val readiness = if (report.ready) "ready" else "not ready: ${report.failing.joinToString()}"
         val uptime: Duration = startedAt.elapsedNow()
         val text = "Gateway ping: ${gatewayPing()} ms\nStatus: $readiness\nUptime: $uptime\nVersion: $version"
-        event.reply(text).setEphemeral(true).await()
+        event.hook.sendMessage(text).await()
     }
 }
