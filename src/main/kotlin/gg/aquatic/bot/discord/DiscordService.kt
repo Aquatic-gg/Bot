@@ -16,19 +16,23 @@ import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
+import net.dv8tion.jda.api.hooks.IEventManager
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration as KotlinDuration
 
 /**
- * Logs in without any gateway intent (slash commands need none), syncs the guild's commands and routes
+ * Logs in without any privileged gateway intent (slash commands need none), syncs the guild's commands and routes
  * interactions to the [CommandRegistry]. A failed start releases its own connection, because a failed start is never stopped.
+ *
+ * [connect] builds and logs in the client around the given event manager; tests replace it.
  */
 class DiscordService(
     private val token: String,
     private val guildId: Long,
     private val registry: CommandRegistry,
+    private val connect: (IEventManager) -> JDA = { manager -> defaultConnect(token, manager) },
 ) : Service {
     override val name: String = "discord"
     override val stopTimeout: KotlinDuration = 4.seconds
@@ -55,9 +59,7 @@ class DiscordService(
 
         var client: JDA? = null
         try {
-            val built = withContext(Dispatchers.IO) {
-                JDABuilder.createLight(token, emptyList()).setEventManager(manager).setEnableShutdownHook(false).build()
-            }
+            val built = withContext(Dispatchers.IO) { connect(manager) }
             client = built
             runInterruptible(Dispatchers.IO) { built.awaitReady() }
             val guild = built.getGuildById(guildId)
@@ -92,5 +94,10 @@ class DiscordService(
 
     private companion object {
         const val GRACEFUL_SECONDS = 3L
+
+        // JDA 6 has no GUILDS constant: JDABuilder always ORs the GUILDS bit into the identify payload, so an empty
+        // collection still receives GUILD_CREATE and fills the guild cache. Nothing privileged is requested.
+        fun defaultConnect(token: String, manager: IEventManager): JDA =
+            JDABuilder.createLight(token, emptyList()).setEventManager(manager).setEnableShutdownHook(false).build()
     }
 }

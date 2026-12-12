@@ -25,7 +25,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DATABASE_POOL_SIZE` | no | Connection pool size 1 to 50, default `5` |
 | `LOG_LEVEL` | no | Logback root level, default `INFO` |
 
-The bot requests no privileged gateway intent. A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
+The bot requests no privileged gateway intent (JDA always adds the unprivileged `GUILDS` one). A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
 
 ## Health
 
