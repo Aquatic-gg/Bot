@@ -57,6 +57,25 @@ class AuditLogIT {
     }
 
     @Test
+    fun `a page counts the older entries that did not fit and the user page counts too`() = runBlocking {
+        val product = AuditTarget(AuditTargetKind.PRODUCT, 7L)
+        repeat(5) { write(product, action = "product.update") }
+        write(AuditTarget(AuditTargetKind.PRODUCT, 8L))
+        repeat(3) { write(AuditTarget(AuditTargetKind.LICENSE, 1L + it), affected = 555L) }
+
+        val page = log.page(product, limit = 2)
+        val all = log.page(product, limit = 5)
+        val user = log.pageOfUser(555L, limit = 1)
+
+        assertEquals(2, page.entries.size)
+        assertEquals(3L, page.older)
+        assertEquals(0L, all.older)
+        assertEquals(1, user.entries.size)
+        assertEquals(2L, user.older)
+        assertEquals(0L, log.pageOfUser(424242L).older)
+    }
+
+    @Test
     fun `snapshots come back as written`() = runBlocking {
         val product = AuditTarget(AuditTargetKind.PRODUCT, 7L)
         write(product, before = Snapshot(mapOf("name" to "Old", "role" to null)), after = Snapshot(mapOf("name" to "New", "role" to "5")))

@@ -15,16 +15,23 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 /** Read side of the audit table. There is no write or delete here on purpose. */
 class AuditLog(private val database: Database) {
     /** The newest [limit] entries about [target], oldest first. */
-    suspend fun history(target: AuditTarget, limit: Int = DEFAULT_LIMIT): List<AuditEntry> = database.transaction {
+    suspend fun history(target: AuditTarget, limit: Int = DEFAULT_LIMIT): List<AuditEntry> = page(target, limit).entries
+
+    /** Entries about the user's subject plus entries that affected them; an unknown user has none and gets no subject. */
+    suspend fun historyOfUser(discordUserId: Long, limit: Int = DEFAULT_LIMIT): List<AuditEntry> =
+        pageOfUser(discordUserId, limit).entries
+
+    /** Like [history], with the count of older entries that did not fit in [limit]. */
+    suspend fun page(target: AuditTarget, limit: Int = DEFAULT_LIMIT): AuditPage = database.transaction {
         query(limit) { (AuditTable.targetKind eq target.kind.name) and (AuditTable.targetId eq target.id) }
     }
 
-    /** Entries about the user's subject plus entries that affected them; an unknown user has none and gets no subject. */
-    suspend fun historyOfUser(discordUserId: Long, limit: Int = DEFAULT_LIMIT): List<AuditEntry> = database.transaction {
+    /** Like [historyOfUser], with the count of older entries that did not fit in [limit]. */
+    suspend fun pageOfUser(discordUserId: Long, limit: Int = DEFAULT_LIMIT): AuditPage = database.transaction {
         val subject = SubjectTable.selectAll().where { SubjectTable.discordUserId eq discordUserId }
             .singleOrNull()?.get(SubjectTable.id)
         if (subject == null) {
-            emptyList()
+            AuditPage(emptyList(), 0)
         } else {
             query(limit) {
                 ((AuditTable.targetKind eq AuditTargetKind.USER.name) and (AuditTable.targetId eq subject)) or
@@ -33,10 +40,10 @@ class AuditLog(private val database: Database) {
         }
     }
 
-    private fun JdbcTransaction.query(limit: Int, where: () -> Op<Boolean>): List<AuditEntry> {
+    private fun JdbcTransaction.query(limit: Int, where: () -> Op<Boolean>): AuditPage {
         require(limit in 1..MAX_LIMIT) { "limit must be 1..$MAX_LIMIT: $limit" }
         val staff = SubjectTable.alias("staff")
-        return AuditTable
+        val entries = AuditTable
             .join(staff, JoinType.LEFT, AuditTable.actorSubject, staff[SubjectTable.id])
             .selectAll()
             .where(where())
@@ -44,6 +51,8 @@ class AuditLog(private val database: Database) {
             .limit(limit)
             .map { row -> row.toEntry(row[staff[SubjectTable.discordUserId]]) }
             .reversed()
+        val total = AuditTable.selectAll().where(where()).count()
+        return AuditPage(entries, total - entries.size)
     }
 
     private fun ResultRow.toEntry(staffDiscordId: Long?) = AuditEntry(
