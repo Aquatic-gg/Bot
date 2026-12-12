@@ -1,0 +1,60 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    application
+    id("gg.aquatic.testimpact") version "0.2.0"
+}
+
+kotlin {
+    jvmToolchain(25)
+}
+
+application {
+    mainClass.set("gg.aquatic.bot.MainKt")
+}
+
+dependencies {
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.jda)
+    implementation(libs.jda.ktx)
+    implementation(libs.ktor.server.core)
+    implementation(libs.ktor.server.cio)
+    implementation(libs.exposed.core)
+    implementation(libs.exposed.jdbc)
+    implementation(libs.exposed.shift)
+    implementation(libs.hikari)
+    implementation(libs.postgresql)
+    implementation(libs.slf4j.api)
+    runtimeOnly(libs.logback.classic)
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(kotlin("test"))
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.mockk)
+    testImplementation(libs.testcontainers.postgresql)
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+tasks.jar {
+    manifest {
+        attributes("Implementation-Version" to project.version)
+    }
+}
+
+tasks.test {
+    useJUnitPlatform {
+        excludeTags("integration", "benchmark")
+    }
+}
+
+val integrationTest by tasks.registering(Test::class) {
+    description = "Runs the tests tagged integration; they need Docker."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("integration")
+    }
+    shouldRunAfter(tasks.test)
+}

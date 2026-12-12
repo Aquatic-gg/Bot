@@ -1,0 +1,10 @@
+.git
+.github
+.gradle
+.kotlin
+.idea
+build
+out
+.env
+.env.*
+!.env.example

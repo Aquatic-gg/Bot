@@ -1,0 +1,81 @@
+# Bot
+
+The Aquatic community Discord bot: a Kotlin service (JDA, Ktor, PostgreSQL) that runs as one container. This repository is the skeleton: configuration, ordered startup and shutdown, Discord login with guild slash commands, health endpoints, database migrations and a job scheduler. Features (product registry, license sync, tickets, showcase) plug into the seams described below.
+
+## Quick start
+
+1. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`, `DISCORD_GUILD_ID` and `DATABASE_PASSWORD` (the other database values are set by `compose.yaml`).
+2. Invite the bot to your guild with the `bot` and `applications.commands` scopes.
+3. Run `docker compose up --build`.
+4. In the guild, `/health` (needs the Manage Server permission) answers privately with the gateway ping, readiness, uptime and version.
+
+## Configuration
+
+Environment variables only. A missing or invalid value stops the start with exit code 2 and a list of the offending variable names; values are never printed. `.env` is git-ignored and never enters the Docker build context.
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | yes | Bot token from the Discord developer portal |
+| `DISCORD_GUILD_ID` | yes | The community guild; commands are registered for it only |
+| `DATABASE_URL` | yes | `jdbc:postgresql://host:port/database`, without credentials in the URL |
+| `DATABASE_USER` | yes | Database user |
+| `DATABASE_PASSWORD` | yes | Database password |
+| `HTTP_HOST` | no | Bind address of the HTTP server, default `0.0.0.0` |
+| `HTTP_PORT` | no | HTTP port, default `8080` |
+| `DATABASE_POOL_SIZE` | no | Connection pool size 1 to 50, default `5` |
+| `LOG_LEVEL` | no | Logback root level, default `INFO` |
+
+The bot requests no privileged gateway intent (JDA always adds the unprivileged `GUILDS` one). A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
+
+## Health
+
+- `GET /health/live` answers 200 while the process runs.
+- `GET /health/ready` answers 200 when the database and the Discord gateway are healthy, otherwise 503 with the names of the failing probes. The container healthcheck uses it.
+
+## Layout
+
+```
+src/main/kotlin/gg/aquatic/bot
+  Main.kt            entry point: config, start, exit code
+  app/               BotApplication (composition root), Lifecycle, Service
+  config/            environment to BotConfig, validation
+  discord/           DiscordService: login, guild command sync, gateway probe
+  command/           SlashCommand, CommandRegistry, HealthCommand
+  http/              HttpServer, HttpRoutes, HealthRoutes
+  health/            HealthCheck and its probes
+  persistence/       Database (Hikari + Exposed), Migrations
+  schedule/          ScheduledJob, JobScheduler
+src/main/resources/db/migration   SQL migrations
+```
+
+Services start in order (database, HTTP, Discord, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
+
+## Extending
+
+`BotApplication` is the one place that lists everything; a feature appends to its lists.
+
+- **Slash command**: implement `SlashCommand` and `register` it on the `CommandRegistry`. Names are unique (a duplicate fails at startup). A command that throws answers the user with an ephemeral error. Answer within three seconds, or defer.
+- **HTTP route**: implement `HttpRoutes` and add it to the routes list. For a webhook (for example a marketplace) verify the signature over the raw body before parsing it, compare in constant time, and limit the body size.
+- **Scheduled job**: implement `ScheduledJob` (`interval` is a fixed delay after each run, so runs never overlap) and add it to the jobs list. A failing run is logged and the job runs again.
+- **Database**: all JDBC goes through `Database.transaction`, which runs a plain (non-suspending) block on a dispatcher as wide as the pool, so a transaction can never hold a connection while suspended. Never call blocking JDBC from a JDA or Ktor thread, and never `complete()` a JDA request inside a coroutine; use `await()`.
+
+## Migrations
+
+Schema changes are SQL files in `src/main/resources/db/migration`, named `V<n>__<description>.sql` and applied at startup by [exposed-shift](https://github.com/MrLarkyy/exposed-shift). A merged migration is immutable (checksums are verified). The bot refuses to start against a database that holds a migration newer than the build.
+
+## Tests
+
+```
+./gradlew test             unit tests, no Docker
+./gradlew integrationTest  tests tagged integration; need Docker (Testcontainers, postgres:18-alpine)
+```
+
+Tests are selected by the [TestImpact](https://github.com/Aquatic-gg/TestImpact) Gradle plugin: the default mode `auto` runs only the tests affected by the change. For a full run use `./gradlew test -PtestImpact=full` (or `TEST_IMPACT=full`); CI always does.
+
+## CI
+
+`.github/workflows/ci.yml` runs on pull requests and pushes to `master` with read-only permissions and no secrets: `./gradlew build integrationTest` with the full test selection, then `docker build`.
+
+## License
+
+Apache License 2.0, see `LICENSE`. Copyright 2026 Aquatic.

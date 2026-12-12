@@ -1,0 +1,1 @@
+-- Baseline: the skeleton owns no tables yet. Features add V2 and up; an applied migration is never edited.
