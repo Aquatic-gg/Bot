@@ -237,7 +237,9 @@ class AdminProductRoutesTest {
         val response = call(HttpMethod.Post, CREATE, """{"reason":"${"x".repeat(16 * 1024)}"}""")
 
         assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
-        assertEquals(emptyList(), trail.events)
+        val entry = trail.events.single()
+        assertEquals(StaffAuditAction.API_WRITE_REJECTED, entry.action)
+        assertEquals("payload_too_large", entry.detail)
         noWrites()
     }
 

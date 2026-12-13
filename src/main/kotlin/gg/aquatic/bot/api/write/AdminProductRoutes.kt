@@ -8,7 +8,6 @@ import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.service.ReplayGuard
 import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.ServiceAuth
-import gg.aquatic.bot.api.service.SignedBody
 import gg.aquatic.bot.api.service.StaffAuthorizer
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.http.HttpRoutes
@@ -50,7 +49,7 @@ class AdminProductRoutes(
     permissions: RolePermissions,
     private val products: ProductService,
     rejections: RejectionAudit,
-    private val guard: ApiRateGuard,
+    guard: ApiRateGuard,
 ) : HttpRoutes {
     private val logger = LoggerFactory.getLogger(AdminProductRoutes::class.java)
     private val authorizer = StaffAuthorizer(ServiceAuth(signature, replay, guard), directory, permissions, rejections)
@@ -106,8 +105,8 @@ class AdminProductRoutes(
         allowed: Set<String>,
         write: suspend (Actor.Staff, WriteBody) -> ProductResult<Product>,
     ) {
-        if (!guard.admitClient(call)) return
-        val bytes = SignedBody.read(call) ?: return
+        if (!authorizer.admit(call, endpoint, StaffAuthorizer.Access.WRITE)) return
+        val bytes = authorizer.body(call, endpoint, StaffAuthorizer.Access.WRITE) ?: return
         val actor = authorizer.authorize(call, endpoint, bytes, Permission.PRODUCTS_MANAGE, StaffAuthorizer.Access.WRITE)?.actor ?: return
         try {
             respond(call, write(actor, WriteBody.parse(bytes, allowed)))

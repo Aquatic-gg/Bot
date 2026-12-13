@@ -9,6 +9,7 @@ import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditQuery
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.AuditRetentionJob
 import gg.aquatic.bot.config.BotConfig
@@ -24,6 +25,7 @@ import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.discord.JdaDirectMessages
 import gg.aquatic.bot.discord.JdaMemberModeration
+import gg.aquatic.bot.discord.JdaMemberStandings
 import gg.aquatic.bot.expiry.ExpiryJob
 import gg.aquatic.bot.expiry.LicenseExpirySweep
 import gg.aquatic.bot.license.AccessPolicyStore
@@ -243,6 +245,9 @@ class BotApplication(private val config: BotConfig) {
             licenseService,
             subuserService,
             checkNotNull(userLookup),
+            punishmentService,
+            JdaMemberStandings { discord.guild() },
+            AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),
             productCatalog,
             checkNotNull(rejectionAudit),
             config.api.trustProxy,

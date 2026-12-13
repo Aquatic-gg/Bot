@@ -523,6 +523,132 @@
         }
       }
     },
+    "/api/v1/admin/users/{userId}/punishments": {
+      "get": {
+        "operationId": "listPunishments",
+        "summary": "The newest 50 punishments of a member, active and ended, newest first, with the count of older ones; needs licenses.read, sign with an empty body, recorded as a staff access (staff.punishment_list)",
+        "parameters": [
+          { "$ref": "#/components/parameters/UserId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The history; empty for a member without punishments",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PunishmentHistory" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      },
+      "post": {
+        "operationId": "punish",
+        "summary": "Punish a member with the rules of /punish (not yourself, no bot, no Administrator, staff only by an administrator, a mute needs a duration of at most 28 days and a member the invoker and the bot outrank); needs punishments.manage. Nothing is written when refused. A payment named with a blacklist of an already blacklisted member is added to it and answers paymentAdded",
+        "parameters": [
+          { "$ref": "#/components/parameters/UserId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PunishRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The punishment that was imposed, or the payment that was added to the member's blacklist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/PunishmentResult" },
+                    { "$ref": "#/components/schemas/PaymentAdded" }
+                  ]
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/PunishForbidden" },
+          "404": { "$ref": "#/components/responses/PunishNotFound" },
+          "409": { "$ref": "#/components/responses/PunishConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/punishments/{punishmentId}/pardon": {
+      "post": {
+        "operationId": "pardonPunishment",
+        "summary": "End an active punishment, like /pardon (a mute's timeout is lifted); needs punishments.manage",
+        "parameters": [
+          { "$ref": "#/components/parameters/PunishmentId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PardonRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The punishment that was ended",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PunishmentResult" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/PunishForbidden" },
+          "404": { "$ref": "#/components/responses/PunishNotFound" },
+          "409": { "$ref": "#/components/responses/PunishConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/audit/search": {
+      "post": {
+        "operationId": "searchAudit",
+        "summary": "One page of the audit trail, newest first, showing what /audit shows; needs audit.read. Filters and paging come from the signed body only (a query string has no effect). A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. The read is recorded as a staff access (staff.audit_read) that names the filter kinds, never the ids. Searching by actor alone walks the log backwards without an index, so each page is bounded by its limit only",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditSearchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The page; nextBefore is the cursor of the next older page, null on the last one",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AuditPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundWrite" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/v1/admin/products/{slug}": {
       "patch": {
         "operationId": "updateProduct",
@@ -700,6 +826,13 @@
           "pattern": "^[0-9]{1,19}$"
         }
       },
+      "PunishmentId": {
+        "name": "punishmentId",
+        "in": "path",
+        "required": true,
+        "description": "A punishment id as digits, 1 to 19 characters, above zero",
+        "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" }
+      },
       "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "schema": { "type": "string" } }
     },
     "headers": {
@@ -729,7 +862,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Forbidden": {
-        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read or licenses.manage), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
+        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read, licenses.manage or audit.read), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotFoundWrite": {
@@ -763,6 +896,18 @@
             }
           }
         }
+      },
+      "PunishForbidden": {
+        "description": "forbidden (no punishments.manage or not on the server), self_action (yourself), protected_member (a bot, a member with Administrator, or staff when the caller is no administrator) or outranked (a mute the staff member or the bot cannot apply by rank)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "PunishNotFound": {
+        "description": "not_found (unknown member, product or punishment)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "PunishConflict": {
+        "description": "already_active (the member already has that punishment), not_active (the punishment has ended), not_in_guild (a mute of a member who left the server) or nothing_to_change (the payment is already known)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Unavailable": {
         "description": "discord_unavailable (staff roles could not be read) or unavailable (replay guard full); sign the retry afresh",
@@ -1182,6 +1327,143 @@
             "pattern": "^[0-9]{1,4}[hdw]$",
             "description": "1h to 3650d, for example 7d"
           }
+        }
+      },
+      "PunishRequest": {
+        "type": "object",
+        "required": ["reason", "type"],
+        "properties": {
+          "reason": { "$ref": "#/components/schemas/Reason" },
+          "type": { "type": "string", "enum": ["WARN", "MUTE", "TICKET_BAN", "LICENSE_SUSPEND", "BLACKLIST"] },
+          "product": { "type": "string", "description": "Product slug; every product when missing" },
+          "duration": {
+            "type": "string",
+            "pattern": "^[0-9]{1,4}[hdw]$",
+            "description": "1h to 3650d, for example 30d; until pardoned when missing. A mute needs it, at most 28d (otherwise 400 invalid_field duration)"
+          },
+          "marketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"], "description": "Blacklist only, together with paymentRef" },
+          "paymentRef": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "Blacklist only, together with marketplace" }
+        }
+      },
+      "PardonRequest": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": { "reason": { "$ref": "#/components/schemas/Reason" } }
+      },
+      "AuditSearchRequest": {
+        "type": "object",
+        "description": "At least one of userId, actorId and product; userId and product together are refused. No reason is accepted",
+        "properties": {
+          "userId": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Entries about this member, as /audit user shows them" },
+          "actorId": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Entries made by this staff member" },
+          "product": { "type": "string", "description": "Product slug, archived products too" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 25 },
+          "before": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The nextBefore of the previous page" }
+        }
+      },
+      "PunishmentHistory": {
+        "type": "object",
+        "required": ["userId", "punishments", "older"],
+        "properties": {
+          "userId": { "type": "string" },
+          "punishments": { "type": "array", "items": { "$ref": "#/components/schemas/PunishmentPast" }, "description": "At most 50, newest first" },
+          "older": { "type": "integer", "format": "int64", "description": "How many older punishments are not listed" }
+        }
+      },
+      "PunishmentPast": {
+        "type": "object",
+        "required": ["id", "type", "product", "createdAt", "expiresAt", "endedAt", "endKind"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string", "enum": ["WARN", "MUTE", "TICKET_BAN", "LICENSE_SUSPEND", "BLACKLIST"] },
+          "product": { "allOf": [{ "$ref": "#/components/schemas/LicenseProduct" }], "nullable": true },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time", "nullable": true },
+          "endedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "endKind": { "type": "string", "enum": ["PARDONED", "LAPSED"], "nullable": true }
+        }
+      },
+      "PunishmentResult": {
+        "type": "object",
+        "required": ["punishment", "subusers", "discord"],
+        "properties": {
+          "punishment": { "$ref": "#/components/schemas/PunishmentRecord" },
+          "subusers": { "type": "integer", "description": "Subusers whose access the punishment affected" },
+          "discord": { "$ref": "#/components/schemas/DiscordTimeout" }
+        }
+      },
+      "PunishmentRecord": {
+        "type": "object",
+        "required": ["id", "type", "productId", "createdAt", "expiresAt", "endedAt", "endKind"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string", "enum": ["WARN", "MUTE", "TICKET_BAN", "LICENSE_SUSPEND", "BLACKLIST"] },
+          "productId": { "type": "string", "nullable": true },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time", "nullable": true },
+          "endedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "endKind": { "type": "string", "enum": ["PARDONED", "LAPSED"], "nullable": true }
+        }
+      },
+      "DiscordTimeout": {
+        "type": "object",
+        "nullable": true,
+        "description": "The timeout Discord was asked for or lifted; null for every type but a mute. The punishment stays stored when Discord refused it",
+        "required": ["applied", "problem"],
+        "properties": {
+          "applied": { "type": "boolean" },
+          "problem": { "type": "string", "nullable": true }
+        }
+      },
+      "PaymentAdded": {
+        "type": "object",
+        "required": ["punishmentId", "paymentAdded"],
+        "properties": {
+          "punishmentId": { "type": "string" },
+          "paymentAdded": { "type": "boolean", "enum": [true] }
+        }
+      },
+      "AuditPage": {
+        "type": "object",
+        "required": ["entries", "nextBefore"],
+        "properties": {
+          "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AuditRow" } },
+          "nextBefore": { "type": "string", "nullable": true, "description": "Pass as before for the next older page; null on the last page" }
+        }
+      },
+      "AuditRow": {
+        "type": "object",
+        "required": ["id", "occurredAt", "actor", "action", "reason", "changedKeys", "target"],
+        "properties": {
+          "id": { "type": "string" },
+          "occurredAt": { "type": "string", "format": "date-time" },
+          "actor": { "allOf": [{ "$ref": "#/components/schemas/AuditActor" }], "nullable": true, "description": "Null when the person was erased" },
+          "action": { "type": "string" },
+          "reason": { "type": "string" },
+          "changedKeys": { "type": "array", "items": { "type": "string" }, "description": "Names only, never the values" },
+          "target": { "$ref": "#/components/schemas/AuditTarget" }
+        }
+      },
+      "AuditActor": {
+        "type": "object",
+        "required": ["kind"],
+        "description": "kind staff has userId, kind system has source",
+        "properties": {
+          "kind": { "type": "string", "enum": ["staff", "system"] },
+          "userId": { "type": "string" },
+          "source": { "type": "string" }
+        }
+      },
+      "AuditTarget": {
+        "type": "object",
+        "required": ["kind"],
+        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), ACCESS has none",
+        "properties": {
+          "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS"] },
+          "productId": { "type": "string" },
+          "slug": { "type": "string", "nullable": true },
+          "licenseId": { "type": "string" },
+          "userId": { "type": "string", "nullable": true }
         }
       },
       "Error": {

@@ -279,7 +279,23 @@ class LicenseAdminRoutesTest {
         assertEquals(HttpStatusCode.OK, first.status)
         assertEquals(HttpStatusCode.TooManyRequests, second.status)
         assertEquals("60", second.headers["Retry-After"])
+        val entry = trail.events.single()
+        assertEquals(StaffAuditAction.API_WRITE_REJECTED, entry.action)
+        assertEquals("rate_limited", entry.detail)
         coVerify(exactly = 1) { licenses.revoke(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a body over 16 KiB is 413 and audited as payload_too_large`() = testApplication {
+        serve()
+
+        val response = call(HttpMethod.Post, "$USER/revoke", """{"reason":"${"x".repeat(17 * 1024)}"}""")
+
+        assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        val entry = trail.events.single()
+        assertEquals(StaffAuditAction.API_WRITE_REJECTED, entry.action)
+        assertEquals("payload_too_large", entry.detail)
+        noServiceCalls()
     }
 
     private companion object {
