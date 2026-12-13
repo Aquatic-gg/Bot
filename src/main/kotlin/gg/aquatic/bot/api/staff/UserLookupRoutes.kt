@@ -39,7 +39,7 @@ class UserLookupRoutes(
     permissions: RolePermissions,
     private val lookup: UserLookup,
     rejections: RejectionAudit,
-    private val guard: ApiRateGuard,
+    guard: ApiRateGuard,
 ) : HttpRoutes {
     private val logger = LoggerFactory.getLogger(UserLookupRoutes::class.java)
     private val authorizer = StaffAuthorizer(ServiceAuth(signature, replay, guard), directory, permissions, rejections)
@@ -60,7 +60,7 @@ class UserLookupRoutes(
 
     /** [read] answers the body, or null for a license that does not exist. */
     private suspend fun serve(call: ApplicationCall, endpoint: ApiEndpoint, read: suspend (StaffCaller) -> JsonObject?) {
-        if (!guard.admitClient(call)) return
+        if (!authorizer.admit(call, endpoint, StaffAuthorizer.Access.READ)) return
         val caller = authorizer.authorize(call, endpoint, NO_BODY, Permission.LICENSES_READ, StaffAuthorizer.Access.READ) ?: return
         try {
             val body = read(caller) ?: return ApiError.NOT_FOUND.respond(call)

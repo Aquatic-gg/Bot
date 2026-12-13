@@ -1,8 +1,17 @@
 package gg.aquatic.bot.api.staff
 
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditEntry
+import gg.aquatic.bot.audit.AuditSlice
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.audit.changedKeys
+import gg.aquatic.bot.discord.ModerationResult
 import gg.aquatic.bot.license.License
 import gg.aquatic.bot.lookup.LicenseDetail
+import gg.aquatic.bot.lookup.PunishmentHistory
 import gg.aquatic.bot.lookup.UserProfile
+import gg.aquatic.bot.punishment.Punishment
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -51,6 +60,96 @@ object StaffJson {
         JsonObject(linkedMapOf("licenseId" to id(licenseId), "expiresAt" to JsonPrimitive(expiresAt.toString())))
 
     fun removed(hadAccess: Boolean): JsonObject = JsonObject(linkedMapOf("hadAccess" to JsonPrimitive(hadAccess)))
+
+    fun punishmentHistory(history: PunishmentHistory): JsonObject = JsonObject(
+        linkedMapOf(
+            "userId" to id(history.userId),
+            "punishments" to JsonArray(history.entries.map(::past)),
+            "older" to JsonPrimitive(history.older),
+        ),
+    )
+
+    /** A punishment just imposed or lifted; [discord] is the timeout Discord was asked for, null when it was not involved. */
+    fun punished(punishment: Punishment, subusers: Int, discord: ModerationResult?): JsonObject = JsonObject(
+        linkedMapOf(
+            "punishment" to JsonObject(
+                linkedMapOf(
+                    "id" to id(punishment.id),
+                    "type" to JsonPrimitive(punishment.type.name),
+                    "productId" to (punishment.productId?.let(::id) ?: JsonNull),
+                    "createdAt" to JsonPrimitive(punishment.createdAt.toString()),
+                    "expiresAt" to instant(punishment.expiresAt),
+                    "endedAt" to instant(punishment.endedAt),
+                    "endKind" to (punishment.endKind?.let { JsonPrimitive(it.name) } ?: JsonNull),
+                ),
+            ),
+            "subusers" to JsonPrimitive(subusers),
+            "discord" to when (discord) {
+                null -> JsonNull
+                ModerationResult.Applied -> JsonObject(linkedMapOf("applied" to JsonPrimitive(true), "problem" to JsonNull))
+                is ModerationResult.Denied -> JsonObject(linkedMapOf("applied" to JsonPrimitive(false), "problem" to JsonPrimitive(discord.reason)))
+            },
+        ),
+    )
+
+    fun paymentAdded(punishmentId: Long): JsonObject =
+        JsonObject(linkedMapOf("punishmentId" to id(punishmentId), "paymentAdded" to JsonPrimitive(true)))
+
+    /**
+     * One page of the audit trail with exactly what `/audit` shows of each entry (time, actor, action, reason, the names of
+     * the changed keys) plus the target's public identity. Snapshot values, the affected subject and subject ids are never
+     * read here.
+     */
+    fun auditSlice(slice: AuditSlice): JsonObject = JsonObject(
+        linkedMapOf(
+            "entries" to JsonArray(slice.entries.map { auditRow(it, slice) }),
+            "nextBefore" to (slice.nextBefore?.let(::id) ?: JsonNull),
+        ),
+    )
+
+    private fun auditRow(entry: AuditEntry, slice: AuditSlice): JsonObject = JsonObject(
+        linkedMapOf(
+            "id" to id(entry.id),
+            "occurredAt" to JsonPrimitive(entry.occurredAt.toInstant().toString()),
+            "actor" to when (val actor = entry.actor) {
+                is Actor.Staff -> JsonObject(linkedMapOf("kind" to JsonPrimitive("staff"), "userId" to id(actor.discordUserId)))
+                is Actor.System -> JsonObject(linkedMapOf("kind" to JsonPrimitive("system"), "source" to JsonPrimitive(actor.source)))
+                null -> JsonNull
+            },
+            "action" to JsonPrimitive(entry.action.value),
+            "reason" to JsonPrimitive(entry.reason),
+            "changedKeys" to JsonArray(entry.changedKeys().map(::JsonPrimitive)),
+            "target" to auditTarget(entry.target, slice),
+        ),
+    )
+
+    private fun auditTarget(target: AuditTarget, slice: AuditSlice): JsonObject {
+        val kind = JsonPrimitive(target.kind.name)
+        return JsonObject(
+            when (target.kind) {
+                AuditTargetKind.PRODUCT -> linkedMapOf(
+                    "kind" to kind,
+                    "productId" to id(target.id),
+                    "slug" to (slice.productSlugs[target.id]?.let(::JsonPrimitive) ?: JsonNull),
+                )
+                AuditTargetKind.LICENSE -> linkedMapOf("kind" to kind, "licenseId" to id(target.id))
+                AuditTargetKind.USER -> linkedMapOf("kind" to kind, "userId" to (slice.targetUsers[target.id]?.let(::id) ?: JsonNull))
+                AuditTargetKind.ACCESS -> linkedMapOf("kind" to kind)
+            },
+        )
+    }
+
+    private fun past(past: PunishmentHistory.Past): JsonObject = JsonObject(
+        linkedMapOf(
+            "id" to id(past.id),
+            "type" to JsonPrimitive(past.type.name),
+            "product" to (past.product?.let(::product) ?: JsonNull),
+            "createdAt" to JsonPrimitive(past.createdAt.toString()),
+            "expiresAt" to instant(past.expiresAt),
+            "endedAt" to instant(past.endedAt),
+            "endKind" to (past.endKind?.let { JsonPrimitive(it.name) } ?: JsonNull),
+        ),
+    )
 
     private fun held(held: UserProfile.Held): JsonObject = JsonObject(
         licenseFields(held.licenseId, held.product, held.source.name, held.status.name, held.staffSuspended, held.expiresAt) +

@@ -39,7 +39,7 @@ class UserLookupRoutesTest {
     private val lookup = mockk<UserLookup>()
     private var roles: MemberRoles = MemberRoles.Member(setOf(READER_ROLE))
 
-    private fun ApplicationTestBuilder.serve() {
+    private fun ApplicationTestBuilder.serve(perClient: Int = ApiRateGuard.WRITE_PER_CLIENT) {
         val routes = UserLookupRoutes(
             RequestSignature(ServiceKeys(mapOf("site" to SignedCalls.SECRET)), clock),
             ReplayGuard(clock),
@@ -47,7 +47,7 @@ class UserLookupRoutesTest {
             RolePermissions(mapOf(MANAGER_ROLE to setOf(Permission.LICENSES_MANAGE), READER_ROLE to setOf(Permission.LICENSES_READ))),
             lookup,
             RejectionAudit(trail, clock),
-            ApiRateGuard(clock, trustProxy = false, perClient = ApiRateGuard.WRITE_PER_CLIENT, total = ApiRateGuard.WRITE_TOTAL),
+            ApiRateGuard(clock, trustProxy = false, perClient = perClient, total = ApiRateGuard.WRITE_TOTAL),
         )
         application { routing { with(routes) { install() } } }
     }
@@ -117,6 +117,22 @@ class UserLookupRoutesTest {
         assertEquals(true, found.bodyAsText().startsWith("""{"holderId":"$MEMBER","license":{"licenseId":"90""""))
         assertEquals(HttpStatusCode.NotFound, missing.status)
         assertEquals("""{"error":"not_found"}""", missing.bodyAsText())
+    }
+
+    @Test
+    fun `past the per-client budget a read is 429 and audited as rate_limited`() = testApplication {
+        serve(perClient = 1)
+        coEvery { lookup.profile(any(), any(), any(), any()) } returns UserProfile(MEMBER, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+
+        val first = call(HttpMethod.Get, "$USERS/$MEMBER")
+        val second = call(HttpMethod.Get, "$USERS/$MEMBER")
+
+        assertEquals(HttpStatusCode.OK, first.status)
+        assertEquals(HttpStatusCode.TooManyRequests, second.status)
+        val entry = trail.events.single()
+        assertEquals(StaffAuditAction.API_READ_REJECTED, entry.action)
+        assertEquals("rate_limited", entry.detail)
+        coVerify(exactly = 1) { lookup.profile(any(), any(), any(), any()) }
     }
 
     @Test

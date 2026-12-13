@@ -9,6 +9,7 @@ import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditQuery
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.AuditRetentionJob
 import gg.aquatic.bot.config.BotConfig
@@ -24,6 +25,7 @@ import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.discord.JdaDirectMessages
 import gg.aquatic.bot.discord.JdaMemberModeration
+import gg.aquatic.bot.discord.JdaMemberStandings
 import gg.aquatic.bot.expiry.ExpiryJob
 import gg.aquatic.bot.expiry.LicenseExpirySweep
 import gg.aquatic.bot.license.AccessPolicyStore
@@ -50,6 +52,7 @@ import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.RoleGuard
 import gg.aquatic.bot.punishment.PardonCommand
 import gg.aquatic.bot.punishment.PunishCommand
+import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentSweep
@@ -146,6 +149,7 @@ class BotApplication(private val config: BotConfig) {
     )
 
     private val memberModeration = JdaMemberModeration { discord.guild() }
+    private val punishmentService = PunishmentService(punishments, memberModeration)
 
     private val licenseService = LicenseService(
         AuditedTransactions(database),
@@ -241,6 +245,9 @@ class BotApplication(private val config: BotConfig) {
             licenseService,
             subuserService,
             checkNotNull(userLookup),
+            punishmentService,
+            JdaMemberStandings { discord.guild() },
+            AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),
             productCatalog,
             checkNotNull(rejectionAudit),
             config.api.trustProxy,
@@ -280,8 +287,8 @@ class BotApplication(private val config: BotConfig) {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
         register(LicenseCommand(licenseService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
-        register(PunishCommand(punishments, productCatalog, memberModeration))
-        register(PardonCommand(punishments, memberModeration))
+        register(PunishCommand(punishmentService, productCatalog))
+        register(PardonCommand(punishmentService))
         register(SubuserCommand(subuserService, productCatalog))
         buttons.register(SubuserButtons(subuserService))
         register(FaqCommand(faq, productCatalog::publicProducts))

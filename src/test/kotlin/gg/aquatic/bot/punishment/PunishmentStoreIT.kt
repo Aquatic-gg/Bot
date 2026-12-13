@@ -184,8 +184,10 @@ class PunishmentStoreIT {
         val id = assertIs<PunishResult.Created>(create(PunishmentType.BLACKLIST)).punishment.id
         fixture.reconciled.clear()
 
-        assertIs<PunishResult.Pardoned>(runBlocking { store.pardon(staff, reason, id) })
+        val pardoned = assertIs<PunishResult.Pardoned>(runBlocking { store.pardon(staff, reason, id) })
 
+        assertEquals(PunishmentEndKind.PARDONED, pardoned.punishment.endKind)
+        assertNotNull(pardoned.punishment.endedAt)
         assertEquals(emptyList(), blocks())
         assertEquals(setOf(holder, subuser), fixture.reconciled.toSet())
         assertEquals("PARDONED", endKind(id))

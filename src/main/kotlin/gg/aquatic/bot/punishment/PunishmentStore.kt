@@ -18,6 +18,7 @@ import gg.aquatic.bot.reconcile.AccessBlocks
 import gg.aquatic.bot.subuser.SubuserGrantStore
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -90,6 +91,22 @@ class PunishmentStore(
             .map { it.toPunishment() }
     }
 
+    /**
+     * The newest [limit] punishments of [userId], ended or not, newest first, with how many exist in total. The only
+     * user-id index is the partial one over open punishments, so ended rows are found by scanning the table; the page and
+     * the count both pay that scan, which stays cheap while the table holds what staff impose by hand.
+     */
+    fun historyOf(tx: JdbcTransaction, userId: Long, limit: Int): Pair<List<Punishment>, Long> = tx.run {
+        require(limit > 0) { "limit must be positive: $limit" }
+        val rows = PunishmentTable.selectAll()
+            .where { PunishmentTable.userDiscordId eq userId }
+            .orderBy(PunishmentTable.id, SortOrder.DESC)
+            .limit(limit)
+            .map { it.toPunishment() }
+        val total = PunishmentTable.selectAll().where { PunishmentTable.userDiscordId eq userId }.count()
+        rows to total
+    }
+
     override suspend fun blocks(userId: Long, productId: Long?): Boolean = database.transaction {
         val scope = if (productId == null) Op.TRUE else PunishmentTable.productId.isNull() or (PunishmentTable.productId eq productId)
         PunishmentTable.selectAll()
@@ -123,7 +140,11 @@ class PunishmentStore(
                 punishment == null -> unchanged(scope, PunishResult.NotFound)
                 actor is Actor.Staff && actor.discordUserId == punishment.userId -> unchanged(scope, PunishResult.SelfPardon)
                 !punishment.activeAt(clock.instant()) -> unchanged(scope, PunishResult.NotActive)
-                else -> PunishResult.Pardoned(punishment, end(scope, punishment, PunishmentEndKind.PARDONED, PARDON))
+                else -> {
+                    val endedAt = clock.instant()
+                    val subusers = end(scope, punishment, PunishmentEndKind.PARDONED, PARDON, endedAt)
+                    PunishResult.Pardoned(punishment.copy(endedAt = endedAt, endKind = PunishmentEndKind.PARDONED), subusers)
+                }
             }
         }
 
@@ -206,8 +227,8 @@ class PunishmentStore(
     }
 
     /** Ends [punishment], drops the payments it blacklisted and, when it withheld access, reconciles whoever gets it back. */
-    private fun end(scope: AuditScope, punishment: Punishment, kind: PunishmentEndKind, action: AuditAction): Int {
-        val now = clock.instant().atOffset(ZoneOffset.UTC)
+    private fun end(scope: AuditScope, punishment: Punishment, kind: PunishmentEndKind, action: AuditAction, at: Instant = clock.instant()): Int {
+        val now = at.atOffset(ZoneOffset.UTC)
         PunishmentTable.update({ PunishmentTable.id eq punishment.id }) {
             it[endedAt] = now
             it[endKind] = kind.name

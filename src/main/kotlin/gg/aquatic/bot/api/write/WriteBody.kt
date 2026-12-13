@@ -39,6 +39,9 @@ class WriteBody private constructor(private val fields: JsonObject) {
         return value.intOrNull ?: throw Invalid(ApiError.INVALID_FIELD, name)
     }
 
+    /** Null when the field is missing; a string, a fraction or a JSON `null` is refused. */
+    fun optionalInt(name: String): Int? = if (fields.containsKey(name)) int(name) else null
+
     private fun stringOf(name: String, element: JsonElement): String {
         val primitive = element as? JsonPrimitive
         if (primitive == null || primitive is JsonNull || !primitive.isString) throw Invalid(ApiError.INVALID_FIELD, name)
@@ -49,8 +52,8 @@ class WriteBody private constructor(private val fields: JsonObject) {
         const val REASON = "reason"
         private const val MAX_REPORTED_FIELD = 64
 
-        /** [allowed] excludes [REASON], which every body must carry. */
-        fun parse(bytes: ByteArray, allowed: Set<String>): WriteBody {
+        /** [allowed] excludes [REASON], which every body may carry unless [reasonAllowed] is false (a read takes none). */
+        fun parse(bytes: ByteArray, allowed: Set<String>, reasonAllowed: Boolean = true): WriteBody {
             val root = try {
                 Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true))
             } catch (_: SerializationException) {
@@ -58,7 +61,7 @@ class WriteBody private constructor(private val fields: JsonObject) {
             } catch (_: CharacterCodingException) {
                 throw Invalid(ApiError.BAD_REQUEST)
             } as? JsonObject ?: throw Invalid(ApiError.BAD_REQUEST)
-            root.keys.firstOrNull { it != REASON && it !in allowed }?.let {
+            root.keys.firstOrNull { (it != REASON || !reasonAllowed) && it !in allowed }?.let {
                 throw Invalid(ApiError.INVALID_FIELD, it.take(MAX_REPORTED_FIELD))
             }
             return WriteBody(root)

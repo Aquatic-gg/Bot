@@ -32,17 +32,18 @@ class StaffPermissionRoutes(
     private val directory: StaffDirectory,
     private val permissions: RolePermissions,
     private val rejections: RejectionAudit,
-    private val guard: ApiRateGuard,
+    guard: ApiRateGuard,
 ) : HttpRoutes {
     private val logger = LoggerFactory.getLogger(StaffPermissionRoutes::class.java)
     private val auth = ServiceAuth(signature, replay, guard)
+    private val authorizer = StaffAuthorizer(auth, directory, permissions, rejections)
 
     override fun Route.install() {
         get(ApiEndpoint.STAFF_PERMISSIONS.path) { serve(call) }
     }
 
     private suspend fun serve(call: ApplicationCall) {
-        if (!guard.admitClient(call)) return
+        if (!authorizer.admit(call, ApiEndpoint.STAFF_PERMISSIONS, StaffAuthorizer.Access.READ)) return
         val userId = auth.actor(call, ApiEndpoint.STAFF_PERMISSIONS, NO_BODY, rejections::readRejected) ?: return
         val roles = try {
             directory.roles(userId)

@@ -4,7 +4,10 @@ import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.staff.AuditRoutes
+import gg.aquatic.bot.api.staff.PunishmentRoutes
 import gg.aquatic.bot.api.staff.StaffJson
+import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.app.ServiceRoutes
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.license.License
@@ -15,12 +18,26 @@ import gg.aquatic.bot.lookup.LicenseDetail
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.lookup.UserProfile
 import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditAction
+import gg.aquatic.bot.audit.AuditEntry
+import gg.aquatic.bot.audit.AuditQuery
+import gg.aquatic.bot.audit.AuditSlice
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.discord.ModerationResult
+import gg.aquatic.bot.lookup.PunishmentHistory
+import gg.aquatic.bot.punishment.Punishment
+import gg.aquatic.bot.punishment.MemberStandings
+import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentType
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.subuser.SubuserStatus
 import gg.aquatic.bot.ticket.TicketPriority
 import gg.aquatic.bot.ticket.TicketStatus
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.staff.RolePermissions
@@ -81,6 +98,9 @@ class OpenApiContractTest {
         mockk<LicenseService>(),
         mockk<SubuserService>(),
         mockk<UserLookup>(),
+        mockk<PunishmentService>(),
+        mockk<MemberStandings>(),
+        mockk<AuditQuery>(),
         mockk<ProductCatalog>(),
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         trustProxy = false,
@@ -188,11 +208,83 @@ class OpenApiContractTest {
         }
     }
 
+    private fun auditEntry(id: Long, actor: Actor?, target: AuditTarget) =
+        AuditEntry(id, OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC), actor, AuditAction("punishment.create"), target, null, "a reason", null, null)
+
+    @Test
+    fun `the punishment schemas have exactly the properties the punishment wire format has, all of them required`() {
+        val past = PunishmentHistory.Past(3, PunishmentType.MUTE, ref, Instant.EPOCH, null, null, null)
+        val history = StaffJson.punishmentHistory(PunishmentHistory(1, listOf(past), 0))
+        val punishment = Punishment(3, 1, PunishmentType.MUTE, 7, Instant.EPOCH, null, null, null)
+        val result = StaffJson.punished(punishment, 0, ModerationResult.Applied)
+
+        val shapes = mapOf(
+            "PunishmentHistory" to history,
+            "PunishmentPast" to history.getValue("punishments").jsonArray.single().jsonObject,
+            "PunishmentResult" to result,
+            "PunishmentRecord" to result.getValue("punishment").jsonObject,
+            "DiscordTimeout" to result.getValue("discord").jsonObject,
+            "PaymentAdded" to StaffJson.paymentAdded(3),
+        )
+        for ((schema, json) in shapes) {
+            assertEquals(json.keys, propertyNames(schema), schema)
+            assertEquals(json.keys, requiredNames(schema), schema)
+        }
+    }
+
+    @Test
+    fun `the audit page schemas cover every property of every actor and target shape`() {
+        val slice = AuditSlice(
+            listOf(
+                auditEntry(5, Actor.Staff(1), AuditTarget(AuditTargetKind.PRODUCT, 7)),
+                auditEntry(4, Actor.System("chargeback"), AuditTarget(AuditTargetKind.LICENSE, 2)),
+                auditEntry(3, null, AuditTarget(AuditTargetKind.USER, 9)),
+                auditEntry(2, null, AuditTarget(AuditTargetKind.ACCESS, 0)),
+            ),
+            mapOf(9L to 1L),
+            mapOf(7L to "aqua"),
+            2,
+        )
+        val page = StaffJson.auditSlice(slice)
+        val rows = page.getValue("entries").jsonArray.map { it.jsonObject }
+        val actors = rows.mapNotNull { (it.getValue("actor") as? JsonObject) }
+        val targets = rows.map { it.getValue("target").jsonObject }
+
+        assertEquals(page.keys, propertyNames("AuditPage"))
+        assertEquals(page.keys, requiredNames("AuditPage"))
+        assertEquals(rows.first().keys, propertyNames("AuditRow"))
+        assertEquals(rows.first().keys, requiredNames("AuditRow"))
+        assertEquals(actors.flatMap { it.keys }.toSet(), propertyNames("AuditActor"))
+        assertEquals(setOf("kind"), requiredNames("AuditActor"))
+        assertEquals(targets.flatMap { it.keys }.toSet(), propertyNames("AuditTarget"))
+        assertEquals(setOf("kind"), requiredNames("AuditTarget"))
+    }
+
+    @Test
+    fun `the audit search request schema lists exactly the fields the route reads`() {
+        assertEquals(AuditRoutes.FIELDS, propertyNames("AuditSearchRequest"))
+        assertEquals(PunishmentRoutes.PUNISH_FIELDS + WriteBody.REASON, propertyNames("PunishRequest"))
+        assertEquals(PunishmentRoutes.PARDON_FIELDS + WriteBody.REASON, propertyNames("PardonRequest"))
+    }
+
     @Test
     fun `the error codes of the staff routes are all documented`() {
         val documented = spec.toString()
 
-        for (error in listOf(ApiError.SELF_ACTION, ApiError.ALREADY_GRANTING, ApiError.NOTHING_TO_REVOKE, ApiError.NO_LICENSE, ApiError.NO_EXPIRY, ApiError.NOT_SUBUSER)) {
+        val codes = listOf(
+            ApiError.SELF_ACTION,
+            ApiError.ALREADY_GRANTING,
+            ApiError.NOTHING_TO_REVOKE,
+            ApiError.NO_LICENSE,
+            ApiError.NO_EXPIRY,
+            ApiError.NOT_SUBUSER,
+            ApiError.ALREADY_ACTIVE,
+            ApiError.NOT_ACTIVE,
+            ApiError.PROTECTED_MEMBER,
+            ApiError.OUTRANKED,
+            ApiError.NOT_IN_GUILD,
+        )
+        for (error in codes) {
             assertEquals(true, error.code in documented, error.code)
         }
     }

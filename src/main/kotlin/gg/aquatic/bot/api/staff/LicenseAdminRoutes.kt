@@ -7,7 +7,6 @@ import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.service.ReplayGuard
 import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.ServiceAuth
-import gg.aquatic.bot.api.service.SignedBody
 import gg.aquatic.bot.api.service.StaffAuthorizer
 import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.audit.Actor
@@ -51,7 +50,7 @@ class LicenseAdminRoutes(
     private val subusers: SubuserService,
     private val catalog: ProductCatalog,
     rejections: RejectionAudit,
-    private val guard: ApiRateGuard,
+    guard: ApiRateGuard,
 ) : HttpRoutes {
     private sealed interface Reply {
         data class Ok(val body: JsonObject) : Reply
@@ -110,8 +109,8 @@ class LicenseAdminRoutes(
         allowed: Set<String>,
         write: suspend (Actor.Staff, WriteBody) -> Reply,
     ) {
-        if (!guard.admitClient(call)) return
-        val bytes = SignedBody.read(call) ?: return
+        if (!authorizer.admit(call, endpoint, StaffAuthorizer.Access.WRITE)) return
+        val bytes = authorizer.body(call, endpoint, StaffAuthorizer.Access.WRITE) ?: return
         val actor = authorizer.authorize(call, endpoint, bytes, Permission.LICENSES_MANAGE, StaffAuthorizer.Access.WRITE)?.actor ?: return
         try {
             when (val reply = write(actor, WriteBody.parse(bytes, allowed))) {

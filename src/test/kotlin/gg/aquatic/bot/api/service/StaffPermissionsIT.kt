@@ -1,7 +1,10 @@
 package gg.aquatic.bot.api.service
 
 import gg.aquatic.bot.app.ServiceRoutes
+import gg.aquatic.bot.audit.AuditQuery
 import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.punishment.MemberStandings
+import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.config.EnvConfig
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.lookup.UserLookup
@@ -59,6 +62,9 @@ class StaffPermissionsIT {
             mockk<LicenseService>(),
             mockk<SubuserService>(),
             mockk<UserLookup>(),
+            mockk<PunishmentService>(),
+            mockk<MemberStandings>(),
+            mockk<AuditQuery>(),
             ProductCatalog(database),
             RejectionAudit(RecordingAuditTrail(), clock),
             config.api.trustProxy,

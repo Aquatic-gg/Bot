@@ -7,6 +7,7 @@ import gg.aquatic.bot.app.ServiceRoutes
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditEntry
 import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditQuery
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.Reason
@@ -23,9 +24,11 @@ import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.punishment.BlacklistLookup
+import gg.aquatic.bot.punishment.MemberStandings
 import gg.aquatic.bot.punishment.PunishResult
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentRequest
+import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentType
 import gg.aquatic.bot.staff.MemberRoles
@@ -45,6 +48,7 @@ import gg.aquatic.bot.ticket.SupportPriority
 import gg.aquatic.bot.ticket.TicketStore
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
+import io.mockk.mockk
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -116,6 +120,9 @@ class LicenseAdminApiIT {
             licenses,
             subusers,
             lookup,
+            mockk<PunishmentService>(),
+            mockk<MemberStandings>(),
+            mockk<AuditQuery>(),
             ProductCatalog(fixture.database),
             RejectionAudit(staffTrail, apiClock),
             trustProxy = false,

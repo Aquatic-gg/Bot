@@ -27,6 +27,24 @@ class StaffAuthorizer(
 
     private val logger = LoggerFactory.getLogger(StaffAuthorizer::class.java)
 
+    /** The per-client limit; a refused call has been answered with 429 and audited as `rate_limited`. */
+    suspend fun admit(call: ApplicationCall, endpoint: ApiEndpoint, access: Access): Boolean {
+        if (auth.admitClient(call)) return true
+        reject(access, endpoint.path, "rate_limited")
+        return false
+    }
+
+    /** The body of a signed call, or null after one over the limit has been answered with 413 and audited as `payload_too_large`. */
+    suspend fun body(call: ApplicationCall, endpoint: ApiEndpoint, access: Access): ByteArray? {
+        val bytes = SignedBody.read(call)
+        if (bytes == null) reject(access, endpoint.path, "payload_too_large")
+        return bytes
+    }
+
+    private suspend fun reject(access: Access, path: String, code: String) {
+        if (access == Access.WRITE) rejections.rejected(path, code) else rejections.readRejected(path, code)
+    }
+
     /** The caller, or null after the refusal has been answered and audited. */
     suspend fun authorize(
         call: ApplicationCall,

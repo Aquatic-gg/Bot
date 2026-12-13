@@ -17,4 +17,8 @@ enum class ApiEndpoint(val method: String, val path: String) {
     REVOKE_LICENSE("POST", "/api/v1/admin/users/{userId}/licenses/{slug}/revoke"),
     EXTEND_LICENSE("POST", "/api/v1/admin/users/{userId}/licenses/{slug}/extend"),
     REMOVE_SUBUSER("DELETE", "/api/v1/admin/users/{userId}/licenses/{slug}/subusers/{subuserId}"),
+    LIST_PUNISHMENTS("GET", "/api/v1/admin/users/{userId}/punishments"),
+    PUNISH("POST", "/api/v1/admin/users/{userId}/punishments"),
+    PARDON_PUNISHMENT("POST", "/api/v1/admin/punishments/{punishmentId}/pardon"),
+    SEARCH_AUDIT("POST", "/api/v1/admin/audit/search"),
 }
