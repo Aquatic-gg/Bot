@@ -18,6 +18,7 @@ import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.events.guild.member.GuildMemberJoinEvent
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent
@@ -82,6 +83,7 @@ class DiscordService(
         )
         val manager = CoroutineEventManager(listenerScope)
         manager.listener<SlashCommandInteractionEvent> { registry.dispatch(it) }
+        manager.listener<CommandAutoCompleteInteractionEvent> { registry.complete(it) }
         manager.listener<ButtonInteractionEvent> { onButton(it) }
         manager.listener<ModalInteractionEvent> { onModal(it) }
         manager.listener<MessageReceivedEvent> { onGuildMessage(it) }

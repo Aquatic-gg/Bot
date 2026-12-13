@@ -20,7 +20,7 @@ object StaffGate {
         .setContexts(InteractionContextType.GUILD)
         .setDefaultPermissions(DefaultMemberPermissions.enabledFor(REQUIRED))
 
-    /** Whether the member holds the staff permission, for a click or a message that is not a command. */
+    /** True when [member] holds the staff permission; false for no member (a direct message). */
     fun isStaff(member: Member?): Boolean = member?.hasPermission(REQUIRED) == true
 
     /** True for staff; otherwise answers privately and returns false, and the command must stop. */
