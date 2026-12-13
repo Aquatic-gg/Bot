@@ -27,6 +27,8 @@ class ApiRateGuard(
     companion object {
         const val READ_PER_CLIENT = 120
         const val READ_TOTAL = 3000
+        const val WRITE_PER_CLIENT = 30
+        const val WRITE_TOTAL = 300
         private const val RETRY_AFTER_SECONDS = "60"
     }
 }

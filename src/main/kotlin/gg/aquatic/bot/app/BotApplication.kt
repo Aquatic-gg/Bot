@@ -3,6 +3,10 @@ package gg.aquatic.bot.app
 import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.OpenApiRoutes
 import gg.aquatic.bot.api.hook.KtorHookTransport
+import gg.aquatic.bot.api.write.AdminProductRoutes
+import gg.aquatic.bot.api.write.RejectionAudit
+import gg.aquatic.bot.api.write.ReplayGuard
+import gg.aquatic.bot.api.write.RequestSignature
 import gg.aquatic.bot.api.hook.RebuildHook
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
@@ -23,6 +27,7 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
 import gg.aquatic.bot.panel.audit.DatabasePanelAuditTrail
 import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
+import gg.aquatic.bot.panel.auth.RolePermissions
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
@@ -87,12 +92,27 @@ class BotApplication(private val config: BotConfig) {
         },
     )
 
+    // The signed write API exists only with BOT_API_KEYS, which the configuration allows only together with the panel.
+    private val adminProductRoutes: AdminProductRoutes? = config.api.serviceKeys?.let { keys ->
+        val clock = Clock.systemUTC()
+        AdminProductRoutes(
+            RequestSignature(keys, clock),
+            ReplayGuard(clock),
+            StaffDirectory { userId -> discord.memberRoles(userId) },
+            RolePermissions(checkNotNull(config.panel).rolePermissions),
+            productService,
+            RejectionAudit(checkNotNull(panelAuditTrail), clock),
+            ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
+        )
+    }
+
     private val apiGuard = ApiRateGuard(Clock.systemUTC(), config.api.trustProxy, ApiRateGuard.READ_PER_CLIENT, ApiRateGuard.READ_TOTAL)
     private val routes: List<HttpRoutes> = listOfNotNull(
         HealthRoutes(healthCheck),
         panel?.routes,
         PublicProductRoutes(catalogCache, apiGuard),
         OpenApiRoutes(apiGuard),
+        adminProductRoutes,
     )
 
     private val commands: CommandRegistry = CommandRegistry().apply {

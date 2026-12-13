@@ -3,7 +3,7 @@
   "info": {
     "title": "Aquatic Bot public API",
     "version": "1",
-    "description": "Read-only product catalog of active products. No personal or license data is served."
+    "description": "Product catalog of active products, plus signed registry writes for the admin tooling. No personal or license data is served."
   },
   "paths": {
     "/api/v1/products": {
@@ -65,10 +65,176 @@
           "429": { "$ref": "#/components/responses/RateLimited" }
         }
       }
+    },
+    "/api/v1/admin/products": {
+      "post": {
+        "operationId": "createProduct",
+        "summary": "Create a product (signed call, staff member needs products.manage)",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductCreate" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/ProductWritten" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/products/{slug}": {
+      "patch": {
+        "operationId": "updateProduct",
+        "summary": "Change registry fields; a missing field is kept, null clears versionSource or supportedVersions",
+        "parameters": [
+          { "$ref": "#/components/parameters/Slug" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductUpdate" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/ProductWritten" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundWrite" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/products/{slug}/archive": {
+      "post": {
+        "operationId": "archiveProduct",
+        "summary": "Archive a product",
+        "parameters": [
+          { "$ref": "#/components/parameters/Slug" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/ProductWritten" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundWrite" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/products/{slug}/listings/{marketplace}": {
+      "put": {
+        "operationId": "setListing",
+        "summary": "Add or replace the listing of a product on one marketplace",
+        "parameters": [
+          { "$ref": "#/components/parameters/Slug" },
+          { "$ref": "#/components/parameters/Marketplace" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListingSet" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/ProductWritten" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundWrite" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      },
+      "delete": {
+        "operationId": "removeListing",
+        "summary": "Remove the listing of a product on one marketplace; the body carries the reason",
+        "parameters": [
+          { "$ref": "#/components/parameters/Slug" },
+          { "$ref": "#/components/parameters/Marketplace" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/ProductWritten" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundWrite" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
     }
   },
   "components": {
     "parameters": {
+      "Slug": { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
+      "Marketplace": {
+        "name": "marketplace",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "enum": ["builtbybit", "spigotmc", "polymart"] }
+      },
+      "BotKey": { "name": "X-Bot-Key", "in": "header", "required": true, "description": "Id of the service key", "schema": { "type": "string" } },
+      "BotTimestamp": {
+        "name": "X-Bot-Timestamp",
+        "in": "header",
+        "required": true,
+        "description": "Unix seconds, at most 60 s from the server clock",
+        "schema": { "type": "string" }
+      },
+      "BotActor": {
+        "name": "X-Bot-Actor",
+        "in": "header",
+        "required": true,
+        "description": "Discord user id of the staff member; re-checked for products.manage on every call",
+        "schema": { "type": "string" }
+      },
+      "BotSignature": {
+        "name": "X-Bot-Signature",
+        "in": "header",
+        "required": true,
+        "description": "Hex HMAC-SHA256 over v1, timestamp, METHOD, path, actor and the SHA-256 hex of the body, each on its own line",
+        "schema": { "type": "string" }
+      },
       "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "schema": { "type": "string" } }
     },
     "headers": {
@@ -84,9 +250,79 @@
       "Internal": {
         "description": "The catalog could not be loaded",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "ProductWritten": {
+        "description": "The product as the public API shows it after the change",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Product" } } }
+      },
+      "BadRequest": {
+        "description": "bad_request (not a JSON object) or invalid_field (unknown or invalid field, named in field)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unauthenticated": {
+        "description": "unauthenticated: unknown key, stale timestamp, bad signature or a repeated call",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Forbidden": {
+        "description": "forbidden: the staff member does not have products.manage",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NotFoundWrite": {
+        "description": "not_found (unknown product) or listing_missing",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Conflict": {
+        "description": "slug_taken, slug_locked, already_archived or nothing_to_change",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "TooLarge": {
+        "description": "payload_too_large: the body is over 16 KiB",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unavailable": {
+        "description": "discord_unavailable (staff roles could not be read) or unavailable (replay guard full); sign the retry afresh",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       }
     },
     "schemas": {
+      "ReasonOnly": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": { "reason": { "$ref": "#/components/schemas/Reason" } }
+      },
+      "Reason": { "type": "string", "minLength": 3, "maxLength": 500, "description": "Why the change is made; goes into the audit log" },
+      "ProductCreate": {
+        "type": "object",
+        "required": ["slug", "name", "reason"],
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "versionSource": { "type": "string", "nullable": true },
+          "supportedVersions": { "type": "string", "nullable": true },
+          "reason": { "$ref": "#/components/schemas/Reason" }
+        }
+      },
+      "ProductUpdate": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "versionSource": { "type": "string", "nullable": true },
+          "supportedVersions": { "type": "string", "nullable": true },
+          "reason": { "$ref": "#/components/schemas/Reason" }
+        }
+      },
+      "ListingSet": {
+        "type": "object",
+        "required": ["url", "amountMinor", "currency", "reason"],
+        "properties": {
+          "url": { "type": "string" },
+          "amountMinor": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+          "currency": { "type": "string", "enum": ["USD", "EUR"] },
+          "reason": { "$ref": "#/components/schemas/Reason" }
+        }
+      },
       "Error": {
         "type": "object",
         "required": ["error"],

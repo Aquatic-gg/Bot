@@ -3,6 +3,17 @@ package gg.aquatic.bot.api
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
+import gg.aquatic.bot.api.write.AdminProductRoutes
+import gg.aquatic.bot.api.write.RejectionAudit
+import gg.aquatic.bot.api.write.ReplayGuard
+import gg.aquatic.bot.api.write.RequestSignature
+import gg.aquatic.bot.config.ServiceKeys
+import gg.aquatic.bot.panel.auth.MemberRoles
+import gg.aquatic.bot.panel.auth.RolePermissions
+import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.product.ProductService
+import gg.aquatic.bot.testkit.RecordingAuditTrail
+import io.mockk.mockk
 import gg.aquatic.bot.product.Listing
 import gg.aquatic.bot.product.ListingCurrency
 import gg.aquatic.bot.product.Marketplace
@@ -35,6 +46,16 @@ class OpenApiContractTest {
         listOf(Listing(Marketplace.SPIGOTMC, "https://www.spigotmc.org/resources/2", 0, ListingCurrency.EUR)),
         "spigot",
         "1.21",
+    )
+
+    private fun admin(guard: ApiRateGuard) = AdminProductRoutes(
+        RequestSignature(ServiceKeys(emptyMap()), MutableClock()),
+        ReplayGuard(MutableClock()),
+        StaffDirectory { MemberRoles.NotMember },
+        RolePermissions(emptyMap()),
+        mockk<ProductService>(),
+        RejectionAudit(RecordingAuditTrail(), MutableClock()),
+        guard,
     )
 
     private fun specOperations(): Set<String> =
@@ -71,6 +92,7 @@ class OpenApiContractTest {
             val root = routing {
                 with(PublicProductRoutes(cache, guard)) { install() }
                 with(OpenApiRoutes(guard)) { install() }
+                with(admin(guard)) { install() }
             }
             installed = registered(root)
         }

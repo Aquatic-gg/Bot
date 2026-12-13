@@ -69,11 +69,10 @@ class DatabasePanelAuditTrail internal constructor(
     private companion object {
         val DEFAULT_WAIT = 2.seconds
         val STOP_WAIT = 1500.milliseconds
-        const val SYSTEM_SOURCE = "panel"
         const val NO_TARGET = 0L
 
         suspend fun write(audited: AuditedTransactions, event: PanelAuditEvent) {
-            val actor = event.actorId?.let(Actor::Staff) ?: Actor.System(SYSTEM_SOURCE)
+            val actor = event.actorId?.let(Actor::Staff) ?: Actor.System(event.action.key.substringBefore('.'))
             val reason = checkNotNull(Reason.parse("${event.action.key} ${event.outcome.name.lowercase()}"))
             val after = Snapshot(mapOf("outcome" to event.outcome.name, "path" to event.path, "detail" to event.detail))
             audited.write(actor, reason) { scope ->

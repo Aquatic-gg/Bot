@@ -18,6 +18,7 @@ enum class ApiError(val code: String, val status: HttpStatusCode) {
     FORBIDDEN("forbidden", HttpStatusCode.Forbidden),
     DISCORD_UNAVAILABLE("discord_unavailable", HttpStatusCode.ServiceUnavailable),
     INTERNAL("internal", HttpStatusCode.InternalServerError),
+    UNAVAILABLE("unavailable", HttpStatusCode.ServiceUnavailable),
     SLUG_TAKEN("slug_taken", HttpStatusCode.Conflict),
     SLUG_LOCKED("slug_locked", HttpStatusCode.Conflict),
     ALREADY_ARCHIVED("already_archived", HttpStatusCode.Conflict),
