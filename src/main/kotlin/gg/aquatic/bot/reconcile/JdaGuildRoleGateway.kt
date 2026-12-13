@@ -3,6 +3,7 @@ package gg.aquatic.bot.reconcile
 import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.discord.GuildMemberRoles
 import gg.aquatic.bot.panel.auth.MemberRoles
+import gg.aquatic.bot.product.RoleGuard
 import kotlinx.coroutines.CancellationException
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Member
@@ -28,6 +29,11 @@ class JdaGuildRoleGateway(private val guild: () -> Guild?) : GuildRoleGateway {
 
     override suspend fun remove(userId: Long, roleId: Long, reason: String): RoleChangeResult = change(roleId) { current, role ->
         current.removeRoleFromMember(UserSnowflake.fromId(userId), role).reason(reason).await()
+    }
+
+    override suspend fun dangerousRoles(roleIds: Set<Long>): Set<Long> {
+        val current = guild() ?: return emptySet()
+        return roleIds.filterTo(mutableSetOf()) { id -> current.getRoleById(id)?.let(RoleGuard::carriesDangerousPermission) == true }
     }
 
     override suspend fun membersWithAnyRole(roleIds: Set<Long>): Set<Long> {

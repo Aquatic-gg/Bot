@@ -42,6 +42,7 @@ object PingMenuView {
             outcome.added.takeIf { it.isNotEmpty() }?.let { "You will be pinged for ${names(it)}." },
             outcome.removed.takeIf { it.isNotEmpty() }?.let { "You will no longer be pinged for ${names(it)}." },
             outcome.failed.takeIf { it.isNotEmpty() }?.let { "Could not change ${names(it)}, try again later." },
+            outcome.withheld.takeIf { it.isNotEmpty() }?.let { "Not added: ${names(it)} has a role with permissions a ping role must not have. Please tell the staff." },
             "Some choices are not available any more.".takeIf { outcome.ignored },
         )
         return parts.joinToString(" ")

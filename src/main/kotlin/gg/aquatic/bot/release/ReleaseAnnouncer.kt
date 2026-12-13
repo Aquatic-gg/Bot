@@ -77,10 +77,14 @@ class ReleaseAnnouncer(
                 logger.info("Release {} of product {} is not announced, the product is gone or archived", tag, claim.productId)
                 return
             }
+            if (!channel.available()) {
+                logger.warn("Release {} of {} waits: the release channel is not reachable", tag, product.slug)
+                return
+            }
             val problems = channel.problems()
             if (problems.isNotEmpty()) {
-                claims.markFailed(claim.productId, tag)
                 logger.warn("Release {} of {} is not posted: {}", tag, product.slug, problems.joinToString("; "))
+                failed(claim.productId, tag)
                 return
             }
             val messageId = channel.post(
@@ -91,13 +95,24 @@ class ReleaseAnnouncer(
             afterPost(claim)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (unavailable: ReleaseChannelUnavailable) {
+            logger.warn("Release {} of product {} waits: {}", tag, queued.productId, unavailable.message)
         } catch (failure: Exception) {
             logger.warn("Posting release {} of product {} failed: {}", tag, queued.productId, failure.javaClass.simpleName, failure)
-            try {
-                claims.markFailed(queued.productId, tag)
-            } catch (storeFailure: Exception) {
-                logger.warn("Could not count the failed post of {} of product {}", tag, queued.productId, storeFailure)
+            failed(queued.productId, tag)
+        }
+    }
+
+    private suspend fun failed(productId: Long, tag: String) {
+        try {
+            val attempts = claims.markFailed(productId, tag)
+            if (attempts != null && attempts >= ReleaseRetryJob.MAX_ATTEMPTS) {
+                logger.error("Release {} of product {} failed {} times and is no longer retried; it needs a look", tag, productId, attempts)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (storeFailure: Exception) {
+            logger.warn("Could not count the failed post of {} of product {}", tag, productId, storeFailure)
         }
     }
 

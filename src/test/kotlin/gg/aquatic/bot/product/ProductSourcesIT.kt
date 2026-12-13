@@ -63,7 +63,7 @@ class ProductSourcesIT {
         assertRefused("product role", "UPDATE products SET ping_role_id = 800 WHERE id = $second", "role_in_use: role 800 is a product role")
         assertRefused("subuser role", "UPDATE products SET ping_role_id = 900 WHERE id = $second", "role_in_use: role 900 is a subuser role")
         assertRefused("retired role", "UPDATE products SET ping_role_id = 950 WHERE id = $second", "role_in_use: role 950 is a retired product role")
-        assertRefused("own role", "UPDATE products SET ping_role_id = 800 WHERE id = $first", "role_in_use: role 800 is a product role")
+        assertRefused("own role", "UPDATE products SET ping_role_id = 800 WHERE id = $first", "products_ping_role_distinct")
         sql("UPDATE products SET ping_role_id = 960 WHERE id = $second")
     }
 

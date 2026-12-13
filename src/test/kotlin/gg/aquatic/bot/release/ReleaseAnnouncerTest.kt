@@ -150,6 +150,56 @@ class ReleaseAnnouncerTest {
     }
 
     @Test
+    fun `a channel the bot cannot reach posts nothing and keeps every attempt`() {
+        channel.available = false
+        runBlocking { announcer.start() }
+        val queued = claim()
+
+        submit(queued)
+        runBlocking { delay(100) }
+        channel.available = true
+        runBlocking { delay(30) }
+        announcer.enqueue(queued)
+        await { refreshed.isNotEmpty() }
+
+        assertEquals(0, runBlocking { claims.find(1, "v1.2.0") }?.attempts)
+        assertEquals(1, channel.posts.size)
+    }
+
+    @Test
+    fun `an unreachable channel never counts toward the attempt limit`() {
+        channel.available = false
+        runBlocking { announcer.start() }
+        val queued = claim()
+        runBlocking { claims.claim(queued) }
+
+        repeat(ReleaseRetryJob.MAX_ATTEMPTS + 1) {
+            announcer.enqueue(queued)
+            runBlocking { delay(30) }
+        }
+
+        assertEquals(0, runBlocking { claims.find(1, "v1.2.0") }?.attempts)
+        assertEquals(1, runBlocking { claims.pending(clock.instant().plusSeconds(60), ReleaseRetryJob.MAX_ATTEMPTS) }.size)
+    }
+
+    @Test
+    fun `a claim that reaches the attempt limit is left out of the retry`() {
+        channel.failNext(ReleaseRetryJob.MAX_ATTEMPTS)
+        runBlocking { announcer.start() }
+        val queued = claim()
+        runBlocking { claims.claim(queued) }
+
+        repeat(ReleaseRetryJob.MAX_ATTEMPTS) {
+            announcer.enqueue(queued)
+            await { runBlocking { claims.find(1, "v1.2.0") }?.attempts == it + 1 }
+            runBlocking { delay(30) }
+        }
+
+        assertEquals(ReleaseRetryJob.MAX_ATTEMPTS, runBlocking { claims.find(1, "v1.2.0") }?.attempts)
+        assertTrue(runBlocking { claims.pending(clock.instant().plusSeconds(60), ReleaseRetryJob.MAX_ATTEMPTS) }.isEmpty())
+    }
+
+    @Test
     fun `an unusable channel posts nothing and counts the attempt`() {
         channel.problems = listOf("missing Send Messages on the release channel")
         runBlocking { announcer.start() }

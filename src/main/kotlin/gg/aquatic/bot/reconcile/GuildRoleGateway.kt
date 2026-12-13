@@ -9,6 +9,9 @@ interface GuildRoleGateway {
 
     suspend fun remove(userId: Long, roleId: Long, reason: String): RoleChangeResult
 
+    /** The ones of [roleIds] that exist and currently carry a permission a managed role must not have. */
+    suspend fun dangerousRoles(roleIds: Set<Long>): Set<Long>
+
     /** Ids of every member holding at least one of [roleIds]. */
     suspend fun membersWithAnyRole(roleIds: Set<Long>): Set<Long>
 }

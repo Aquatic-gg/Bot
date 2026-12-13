@@ -320,11 +320,11 @@ With `SHOWCASE_CHANNEL_ID` set the bot keeps one message in that channel for eve
 With `RELEASE_CHANNEL_ID` and `GITHUB_WEBHOOK_SECRET` set, a published GitHub release posts its changelog to the release channel and refreshes the showcase message of the product at once.
 
 - **GitHub setup.** In the repository's webhook settings add the payload URL `https://<your host>/hooks/github`, content type `application/json`, the secret from `GITHUB_WEBHOOK_SECRET`, and select the `Releases` event only. Link the repository to a product with `/product edit github-repo:<owner/name>`; a release of a repository no active product is linked to is acknowledged and ignored.
-- **What is announced.** Action `published`, not a draft, not a prerelease. A release created by an Actions workflow counts the same as one made by hand.
+- **What is announced.** Action `published` (or `released`, when a prerelease is promoted to a full release; the same tag is still announced once), not a draft, not a prerelease. A release created by an Actions workflow counts the same as one made by hand.
 - **Signature.** `X-Hub-Signature-256` is checked as an HMAC-SHA256 of the raw body, in constant time, before anything is parsed or stored. A missing or wrong signature answers `401`, a body over 256 KiB `413`, a client over 30 requests a minute `429`.
 - **Once.** The release is claimed in the database by product and tag before it is posted, so a redelivery, a replay and two webhooks for one tag post once (`200` for the repeat, `202` for the first). A claim that failed or was interrupted by a restart is retried every 5 minutes, up to 5 failed attempts. Delivery is at least once: if the process dies between the post and the stored mark, the retry can post the release a second time.
 - **Pings.** The changelog is posted as an embed with a link button to the release page. The message mentions only the product's ping role (`/product edit ping-role:<role>`) and no `@everyone`, `@here`, user or other role, whatever the changelog says. The changelog is cut to 3,500 characters, control characters are removed and `@` is followed by an invisible space.
-- **Permissions.** View Channel, Send Messages and Embed Links in the release channel. A post with a missing permission is not made, counts as a failed attempt and is logged.
+- **Permissions.** View Channel, Send Messages and Embed Links in the release channel. A post with a missing permission is not made, counts as a failed attempt and is logged. While the bot is not connected or cannot see the channel, the release waits and no attempt is counted. A claim that reaches 5 failed attempts is logged as an error and left for a person.
 - **Data.** Claims live in `release_claims` (migration `V15`).
 
 ### Release pings
@@ -333,7 +333,7 @@ Members opt in to the pings of the products they care about. `/releases` (open t
 
 - **Only ping roles.** The roles on offer are read from the registry on every click and submit: the ping role of an active product, at most 25. A submitted value that is not one of the roles the menu offered, or whose product was archived or lost its ping role meanwhile, is ignored and said so; no other role of the member is ever touched, and the license roles stay with the reconciler.
 - **Pacing.** A member can change their pings once every 10 seconds; the role changes go through the guild role gateway behind a rate limiter (5 per second). A change Discord refuses is named in the answer and the rest still applies.
-- **Permissions.** The bot needs Manage Roles, and its own role must sit above the ping roles.
+- **Permissions.** The bot needs Manage Roles, and its own role must sit above the ping roles. A ping role must be mentionable, or Discord will not ping it. A ping role that holds Administrator, any Manage permission, Kick, Ban, Timeout Members or Mention Everyone is not handed out, whatever it held when staff chose it; the member is told.
 
 ## Layout
 

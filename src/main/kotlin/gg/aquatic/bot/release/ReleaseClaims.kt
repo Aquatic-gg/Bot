@@ -12,8 +12,8 @@ interface ReleaseClaims {
     /** Marks a pending claim posted; false when it was not pending any more. */
     suspend fun markPosted(productId: Long, tag: String, messageId: Long, at: Instant): Boolean
 
-    /** Counts one failed attempt on a pending claim. */
-    suspend fun markFailed(productId: Long, tag: String)
+    /** Counts one failed attempt on a pending claim and returns the attempts so far; null when the claim is not pending. */
+    suspend fun markFailed(productId: Long, tag: String): Int?
 
     suspend fun markDropped(productId: Long, tag: String)
 

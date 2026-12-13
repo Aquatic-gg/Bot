@@ -43,12 +43,11 @@ class DatabaseReleaseClaims(private val database: Database) : ReleaseClaims {
         } > 0
     }
 
-    override suspend fun markFailed(productId: Long, tag: String) {
-        database.transaction {
-            ReleaseClaimTable.update({ key(productId, tag) and pending() }) {
-                it[attempts] = attempts + 1
-            }
+    override suspend fun markFailed(productId: Long, tag: String): Int? = database.transaction {
+        ReleaseClaimTable.update({ key(productId, tag) and pending() }) {
+            it[attempts] = attempts + 1
         }
+        ReleaseClaimTable.selectAll().where { key(productId, tag) and pending() }.singleOrNull()?.get(ReleaseClaimTable.attempts)
     }
 
     override suspend fun markDropped(productId: Long, tag: String) {

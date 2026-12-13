@@ -67,7 +67,7 @@ class ReleaseWebhookRoutes(
     }
 
     private suspend fun handle(event: ReleaseEvent, delivery: String?): HttpStatusCode {
-        if (event.action != PUBLISHED || event.draft || event.prerelease) return HttpStatusCode.NoContent
+        if (event.action !in ANNOUNCED_ACTIONS || event.draft || event.prerelease) return HttpStatusCode.NoContent
         val product = products().firstOrNull { it.status == ProductStatus.ACTIVE && it.githubRepo == event.repository }
         if (product == null) {
             logger.info("Release webhook {} for {} matches no active product", delivery, event.repository)
@@ -113,7 +113,7 @@ class ReleaseWebhookRoutes(
 
         private const val EVENT_HEADER = "X-GitHub-Event"
         private const val DELIVERY_HEADER = "X-GitHub-Delivery"
-        private const val PUBLISHED = "published"
+        private val ANNOUNCED_ACTIONS = setOf("published", "released")
         private val DELIVERY_ID = Regex("[0-9A-Za-z-]{1,64}")
     }
 }

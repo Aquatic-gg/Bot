@@ -2,6 +2,7 @@ package gg.aquatic.bot.release
 
 import gg.aquatic.bot.product.ProductTable
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.javatime.timestampWithTimeZone
 
 internal object ReleaseClaimTable : Table("release_claims") {
@@ -19,4 +20,8 @@ internal object ReleaseClaimTable : Table("release_claims") {
     val postedAt = timestampWithTimeZone("posted_at").nullable()
 
     override val primaryKey = PrimaryKey(productId, tag)
+
+    init {
+        index("release_claims_pending", false, claimedAt, filterCondition = { status eq "PENDING" })
+    }
 }

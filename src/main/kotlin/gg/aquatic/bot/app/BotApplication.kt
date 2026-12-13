@@ -312,7 +312,7 @@ class BotApplication(private val config: BotConfig) {
         stats.job,
         showcase?.let { ShowcaseJob(it) },
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
-    ) +tickets?.jobs.orEmpty()
+    ) + tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(

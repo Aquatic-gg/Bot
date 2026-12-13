@@ -265,6 +265,18 @@ class ProductServiceIT {
     }
 
     @Test
+    fun `an edit that makes a product's own role its ping role, or the reverse, is refused as the same role`() = runBlocking {
+        ok(service.create(staff, reason, sources("crates", role = 800L)))
+        ok(service.create(staff, reason, sources("pets", ping = 810L)))
+
+        val pingToOwnRole = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(pingRoleId = Change.To(800L))).value
+        val roleToOwnPing = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(810L))).value
+
+        assertEquals(ProductResult.Rejected(ProductError.SameRoles), service.update(staff, reason, "crates", pingToOwnRole))
+        assertEquals(ProductResult.Rejected(ProductError.SameRoles), service.update(staff, reason, "pets", roleToOwnPing))
+    }
+
+    @Test
     fun `a product role that is already a ping role is refused as a product role`() = runBlocking {
         ok(service.create(staff, reason, sources("crates", ping = 700L)))
 

@@ -15,10 +15,10 @@ object ProductRules {
 
     private const val SAME_ROLES = "The ping role must differ from the product role."
 
-    private val SLUG =Regex("[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")
+    private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")
     private val SUPPORTED_VERSIONS = Regex("[0-9][0-9.x ,+-]{0,${MAX_SUPPORTED_VERSIONS - 1}}")
     private val GITHUB_REPO = Regex("([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})")
-    private val PRICE =Regex("[0-9]{1,5}(\\.[0-9]{1,2})?")
+    private val PRICE = Regex("[0-9]{1,5}(\\.[0-9]{1,2})?")
 
     fun slug(raw: String): Validation<String> {
         val slug = raw.trim()

@@ -221,7 +221,7 @@ class AdminProductRoutes(
         is ProductError.ListingMissing -> ApiError.LISTING_MISSING
         ProductError.NothingToChange -> ApiError.NOTHING_TO_CHANGE
         // The write API never sets a role or a source, so none of these can clash.
-        is ProductError.RoleTaken, is ProductError.PingRoleTaken, is ProductError.GithubRepoTaken -> ApiError.INTERNAL
+        is ProductError.RoleTaken, is ProductError.PingRoleTaken, ProductError.SameRoles, is ProductError.GithubRepoTaken -> ApiError.INTERNAL
     }
 
     private fun pathSlug(call: ApplicationCall): String =

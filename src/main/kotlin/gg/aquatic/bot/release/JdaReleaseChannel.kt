@@ -19,6 +19,8 @@ class JdaReleaseChannel(
     val channelId: Long,
     private val guild: () -> Guild?,
 ) : ReleaseChannel {
+    override suspend fun available(): Boolean = guild()?.getTextChannelById(channelId) != null
+
     override suspend fun problems(): List<String> {
         val current = guild() ?: return listOf("the bot is not connected to the guild")
         val channel = current.getTextChannelById(channelId) ?: return listOf("the release channel $channelId is not a text channel the bot can see")
@@ -26,9 +28,9 @@ class JdaReleaseChannel(
     }
 
     override suspend fun post(announcement: ReleaseAnnouncement): Long {
-        val current = guild() ?: throw IllegalStateException("The bot is not connected to the guild")
+        val current = guild() ?: throw ReleaseChannelUnavailable("The bot is not connected to the guild")
         val channel: TextChannel = current.getTextChannelById(channelId)
-            ?: throw IllegalStateException("The release channel $channelId is not available")
+            ?: throw ReleaseChannelUnavailable("The release channel $channelId is not available")
         return channel.sendMessage(createData(announcement)).await().idLong
     }
 

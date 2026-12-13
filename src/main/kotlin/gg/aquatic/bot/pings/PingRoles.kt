@@ -45,9 +45,14 @@ class PingRoles(
             Member.Unreadable -> return PingOutcome.Unavailable
             is Member.Holds -> member.roleIds
         }
-        val toAdd = touched.filter { it in wanted }.map { byValue.getValue(it) }.filter { it.roleId !in held }
+        val candidates = touched.filter { it in wanted }.map { byValue.getValue(it) }.filter { it.roleId !in held }
+        val dangerous = if (candidates.isEmpty()) emptySet() else gateway.dangerousRoles(candidates.mapTo(mutableSetOf()) { it.roleId })
+        val toAdd = candidates.filter { it.roleId !in dangerous }
+        val withheld = candidates.filter { it.roleId in dangerous }.map { it.name }
         val toRemove = touched.filter { it !in wanted }.map { byValue.getValue(it) }.filter { it.roleId in held }
-        if (toAdd.isEmpty() && toRemove.isEmpty()) return PingOutcome.Unchanged(ignored)
+        if (toAdd.isEmpty() && toRemove.isEmpty()) {
+            return if (withheld.isEmpty()) PingOutcome.Unchanged(ignored) else PingOutcome.Changed(emptyList(), emptyList(), emptyList(), ignored, withheld)
+        }
 
         val wait = cooldown.admit(userId)
         if (wait > 0) return PingOutcome.Cooldown((wait + 999) / 1000)
@@ -65,7 +70,7 @@ class PingRoles(
                 }
             }
         }
-        return PingOutcome.Changed(added, removed, failed, ignored)
+        return PingOutcome.Changed(added, removed, failed, ignored, withheld)
     }
 
     private suspend fun change(userId: Long, choice: PingChoice, add: Boolean): RoleChangeResult {

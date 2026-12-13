@@ -12,6 +12,9 @@ sealed interface ProductError {
     /** The role already is another product's ping role, or a product, subuser or retired role. */
     data class PingRoleTaken(val pingRoleId: Long) : ProductError
 
+    /** The edit would make the product role and its ping role the same role. */
+    data object SameRoles : ProductError
+
     data class GithubRepoTaken(val githubRepo: String) : ProductError
 
     data class NotFound(val slug: String) : ProductError

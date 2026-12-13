@@ -71,6 +71,18 @@ class ReleaseWebhookRoutesTest {
     }
 
     @Test
+    fun `a prerelease promoted to a full release is announced once, even next to the published delivery`() = testApplication {
+        serve()
+
+        val released = deliver(ReleasePayloads.release(action = "released"))
+        val repeat = deliver(ReleasePayloads.release(action = "published"), delivery = "d-2")
+
+        assertEquals(HttpStatusCode.Accepted, released.status)
+        assertEquals(HttpStatusCode.OK, repeat.status)
+        assertEquals("v1.2.0", enqueued.single().tag)
+    }
+
+    @Test
     fun `a wrong or missing signature is 401 and changes nothing`() = testApplication {
         serve()
         val body = ReleasePayloads.release()

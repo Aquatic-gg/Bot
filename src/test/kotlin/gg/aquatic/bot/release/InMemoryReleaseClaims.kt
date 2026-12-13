@@ -25,10 +25,11 @@ class InMemoryReleaseClaims : ReleaseClaims {
         true
     }
 
-    override suspend fun markFailed(productId: Long, tag: String) = synchronized(lock) {
+    override suspend fun markFailed(productId: Long, tag: String): Int? = synchronized(lock) {
         val key = productId to tag
-        rows[key]?.takeIf { it.status == ReleaseClaimStatus.PENDING }?.let { rows[key] = it.copy(attempts = it.attempts + 1) }
-        Unit
+        val row = rows[key]?.takeIf { it.status == ReleaseClaimStatus.PENDING } ?: return null
+        rows[key] = row.copy(attempts = row.attempts + 1)
+        row.attempts + 1
     }
 
     override suspend fun markDropped(productId: Long, tag: String) = synchronized(lock) {

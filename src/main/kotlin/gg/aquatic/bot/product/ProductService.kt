@@ -202,9 +202,7 @@ class ProductService(
         }
         val constraint = (failure.cause as? PSQLException)?.serverErrorMessage?.constraint
         // An edit that sets only one of the pair equal to the stored other one gets past the rules and the triggers.
-        if (failure.sqlState == CHECK_VIOLATION && constraint == PING_ROLE_DISTINCT && written.pingRoleId != null) {
-            reject(ProductError.PingRoleTaken(written.pingRoleId))
-        }
+        if (failure.sqlState == CHECK_VIOLATION && constraint == PING_ROLE_DISTINCT) reject(ProductError.SameRoles)
         if (failure.sqlState != UNIQUE_VIOLATION) throw failure
         reject(
             when {

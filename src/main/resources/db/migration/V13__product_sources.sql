@@ -35,7 +35,7 @@ BEGIN
         IF EXISTS (SELECT 1 FROM product_access_policy WHERE subuser_role_id = NEW.discord_role_id) THEN
             RAISE EXCEPTION 'role_in_use: role % is a subuser role', NEW.discord_role_id USING ERRCODE = 'integrity_constraint_violation';
         END IF;
-        IF EXISTS (SELECT 1 FROM products WHERE ping_role_id = NEW.discord_role_id) THEN
+        IF EXISTS (SELECT 1 FROM products WHERE ping_role_id = NEW.discord_role_id AND id IS DISTINCT FROM NEW.id) THEN
             RAISE EXCEPTION 'role_in_use: role % is a ping role', NEW.discord_role_id USING ERRCODE = 'integrity_constraint_violation';
         END IF;
     END IF;
@@ -47,7 +47,7 @@ CREATE FUNCTION products_ping_role_guard() RETURNS trigger LANGUAGE plpgsql AS $
 BEGIN
     IF NEW.ping_role_id IS NOT NULL THEN
         PERFORM pg_advisory_xact_lock(hashtext('product_role_use'));
-        IF EXISTS (SELECT 1 FROM products WHERE discord_role_id = NEW.ping_role_id) THEN
+        IF EXISTS (SELECT 1 FROM products WHERE discord_role_id = NEW.ping_role_id AND id IS DISTINCT FROM NEW.id) THEN
             RAISE EXCEPTION 'role_in_use: role % is a product role', NEW.ping_role_id USING ERRCODE = 'integrity_constraint_violation';
         END IF;
         IF EXISTS (SELECT 1 FROM product_access_policy WHERE subuser_role_id = NEW.ping_role_id) THEN

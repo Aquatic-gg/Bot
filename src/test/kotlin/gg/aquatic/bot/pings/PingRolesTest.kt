@@ -59,6 +59,27 @@ class PingRolesTest {
     }
 
     @Test
+    fun `a ping role that gained a dangerous permission is not handed out and the member is told`() = runTest {
+        gateway.dangerous += 10L
+
+        val outcome = roles.apply(user, listOf("10", "20"), listOf("10", "20"))
+
+        assertEquals(PingOutcome.Changed(listOf("Weather"), emptyList(), emptyList(), false, listOf("Crates")), outcome)
+        assertEquals(setOf(other, 20L), held())
+        assertEquals(listOf("add $user 20"), gateway.changes())
+    }
+
+    @Test
+    fun `a dangerous ping role alone is reported and nothing is changed`() = runTest {
+        gateway.dangerous += 10L
+
+        val outcome = roles.apply(user, listOf("10"), listOf("10"))
+
+        assertEquals(PingOutcome.Changed(emptyList(), emptyList(), emptyList(), false, listOf("Crates")), outcome)
+        assertEquals(emptyList(), gateway.changes())
+    }
+
+    @Test
     fun `a forged value or a role the menu did not offer changes nothing and is reported`() = runTest {
         gateway.members[user] = setOf(other, 20)
 

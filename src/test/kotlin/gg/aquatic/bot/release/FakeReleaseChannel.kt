@@ -14,6 +14,11 @@ class FakeReleaseChannel : ReleaseChannel {
     /** The next [times] posts throw, as Discord does when it is down. */
     fun failNext(times: Int) = failures.set(times)
 
+    @Volatile
+    var available = true
+
+    override suspend fun available(): Boolean = available
+
     override suspend fun problems(): List<String> = problems
 
     override suspend fun post(announcement: ReleaseAnnouncement): Long {

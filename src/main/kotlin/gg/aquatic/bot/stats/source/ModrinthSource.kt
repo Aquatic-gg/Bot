@@ -24,7 +24,7 @@ class ModrinthSource(private val fetcher: Fetcher) : StatsSource {
         }
         val details = JsonFields.parse(project.body) ?: return FetchFailures.MALFORMED
         // The project lists every version it ever had, so only the last few ids are asked for: the answer stays small
-        // however old the project is. The newest of them is picked by date, so the order of the ids is not relied on.
+        // however old the project is. Modrinth lists the ids oldest first, so the last ones are the recent ones; the newest of them is then picked by date.
         val ids = (JsonFields.array(JsonFields.member(details, "versions")) ?: emptyList())
             .mapNotNull { (it as? JsonPrimitive)?.takeIf { id -> id.isString }?.content?.takeIf(ID::matches) }
             .takeLast(RECENT_VERSIONS)
