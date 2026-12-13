@@ -1,0 +1,46 @@
+package gg.aquatic.bot.release
+
+import java.time.Instant
+
+/** [ReleaseClaims] in memory; every call is atomic like a single SQL statement. */
+class InMemoryReleaseClaims : ReleaseClaims {
+    private val lock = Any()
+    private val rows = LinkedHashMap<Pair<Long, String>, ReleaseClaim>()
+    private val messages = HashMap<Pair<Long, String>, Long>()
+
+    override suspend fun claim(claim: ReleaseClaim): Boolean = synchronized(lock) {
+        val key = claim.productId to claim.tag
+        if (key in rows) return false
+        rows[key] = claim.copy(status = ReleaseClaimStatus.PENDING, attempts = 0)
+        true
+    }
+
+    override suspend fun find(productId: Long, tag: String): ReleaseClaim? = synchronized(lock) { rows[productId to tag] }
+
+    override suspend fun markPosted(productId: Long, tag: String, messageId: Long, at: Instant): Boolean = synchronized(lock) {
+        val key = productId to tag
+        val row = rows[key]?.takeIf { it.status == ReleaseClaimStatus.PENDING } ?: return false
+        rows[key] = row.copy(status = ReleaseClaimStatus.POSTED)
+        messages[key] = messageId
+        true
+    }
+
+    override suspend fun markFailed(productId: Long, tag: String) = synchronized(lock) {
+        val key = productId to tag
+        rows[key]?.takeIf { it.status == ReleaseClaimStatus.PENDING }?.let { rows[key] = it.copy(attempts = it.attempts + 1) }
+        Unit
+    }
+
+    override suspend fun markDropped(productId: Long, tag: String) = synchronized(lock) {
+        val key = productId to tag
+        rows[key]?.takeIf { it.status == ReleaseClaimStatus.PENDING }?.let { rows[key] = it.copy(status = ReleaseClaimStatus.DROPPED) }
+        Unit
+    }
+
+    override suspend fun pending(claimedBefore: Instant, maxAttempts: Int): List<ReleaseClaim> = synchronized(lock) {
+        rows.values.filter { it.status == ReleaseClaimStatus.PENDING && it.attempts < maxAttempts && it.claimedAt.isBefore(claimedBefore) }
+            .sortedBy { it.claimedAt }
+    }
+
+    fun messageOf(productId: Long, tag: String): Long? = synchronized(lock) { messages[productId to tag] }
+}

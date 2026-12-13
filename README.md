@@ -42,12 +42,14 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `TICKET_INACTIVITY_CLOSE_HOURS` | no | Hours after the warning, without a message, before the ticket is closed, 1 to 72, default `24`; warn plus close must be under 168 |
 | `TICKET_TRANSCRIPT_RETENTION_DAYS` | no | Days to keep stored transcripts, 30 to 3650; empty keeps them forever (the default) |
 | `SHOWCASE_CHANNEL_ID` | no | Text channel that holds one message per active product; positive channel id, different from `TICKET_CHANNEL_ID`; empty means no showcase (see Showcase) |
+| `RELEASE_CHANNEL_ID` | with the group | Text channel the release announcements go to; positive channel id, different from `TICKET_CHANNEL_ID` and `SHOWCASE_CHANNEL_ID` (checked at start); see Releases |
+| `GITHUB_WEBHOOK_SECRET` | with the group | The secret of the GitHub webhook, 32 to 256 printable characters without whitespace; never logged |
 | `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors and API clients apart for the login and API rate limits (one setting for both, also without the panel) |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
 | `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
 | `BOT_API_KEYS` | for the write API | Service keys of the signed write API, `id:secret;id:secret`: id 1 to 32 characters of `a-z`, `0-9` and `-`, secret in base64url of at least 32 bytes, at most 5 keys; needs the panel variables; never logged (see Write API) |
 
-`REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable.
+`REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable. `RELEASE_CHANNEL_ID` and `GITHUB_WEBHOOK_SECRET` work the same way: none set means no release announcements.
 
 The four panel variables work as a group: none set means no panel, a partly set group stops the start naming the missing variables. The same holds for `TICKET_CHANNEL_ID` and `TICKET_SUPPORT_ROLE_ID`: none of the `TICKET_*` variables set means no tickets, and the two required ones must come together with the optional ones. Values are never printed.
 
@@ -313,6 +315,18 @@ With `SHOWCASE_CHANNEL_ID` set the bot keeps one message in that channel for eve
 - **Permissions.** View Channel, Send Messages, Embed Links and Read Message History in the channel. A pass with a missing permission is skipped and logged, and the next pass tries again.
 - **Data.** Which message belongs to which product is stored in `showcase_messages` (migration `V14`), so a restart edits the same messages. Moving to another channel posts new messages there; the old ones are not deleted.
 
+## Releases
+
+With `RELEASE_CHANNEL_ID` and `GITHUB_WEBHOOK_SECRET` set, a published GitHub release posts its changelog to the release channel and refreshes the showcase message of the product at once.
+
+- **GitHub setup.** In the repository's webhook settings add the payload URL `https://<your host>/hooks/github`, content type `application/json`, the secret from `GITHUB_WEBHOOK_SECRET`, and select the `Releases` event only. Link the repository to a product with `/product edit github-repo:<owner/name>`; a release of a repository no active product is linked to is acknowledged and ignored.
+- **What is announced.** Action `published`, not a draft, not a prerelease. A release created by an Actions workflow counts the same as one made by hand.
+- **Signature.** `X-Hub-Signature-256` is checked as an HMAC-SHA256 of the raw body, in constant time, before anything is parsed or stored. A missing or wrong signature answers `401`, a body over 256 KiB `413`, a client over 30 requests a minute `429`.
+- **Once.** The release is claimed in the database by product and tag before it is posted, so a redelivery, a replay and two webhooks for one tag post once (`200` for the repeat, `202` for the first). A claim that failed or was interrupted by a restart is retried every 5 minutes, up to 5 failed attempts. Delivery is at least once: if the process dies between the post and the stored mark, the retry can post the release a second time.
+- **Pings.** The changelog is posted as an embed with a link button to the release page. The message mentions only the product's ping role (`/product edit ping-role:<role>`) and no `@everyone`, `@here`, user or other role, whatever the changelog says. The changelog is cut to 3,500 characters, control characters are removed and `@` is followed by an invisible space.
+- **Permissions.** View Channel, Send Messages and Embed Links in the release channel. A post with a missing permission is not made, counts as a failed attempt and is logged.
+- **Data.** Claims live in `release_claims` (migration `V15`).
+
 ## Layout
 
 ```
@@ -331,6 +345,7 @@ src/main/kotlin/gg/aquatic/bot
   ticket/            tickets: TicketService, TicketStore, TicketInteractions, TicketCommand, lifecycle jobs, VersionLookup
   stats/             product stats: StatsRefresher, StatsStore, DisplayVersion, StatsModule; source/ (Spiget, Modrinth, GitHub, BuiltByBit, bStats), fetch/ (guarded fetcher)
   showcase/          showcase channel: ShowcaseService, ShowcaseRenderer, ShowcaseMessageStore, ShowcaseJob, JdaShowcaseChannel
+  release/           release announcements: ReleaseWebhookRoutes, GitHubSignature, ReleaseEventParser, ReleaseClaims, ReleaseAnnouncer, ReleaseRetryJob, JdaReleaseChannel
   api/               public API: read/ (catalog routes, cache, ETags), hook/ (rebuild hook), OpenApiRoutes, ApiEndpoint
   faq/               FAQ: FaqEntry, FaqParser, FaqCatalog, FaqSearch, FaqText, FaqCommand
   http/              HttpServer, HttpRoutes, HealthRoutes
@@ -343,7 +358,7 @@ src/main/resources/faq            FAQ entries, one <id>.md each
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, panel audit trail, panel, rebuild hook, HTTP, Discord, showcase, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
+Services start in order (database, panel audit trail, panel, rebuild hook, HTTP, Discord, showcase, release announcer, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
 
 Panel events without a staff member (a refused or failed login at the callback) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
 

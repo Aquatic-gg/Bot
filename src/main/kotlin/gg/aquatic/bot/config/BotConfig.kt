@@ -19,6 +19,7 @@ data class BotConfig(
     val api: ApiConfig = ApiConfig(),
     val stats: StatsConfig = StatsConfig(),
     val showcase: ShowcaseConfig? = null,
+    val release: ReleaseConfig? = null,
 ) {
     companion object {
         const val DEFAULT_SOCKET_TIMEOUT_SECONDS = 30
@@ -27,5 +28,5 @@ data class BotConfig(
 
     override fun toString(): String =
         "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, " +
-            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, panel=$panel, tickets=$tickets, api=$api, stats=$stats, showcase=$showcase, discordToken=<redacted>, databasePassword=<redacted>)"
+            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, panel=$panel, tickets=$tickets, api=$api, stats=$stats, showcase=$showcase, release=$release, discordToken=<redacted>, databasePassword=<redacted>)"
 }

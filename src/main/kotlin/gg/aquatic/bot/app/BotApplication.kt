@@ -54,6 +54,11 @@ import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
+import gg.aquatic.bot.release.DatabaseReleaseClaims
+import gg.aquatic.bot.release.JdaReleaseChannel
+import gg.aquatic.bot.release.ReleaseAnnouncer
+import gg.aquatic.bot.release.ReleaseRetryJob
+import gg.aquatic.bot.release.ReleaseWebhookRoutes
 import gg.aquatic.bot.showcase.DatabaseShowcaseMessageStore
 import gg.aquatic.bot.showcase.JdaShowcaseChannel
 import gg.aquatic.bot.showcase.ShowcaseJob
@@ -182,6 +187,19 @@ class BotApplication(private val config: BotConfig) {
         )
     }
 
+    // Off unless the release environment group is set. A posted release is recorded for the displayed version, then the showcase card is refreshed.
+    private val releaseClaims = DatabaseReleaseClaims(database)
+    private val releaseAnnouncer: ReleaseAnnouncer? = config.release?.let {
+        ReleaseAnnouncer(
+            releaseClaims,
+            JdaReleaseChannel(it.channelId) { discord.guild() },
+            { productCatalog.adminList() },
+            stats.refresher::recordRelease,
+            { productId -> showcase?.refresh(productId) },
+            clock,
+        )
+    }
+
     // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll, stats.store)
@@ -222,6 +240,16 @@ class BotApplication(private val config: BotConfig) {
         PublicProductRoutes(catalogCache, apiGuard),
         OpenApiRoutes(apiGuard),
         adminProductRoutes,
+        releaseAnnouncer?.let { announcer ->
+            ReleaseWebhookRoutes(
+                checkNotNull(config.release).webhookSecret,
+                { productCatalog.adminList() },
+                releaseClaims,
+                announcer::enqueue,
+                ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
+                clock,
+            )
+        },
     )
 
     private val commands: CommandRegistry = CommandRegistry().apply {
@@ -272,7 +300,8 @@ class BotApplication(private val config: BotConfig) {
         rejectionAudit,
         stats.job,
         showcase?.let { ShowcaseJob(it) },
-    ) + tickets?.jobs.orEmpty()
+        releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
+    ) +tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
@@ -284,6 +313,7 @@ class BotApplication(private val config: BotConfig) {
         discord,
         stats,
         showcase,
+        releaseAnnouncer,
         tickets,
         roleReconciler,
         JobScheduler(jobs),

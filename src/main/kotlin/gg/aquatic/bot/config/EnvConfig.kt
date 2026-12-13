@@ -82,6 +82,7 @@ object EnvConfig {
         val api = ApiEnvConfig.load(env, problems, panelEnabled = panel != null)
         val stats = StatsEnvConfig.load(env, problems)
         val showcase = ShowcaseEnvConfig.load(env, problems, tickets?.channelId)
+        val release = ReleaseEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
@@ -103,6 +104,7 @@ object EnvConfig {
             api = api,
             stats = stats,
             showcase = showcase,
+            release = release,
         )
     }
 

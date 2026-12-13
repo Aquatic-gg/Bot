@@ -10,6 +10,7 @@ import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.product.RetiredRoleTable
 import gg.aquatic.bot.punishment.BlacklistedPaymentTable
 import gg.aquatic.bot.punishment.PunishmentTable
+import gg.aquatic.bot.release.ReleaseClaimTable
 import gg.aquatic.bot.showcase.ShowcaseMessageTable
 import gg.aquatic.bot.stats.ProductStatsTable
 import gg.aquatic.bot.subuser.SubuserGrantTable
@@ -26,7 +27,7 @@ class SchemaDriftIT {
     private val allTables = listOf(
         SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable,
         AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
-        TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable,
+        TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable, ReleaseClaimTable,
     )
 
     @Test
