@@ -41,6 +41,24 @@ dependencies {
     testImplementation(libs.junit.platform.launcher)
 }
 
+val faqIndex by tasks.registering {
+    description = "Lists the bundled FAQ files in faq/index.txt, because a jar cannot list a classpath directory."
+    val faqDir = layout.projectDirectory.dir("src/main/resources/faq").asFile
+    val outDir = layout.buildDirectory.dir("generated/faq-index").get().asFile
+    inputs.dir(faqDir)
+    outputs.dir(outDir)
+    doLast {
+        val names = faqDir.listFiles().orEmpty().filter { it.isFile }.map { it.name }.sorted()
+        val index = File(outDir, "faq/index.txt")
+        index.parentFile.mkdirs()
+        index.writeText(names.joinToString("") { "$it\n" }, Charsets.UTF_8)
+    }
+}
+
+sourceSets.main {
+    resources.srcDir(faqIndex)
+}
+
 tasks.jar {
     manifest {
         attributes("Implementation-Version" to project.version)

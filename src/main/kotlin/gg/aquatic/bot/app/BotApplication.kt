@@ -18,6 +18,8 @@ import gg.aquatic.bot.config.BotConfig
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.command.HealthCommand
 import gg.aquatic.bot.discord.DiscordService
+import gg.aquatic.bot.faq.FaqCatalog
+import gg.aquatic.bot.faq.FaqCommand
 import gg.aquatic.bot.health.HealthCheck
 import gg.aquatic.bot.health.HealthProbe
 import gg.aquatic.bot.http.HealthRoutes
@@ -73,6 +75,9 @@ class BotApplication(private val config: BotConfig) {
     private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
     private val rebuildHook = config.api.rebuildHook?.let { RebuildHook(it, KtorHookTransport(), Clock.systemUTC()) }
 
+    /** The bundled FAQ entries; the entry point for features that answer from them. */
+    val faq: FaqCatalog = FaqCatalog.fromClasspath()
+
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
     // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
     private val roleReconciler = RoleReconciler(
@@ -120,6 +125,7 @@ class BotApplication(private val config: BotConfig) {
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
+        register(FaqCommand(faq, productCatalog::publicProducts))
         register(ProductCommand(productService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
     }
     private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
