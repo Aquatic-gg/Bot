@@ -31,9 +31,8 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 
-/** The signed API with the staff mapping and service keys only: no `PANEL_*` variable is set. */
+/** The signed API with the staff mapping and service keys only. */
 @Tag("integration")
 class StaffPermissionsIT {
     private val database = PostgresTestDatabase.startedService()
@@ -51,9 +50,8 @@ class StaffPermissionsIT {
     )
 
     @Test
-    fun `without the panel a signed product create works and the permissions endpoint lists the keys`() = testApplication {
+    fun `a signed product create works and the permissions endpoint lists the keys`() = testApplication {
         val config = EnvConfig.load(env)
-        assertNull(config.panel)
         val routes = ServiceRoutes.create(
             checkNotNull(config.api.serviceKeys),
             StaffDirectory { MemberRoles.Member(setOf(ROLE)) },

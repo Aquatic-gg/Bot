@@ -33,11 +33,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `GITHUB_API_TOKEN` | no | Token that lifts the GitHub rate limit for release lookups; printable ASCII, at most 256 characters; never logged |
 | `BUILTBYBIT_API_TOKEN` | no | BuiltByBit API token; without it BuiltByBit products are not refreshed (see Product stats); never logged |
 | `CUSTOMER_ROLE_ID` | no | Role every license holder gets besides the product role; empty means no customer role, otherwise a positive role id |
-| `PANEL_BASE_URL` | with the panel | Public origin of the staff panel, `https://panel.example` (no path); plain `http` only for `localhost` |
-| `DISCORD_CLIENT_ID` | with the panel | OAuth2 client id of the Discord application |
-| `DISCORD_CLIENT_SECRET` | with the panel | OAuth2 client secret of the Discord application |
-| `STAFF_ROLE_PERMISSIONS` | with the panel or the write API | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys below; not part of the panel group, it also serves the signed API without the panel |
-| `PANEL_ROLE_PERMISSIONS` | deprecated | The old name of `STAFF_ROLE_PERMISSIONS`: still read when the new one is unset (one warning at start); when both are set the new one wins and the old one is ignored (one warning) |
+| `STAFF_ROLE_PERMISSIONS` | for the write API | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys in Write API |
 | `TICKET_CHANNEL_ID` | with tickets | Text channel whose private threads hold the tickets; positive channel id |
 | `TICKET_SUPPORT_ROLE_ID` | with tickets | Role mentioned in every new ticket thread; positive role id |
 | `TICKET_MAX_OPEN` | no | Tickets one person may have open at once, 1 to 10, default `2` |
@@ -47,14 +43,16 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `SHOWCASE_CHANNEL_ID` | no | Text channel that holds one message per active product; positive channel id, different from `TICKET_CHANNEL_ID`; empty means no showcase (see Showcase) |
 | `RELEASE_CHANNEL_ID` | with the group | Text channel the release announcements go to; positive channel id, different from `TICKET_CHANNEL_ID` and `SHOWCASE_CHANNEL_ID` (checked at start); see Releases |
 | `GITHUB_WEBHOOK_SECRET` | with the group | The secret of the GitHub webhook, 32 to 256 printable characters without whitespace; never logged |
-| `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors and API clients apart for the login and API rate limits (one setting for both, also without the panel) |
+| `API_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell API clients apart for the API rate limits. The old name `PANEL_TRUST_PROXY` is still read when this one is unset (one warning at start asks for the rename) |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
 | `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
-| `BOT_API_KEYS` | for the write API | Service keys of the signed write API, `id:secret;id:secret`: id 1 to 32 characters of `a-z`, `0-9` and `-`, secret in base64url of at least 32 bytes, at most 5 keys; needs `STAFF_ROLE_PERMISSIONS`, not the panel; never logged (see Write API) |
+| `BOT_API_KEYS` | for the write API | Service keys of the signed write API, `id:secret;id:secret`: id 1 to 32 characters of `a-z`, `0-9` and `-`, secret in base64url of at least 32 bytes, at most 5 keys; needs `STAFF_ROLE_PERMISSIONS`; never logged (see Write API) |
 
 `REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable. `RELEASE_CHANNEL_ID` and `GITHUB_WEBHOOK_SECRET` work the same way: none set means no release announcements.
 
-The three OAuth panel variables (`PANEL_BASE_URL`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`) work as a group, and the panel also needs `STAFF_ROLE_PERMISSIONS`: none set means no panel, a partly set group stops the start naming the missing variables. The same holds for `TICKET_CHANNEL_ID` and `TICKET_SUPPORT_ROLE_ID`: none of the `TICKET_*` variables set means no tickets, and the two required ones must come together with the optional ones. Values are never printed.
+`TICKET_CHANNEL_ID` and `TICKET_SUPPORT_ROLE_ID` work as a group: none of the `TICKET_*` variables set means no tickets, and the two required ones must come together with the optional ones. Values are never printed.
+
+Removed settings: `PANEL_BASE_URL`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `PANEL_ROLE_PERMISSIONS` are ignored with one warning at start (the warning names them, never their values). The staff mapping is read from `STAFF_ROLE_PERMISSIONS` only: with `BOT_API_KEYS` and only the old `PANEL_ROLE_PERMISSIONS` set the start is refused, naming the rename.
 
 The bot requests one privileged gateway intent, `GUILD_MEMBERS` (for member joins and for finding who holds a product role). Enable **Server Members Intent** in the developer portal under Bot, Privileged Gateway Intents. Without it Discord refuses the login and the bot stops at start with an error naming the Server Members Intent. Members are not cached; the bot reads them from Discord when needed.
 
@@ -71,7 +69,7 @@ Every staff-initiated or system change is recorded in the `audit_log` table in t
 
 - **Append-only**: a database trigger refuses `UPDATE` and `TRUNCATE`, and `DELETE` unless the session sets `bot.audit_purge` inside `audit_log_purge`; the application role must not set it anywhere else. The bot has no code path that changes or removes an entry. With `DATABASE_MIGRATION_USER` set (the compose default) the app role has no `DELETE`, `UPDATE`, `TRUNCATE` or `TRIGGER` on `audit_log`, owns nothing and cannot alter the triggers, and `audit_log_purge` is `SECURITY DEFINER`, so even a compromised bot cannot rewrite or drop entries; the owner role and the database superuser still can. Without it, the owner can still disable triggers and the guarantee holds against the bot code only.
 - **Retention**: with `AUDIT_RETENTION_DAYS` set, a daily job calls `audit_log_purge(days)`, the only way to delete entries; it removes whole entries older than the horizon and refuses less than 30 days. Unset, nothing is scheduled and entries are kept forever.
-- **Panel events**: login, denied login, logout, denied permission, rejected CSRF check, ended and revoked sessions and every panel action are entries with the actions `panel.*`, the target kind `ACCESS` (id 0) and the reason `<action> <outcome>`. The actor is the signed-in member, or the system source `panel` when nobody is signed in; the member is also the affected subject, so `/audit user` lists their sign-ins, and revoking a session makes the revoked member the affected subject. The snapshot holds the outcome, the path without query and a short reason code. The write is bounded to 2 seconds for the caller (see Staff panel); an event that missed it is in the log instead, and one whose write was only slow can end up in both.
+- **Staff access events**: refused and denied API calls and staff reads of users, licenses, punishments and the audit trail are entries with the actions `api.*` and `staff.*`, the target kind `ACCESS` (id 0) and the reason `<action> <outcome>`. The actor is the staff member, or the system source `api` when nobody is identified; the snapshot holds the outcome, the path without query and a short reason code. The write is bounded to 2 seconds for the caller; an event that missed it is in the log instead, and one whose write was only slow can end up in both. Earlier staff access rows with actions `panel.*` (target `ACCESS`) stay in the log and show in `/audit`.
 - **Personal data**: people appear as a pseudonymous subject id; the Discord id lives only in the `subjects` table, so erasing a person means clearing that one column and the history stays intact (the actor then shows as `erased`). Snapshots hold no Discord user id (product role and category ids are stored). The reason text is free text kept immutably: staff must not put personal data in it.
 
 ## Products
@@ -87,8 +85,6 @@ Staff with the Manage Server permission manage the catalog; every answer is priv
 A product role cannot be @everyone, a role managed by an integration, a role above the bot, or a role another product already uses. Because a license grants it and the full pass strips it from everyone else, it must also carry no moderation power: a role with Administrator, any Manage permission, Kick, Ban, Timeout Members or Mention Everyone is refused. Whoever ties a role needs Manage Roles and a highest role above it. Changing or clearing a product's role takes the old role from everyone who holds it and gives the new one to the product's license holders shortly after the change commits. The old role is recorded as retired in the same transaction as the change; if taking it from any holder fails (Discord refuses or errors) or the bot stops first, it stays retired (managed, never granted) and every full pass retries until nobody holds it, so a restart or a Discord outage does not leave it behind. A role the bot cannot manage stays retired until it is moved below the bot or deleted. The ticket category must be a category channel.
 
 Three optional fields say where a product's live numbers and release news come from. `bstats-id` is the plugin id on bStats (1 to 9999999). `github-repo` is `owner/name` (a github.com URL is accepted and shortened); it is stored lower-case, and one repository belongs to one product. `ping-role` is the role members opt in to for release pings: staff pick an existing role, the bot never creates one. It is checked like a product role, and it can never be another product's role, a subuser role, a retired role or a ping role of another product; the database enforces that in both directions, so a product role cannot later become a ping role either. The reconciler never grants or takes a ping role.
-
-**In the panel**, staff with `products.manage` get a Products screen (`/panel/products`) that writes through the same `ProductService` as `/product` and the signed API: the list, a product's page, create, edit (an empty field keeps its value, a tick box empties the version source or supported versions), set or remove a listing and archive (with a confirmation). Every change needs a reason, shows each wrong field with its own message and leaves the same `product.*` audit entry as the command, plus a `panel.action` row; a committed change refreshes the public catalog and fires the rebuild hook like any other write. The role and category stay with `/product`, which checks them against the invoker's Discord roles; the panel shows them read-only. A slug or marketplace in the path that matches nothing answers 404.
 
 The **public read model** (`ProductCatalog.publicProducts`, `ProductView`) exposes the slug, name, status, listings, version source and supported versions only, never Discord ids or timestamps; the **admin model** (`Product`, `/product list`) adds the role, ticket category, id and timestamps. **Archiving** keeps the row, its listings, its history and (later) its licenses: an archived product stays in the admin list and in `/audit product`, is marked archived in the public read model, and cannot be archived twice.
 
@@ -161,26 +157,6 @@ What each type does:
 - **Mute** needs a duration of at most 28 days (Discord's cap). It is recorded first, then the timeout is set; if Discord refuses, the staff member is told and the record stays. The bot needs the **Moderate Members** permission and a role above the muted member's. A pardon lifts the timeout.
 - **Warn** and **ticket-ban** are records only and touch no roles and no subusers. `PunishmentStore.activeOf(user, product, type)` is the seam a ticket system asks for an active ticket ban.
 
-## Staff panel
-
-A server-rendered web panel under `/panel` for staff, off unless the panel variables are set. Staff sign in with Discord; what they may do follows their guild roles.
-
-1. In the Discord developer portal create (or reuse) an application and add the redirect URI `<PANEL_BASE_URL>/panel/auth/callback`. Put its client id and secret into `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. The login asks for the `identify` scope only and does not send `prompt`, so Discord's default consent applies: staff see the authorise screen at every sign-in.
-2. Set `STAFF_ROLE_PERMISSIONS` (the old name `PANEL_ROLE_PERMISSIONS` still works and warns), for example `111111111111111111:dashboard.view;222222222222222222:*`. Permission keys: `dashboard.view` (the dashboard) and `sessions.manage` (list and end panel sessions) and `products.manage` (manage products in the panel, see Products, and through the signed write API, see Write API); `licenses.read` and `licenses.manage` are checked by the signed license and user routes (see Licenses and users; `licenses.manage` does not include `licenses.read`); `punishments.manage` (impose and pardon punishments) and `audit.read` (search the audit trail) are checked by the signed punishment and audit routes (see Punishments and audit); `*` grants them all. A member holding no listed role cannot sign in; the bot learns roles by asking Discord, which needs the Server Members Intent enabled in the developer portal (see above).
-3. Terminate TLS at a reverse proxy and point it at `HTTP_PORT`. Session cookies are `Secure`, so the panel needs https (except on `localhost`). Behind a proxy set `PANEL_TRUST_PROXY=true`: without it every visitor is keyed as the proxy's address and shares one login rate limit (the bot logs a warning at start when the base URL is https and the setting is off). The setting trusts exactly one proxy hop, the last `X-Forwarded-For` entry, so the proxy must overwrite or append to that header, and `HTTP_PORT` must be reachable from the proxy only (`HTTP_HOST` defaults to `0.0.0.0`; bind it to the proxy's network or firewall the port), otherwise a client could send the header itself. IPv6 clients are limited per /64. `PANEL_BASE_URL` is lowercased and its default port (443 for https, 80 for http) dropped, so it matches the `Origin` browsers send.
-
-Security model:
-
-- Login uses OAuth2 with a single-use `state` bound to the browser by a cookie; the post-login redirect only goes to a `/panel` path. A callback whose state is not the browser's own does not consume or clear the pending login. Login also uses PKCE (S256): the verifier is generated per login, kept only in the server-side pending login next to the state and sent only to Discord's token endpoint, so an authorization code leaked through the redirect cannot be redeemed without it. `GET /panel/login` answers 403 (no cookie, no state, no audit row) when the browser sends `Sec-Fetch-Dest` with anything but `document`, so a page on another site cannot start a login in a frame or as a subresource; a request without the header proceeds.
-- Ending a session in the panel does not stop that person signing in again: remove their staff role first, then end the session (or wait up to 5 minutes for the role re-check).
-- Logout lands on a static signed-out page (`/panel/signed-out`) that links to the login; it never starts the Discord flow by itself.
-- Sessions live in memory (a restart logs everyone out): random 256-bit cookie (`__Host-` prefix, `Secure`, `HttpOnly`, `SameSite=Lax`), 30 minutes idle, 8 hours absolute, at most 5 per user. Roles are re-checked every 5 minutes, so leaving the guild ends the session, losing a role removes that role's permissions, and losing every mapped staff role ends the session; a role lookup that takes longer than 10 seconds counts as Discord not answering. While Discord cannot answer, the panel answers 503 instead of trusting the session, and retries at most every 15 seconds per session; logout still works then.
-- Every state-changing request needs the session's CSRF token, and its `Origin` must match the base URL whenever the browser sends one. Every route names the permission it needs.
-- Responses carry a strict content security policy (no inline script or style), `nosniff`, `no-referrer`, `no-store`, and HSTS when the base URL is https. Error pages show only an incident id.
-- Login and callback are limited to 10 requests per minute per client each (an IPv6 client is one /64), and 300 per minute for both together: when the 300 are used up, every visitor gets a 429 until the minute ends.
-- Every login, denied login, logout, denied permission, rejected CSRF check, ended session and state-changing action goes through the `StaffAuditTrail` interface with the actor, roles, action, outcome and path, never a token. `DatabaseStaffAuditTrail` writes each into the audit log (see Audit); a login or logout waits at most 2 seconds for that write, and when it fails or takes longer the event is logged as one line instead, so an audit outage never blocks staff.
-- **Two staff definitions**: slash commands (`/audit`, `/product`, `/health`) use Discord's Manage Server permission, checked by `StaffGate`; the panel uses the guild roles in `STAFF_ROLE_PERMISSIONS`. They are not the same check, so map the same people in both: a member who can run `/product` is not thereby allowed into the panel, and the other way round.
-
 ## Public API
 
 Read-only, unauthenticated, no personal or license data. Only active products; an archived and an unknown slug both answer `404 {"error":"not_found"}`. Errors are `{"error":"<code>"}`. The machine-readable description is `GET /api/v1/openapi.json` (source `src/main/resources/api/openapi.json`, checked against the routes by a test).
@@ -189,7 +165,7 @@ Read-only, unauthenticated, no personal or license data. Only active products; a
 - `GET /api/v1/products/{slug}`: one `P`.
 - `P` is `{"slug","name","versions":{"supported","source"},"listings":[{"marketplace","url","price":{"amountMinor","currency"}}]}`; `versions` values may be `null`, listings are sorted by the lower-case marketplace key, prices are minor units.
 - **Caching**: strong `ETag` (SHA-256 of the body); `If-None-Match` answers `304`. `Cache-Control: public, max-age=60, stale-if-error=86400`. The bot keeps the rendered catalog for 60 seconds and drops it at once on a product write.
-- **Rate limit**: 120 requests per minute per client and 3000 in total, then `429` with `Retry-After`. Behind a reverse proxy set `PANEL_TRUST_PROXY=true`, otherwise every client counts as the proxy.
+- **Rate limit**: 120 requests per minute per client and 3000 in total, then `429` with `Retry-After`. Behind a reverse proxy set `API_TRUST_PROXY=true`, otherwise every client counts as the proxy. The setting trusts exactly one proxy hop, the last `X-Forwarded-For` entry, so the proxy must overwrite or append to that header, and `HTTP_PORT` must be reachable from the proxy only (`HTTP_HOST` defaults to `0.0.0.0`; bind it to the proxy's network or firewall the port), otherwise a client could send the header itself. IPv6 clients are limited per /64.
 - The shape stays compatible once released: fields are only added, never renamed or removed.
 
 ### Rebuild hook
@@ -202,7 +178,11 @@ With `REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` set, the bot POSTs to the URL 
 
 ### Write API
 
-Signed registry writes for the website's admin tooling, off unless `BOT_API_KEYS` is set, which needs `STAFF_ROLE_PERMISSIONS` but not the panel (the staff member a call acts for is checked against that mapping). The role and ticket category of a product are not writable here, they stay with `/product`. Machine-readable description: `GET /api/v1/openapi.json`.
+Signed registry writes for the website's admin tooling, off unless `BOT_API_KEYS` is set, which needs `STAFF_ROLE_PERMISSIONS` (the staff member a call acts for is checked against that mapping). The role and ticket category of a product are not writable here, they stay with `/product`. Machine-readable description: `GET /api/v1/openapi.json`.
+
+Set `STAFF_ROLE_PERMISSIONS`, for example `111111111111111111:products.manage;222222222222222222:*`. Permission keys: `products.manage` (manage products through the signed write API); `licenses.read` and `licenses.manage` are checked by the signed license and user routes (see Licenses and users; `licenses.manage` does not include `licenses.read`); `punishments.manage` (impose and pardon punishments) and `audit.read` (search the audit trail) are checked by the signed punishment and audit routes (see Punishments and audit); `dashboard.view` and `sessions.manage` are not checked by the bot, they are available to the website; `*` grants them all. The bot learns roles by asking Discord, which needs the Server Members Intent enabled in the developer portal (see above).
+
+**Two staff definitions**: slash commands (`/audit`, `/product`, `/health`) use Discord's Manage Server permission, checked by `StaffGate`; the signed API uses the guild roles in `STAFF_ROLE_PERMISSIONS`. They are not the same check, so map the same people in both: a member who can run `/product` is not thereby allowed through the signed API, and the other way round.
 
 | Route | Body fields (besides `reason`) |
 | --- | --- |
@@ -269,7 +249,7 @@ Errors are `{"error":"<code>"}` (plus `"field"` for `invalid_field`):
 | 503 | `discord_unavailable` | The actor's roles could not be read from Discord |
 | 503 | `unavailable` | The replay memory is full |
 
-The per-client limit (30 a minute) counts every call, signed or not, before any check; the total (300 a minute) counts only calls whose signature verified, so unsigned traffic can exhaust its own client's budget but never the website's. Behind a reverse proxy set `PANEL_TRUST_PROXY=true`.
+The per-client limit (30 a minute) counts every call, signed or not, before any check; the total (300 a minute) counts only calls whose signature verified, so unsigned traffic can exhaust its own client's budget but never the website's. Behind a reverse proxy set `API_TRUST_PROXY=true`.
 
 Rejection audit: a call refused for its signature, key, timestamp, actor or a replay writes an `api.write_rejected` entry (no actor, the route template such as `/api/v1/admin/products/{slug}`, never the path the caller sent, and a short reason code such as `bad_signature`, `stale_timestamp`, `replay`, and for a call over a budget `rate_limited` or over 16 KiB `payload_too_large`); a correctly signed call for a member without the permission writes `api.write_denied` with that member as actor (`not_staff` or `missing_permission`); the same refusal on a read route (the lookups below) writes `api.read_denied`; a caller who has left the server is `not_staff` on either, and an audit search page over the limit is `api.read_denied` `limit_exceeded` with the caller as actor. Unsigned calls cost the sender nothing, so at most 20 entries are written a minute and the rest are counted; the count is logged when the minute ends. Accepted writes are audited like `/product` changes, with the reason. Neither the secret nor the signature is ever logged or stored.
 
@@ -423,18 +403,16 @@ src/main/kotlin/gg/aquatic/bot
   health/            HealthCheck and its probes
   persistence/       Database (Hikari + Exposed), Migrations
   schedule/          ScheduledJob, JobScheduler
-  staff/             staff model shared by the panel and the signed API: StaffDirectory, RolePermissions, Permission; audit/ (StaffAuditTrail and its writers)
-  panel/             staff panel: Panel, PanelRoutes, PanelScreen; auth/, session/, audit/, web/, screen/
+  staff/             staff model of the signed API: StaffDirectory, RolePermissions, Permission; audit/ (StaffAuditTrail and its writers)
 src/main/resources/db/migration   SQL migrations
 src/main/resources/faq            FAQ entries, one <id>.md each
 src/main/resources/log-rules      log rule files, one <name>.yml each
 src/test/resources/logs           log fixtures for the analyzer tests; synthetic only, never a real customer log
-src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, staff audit trail, panel, rebuild hook, HTTP, Discord, showcase, release announcer, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
+Services start in order (database, staff audit trail, rebuild hook, HTTP, Discord, showcase, release announcer, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
 
-Panel events without a staff member (a refused or failed login at the callback) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
+Staff events without a staff member (a refused API call) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
 
 ## Extending
 
@@ -449,7 +427,6 @@ Panel events without a staff member (a refused or failed login at the callback) 
 - **Analyzer**: implement `Analyzer` (`accepts` a source, `analyze` within the `Deadline`) and add it to the analyzers of the `AnalysisRunner` in `TicketModule`; a later YAML validator plugs in here.
 - **HTTP route**: implement `HttpRoutes` and add it to the routes list. For a webhook (for example a marketplace) verify the signature over the raw body before parsing it, compare in constant time, and limit the body size.
 - **Scheduled job**: implement `ScheduledJob` (`interval` is a fixed delay after each run, so runs never overlap) and add it to the jobs list. A failing run is logged and the job runs again.
-- **Panel screen**: implement `PanelScreen`, register its routes with `page` (GET) or `action` (POST) giving the `Permission` each needs (add a key to `Permission` and to the docs above for a new one), and add it to the screens in `Panel`. The routing runs the session, CSRF and permission checks before the handler, audits every action, and rejects a duplicate method and path at startup. Panel HTML contains no inline script or style.
 - **Database**: all JDBC goes through `Database.transaction`, which runs a plain (non-suspending) block on a dispatcher as wide as the pool, so a transaction can never hold a connection while suspended. Never call blocking JDBC from a JDA or Ktor thread, and never `complete()` a JDA request inside a coroutine; use `await()`.
 
 ## Migrations
@@ -484,5 +461,3 @@ Tests are selected by the [TestImpact](https://github.com/Aquatic-gg/TestImpact)
 ## License
 
 Apache License 2.0, see `LICENSE`. Copyright 2026 Aquatic.
-
-Third-party: the panel serves [htmx](https://htmx.org) 2.0.11 (`src/main/resources/panel/static/htmx.min.js`, unmodified) under the 0BSD licence.
