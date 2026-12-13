@@ -35,7 +35,6 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.lookup.UserLookup
-import gg.aquatic.bot.panel.Panel
 import gg.aquatic.bot.staff.audit.DatabaseStaffAuditTrail
 import gg.aquatic.bot.staff.audit.LoggingStaffAuditTrail
 import gg.aquatic.bot.staff.RolePermissions
@@ -100,9 +99,9 @@ class BotApplication(private val config: BotConfig) {
     // The health check and /health reach the Discord service through lambdas: it is built after them, from the registry they feed.
     private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
 
-    // Panel events and refused API calls go to the audit log; the trail is a service so that it stops after the panel and finishes its writes.
+    // Refused and staff API calls go to the audit log; the trail is a service so that it finishes its writes on stop.
     private val staffAuditTrail: DatabaseStaffAuditTrail? =
-        if (config.panel != null || config.api.serviceKeys != null) {
+        if (config.api.serviceKeys != null) {
             DatabaseStaffAuditTrail(AuditedTransactions(database), LoggingStaffAuditTrail())
         } else {
             null
@@ -225,17 +224,12 @@ class BotApplication(private val config: BotConfig) {
 
     private val staffDirectory = StaffDirectory { userId -> discord.memberRoles(userId) }
 
-    // Off unless the panel environment group is set. It writes products through the same service as /product and the signed API.
-    private val panel: Panel? = config.panel?.let {
-        Panel(it, staffDirectory, checkNotNull(staffAuditTrail), Clock.systemUTC(), productService, productCatalog)
-    }
-
     private val rejectionAudit: RejectionAudit? = config.api.serviceKeys?.let { RejectionAudit(checkNotNull(staffAuditTrail), Clock.systemUTC()) }
 
     private val userLookup: UserLookup? =
         staffAuditTrail?.let { UserLookup(database, LicenseStore(database), subuserGrants, punishments, accessPolicies, it, clock) }
 
-    // The signed API needs the service keys and the staff mapping, not the panel.
+    // The signed API needs the service keys and the staff mapping.
     private val serviceRoutes: List<HttpRoutes> = config.api.serviceKeys?.let { keys ->
         ServiceRoutes.create(
             keys,
@@ -258,7 +252,6 @@ class BotApplication(private val config: BotConfig) {
     private val apiGuard = ApiRateGuard(Clock.systemUTC(), config.api.trustProxy, ApiRateGuard.READ_PER_CLIENT, ApiRateGuard.READ_TOTAL)
     private val routes: List<HttpRoutes> = listOfNotNull(
         HealthRoutes(healthCheck),
-        panel?.routes,
         PublicProductRoutes(catalogCache, apiGuard),
         OpenApiRoutes(apiGuard),
         releaseAnnouncer?.let { announcer ->
@@ -322,7 +315,6 @@ class BotApplication(private val config: BotConfig) {
                 PunishmentSweep(punishments),
             ),
         ),
-        panel?.sweepJob,
         staffAuditTrail,
         rejectionAudit,
         stats.job,
@@ -330,11 +322,9 @@ class BotApplication(private val config: BotConfig) {
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
     ) + tickets?.jobs.orEmpty()
 
-    // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
         database,
         staffAuditTrail,
-        panel,
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
@@ -346,10 +336,6 @@ class BotApplication(private val config: BotConfig) {
         JobScheduler(jobs),
     )
     private val lifecycle = Lifecycle(services)
-
-    init {
-        if (panel == null) logger.info("Panel disabled")
-    }
 
     /**
      * Blocks until SIGTERM / SIGINT (returns 0) or a failed start (returns 1). The work runs in a child job that the
