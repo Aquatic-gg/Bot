@@ -44,7 +44,6 @@ class DiscordService(
     private val guildId: Long,
     private val registry: CommandRegistry,
     private val onMemberJoin: suspend (Long) -> Unit = {},
-    private val onModal: suspend (ModalInteractionEvent) -> Unit = {},
     private val onGuildMessage: suspend (MessageReceivedEvent) -> Unit = {},
     private val readMessages: Boolean = false,
     private val connect: (IEventManager) -> JDA = { manager -> defaultConnect(token, manager, readMessages) },
@@ -86,7 +85,7 @@ class DiscordService(
         manager.listener<ButtonInteractionEvent> { registry.buttons.dispatch(it) }
         manager.listener<StringSelectInteractionEvent> { registry.selects.dispatch(it) }
         manager.listener<CommandAutoCompleteInteractionEvent> { registry.complete(it) }
-        manager.listener<ModalInteractionEvent> { onModal(it) }
+        manager.listener<ModalInteractionEvent> { registry.modals.dispatch(it) }
         manager.listener<MessageReceivedEvent> { onGuildMessage(it) }
         manager.listener<GuildMemberJoinEvent> { event ->
             if (event.guild.idLong == guildId && !event.user.isBot) onMemberJoin(event.user.idLong)

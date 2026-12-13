@@ -82,6 +82,7 @@ import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketGate
+import gg.aquatic.bot.ticket.TicketModals
 import gg.aquatic.bot.ticket.TicketModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -300,6 +301,7 @@ class BotApplication(private val config: BotConfig) {
         tickets?.let { module ->
             register(module.command)
             buttons.register(TicketButtons(module.interactions))
+            modals.register(TicketModals(module.interactions))
         }
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
@@ -317,7 +319,6 @@ class BotApplication(private val config: BotConfig) {
         config.guildId,
         commands,
         onMemberJoin = roleReconciler::enqueue,
-        onModal = { tickets?.interactions?.onModal(it) },
         onGuildMessage = { tickets?.interactions?.onMessage(it) },
         readMessages = tickets != null,
     )
