@@ -1,6 +1,6 @@
 package gg.aquatic.bot.config
 
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import java.net.URI
 import java.net.URISyntaxException
 

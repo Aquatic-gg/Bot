@@ -12,8 +12,8 @@ import gg.aquatic.bot.panel.PanelTestKit
 import gg.aquatic.bot.panel.PanelTestKit.Companion.STAFF_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.STAFF_USER
 import gg.aquatic.bot.panel.PanelTestKit.Companion.sessionCookie
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.persistence.PostgresTestDatabase
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductCatalog
@@ -95,7 +95,7 @@ class ProductsScreenIT {
         assertEquals(HttpStatusCode.Forbidden, page.status)
         assertEquals(HttpStatusCode.Forbidden, write.status)
         assertTrue(catalog.adminList().isEmpty())
-        assertEquals(2, kit.audit.of(PanelAuditAction.PERMISSION_DENIED).size)
+        assertEquals(2, kit.audit.of(StaffAuditAction.PERMISSION_DENIED).size)
     }
 
     @Test
@@ -115,7 +115,7 @@ class ProductsScreenIT {
         assertEquals(direct.actor, panel.actor)
         assertEquals(direct.reason, panel.reason)
         assertEquals(checkNotNull(direct.after).values.keys, checkNotNull(panel.after).values.keys)
-        assertEquals(1, kit.audit.of(PanelAuditAction.ACTION).size)
+        assertEquals(1, kit.audit.of(StaffAuditAction.ACTION).size)
     }
 
     @Test

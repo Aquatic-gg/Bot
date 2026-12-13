@@ -1,7 +1,7 @@
 package gg.aquatic.bot.discord
 
 import dev.minn.jda.ktx.coroutines.await
-import gg.aquatic.bot.panel.auth.MemberRoles
+import gg.aquatic.bot.staff.MemberRoles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import net.dv8tion.jda.api.entities.Guild

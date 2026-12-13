@@ -1,6 +1,6 @@
 package gg.aquatic.bot.panel.session
 
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import java.time.Instant
 
 /** [handle] identifies the session in listings and revoke links; it is unrelated to the cookie value. */

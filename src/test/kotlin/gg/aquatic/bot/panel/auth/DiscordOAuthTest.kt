@@ -1,6 +1,7 @@
 package gg.aquatic.bot.panel.auth
 
 import gg.aquatic.bot.config.PanelConfig
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.testkit.FakeDiscord
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url

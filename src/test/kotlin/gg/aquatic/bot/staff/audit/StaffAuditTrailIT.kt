@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.audit
+package gg.aquatic.bot.staff.audit
 
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditLog
@@ -15,29 +15,29 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @Tag("integration")
-class PanelAuditTrailIT {
+class StaffAuditTrailIT {
     private val database = PostgresTestDatabase.startedService()
     private val fallback = RecordingAuditTrail()
-    private val trail = DatabasePanelAuditTrail(AuditedTransactions(database), fallback)
+    private val trail = DatabaseStaffAuditTrail(AuditedTransactions(database), fallback)
     private val log = AuditLog(database)
     private val access = AuditTarget(AuditTargetKind.ACCESS, 0L)
 
     private fun event(
-        action: PanelAuditAction,
-        outcome: PanelAuditOutcome,
+        action: StaffAuditAction,
+        outcome: StaffAuditOutcome,
         actorId: Long? = STAFF,
         detail: String = "",
         subjectId: Long? = null,
-    ) = PanelAuditEvent.of(Instant.EPOCH, actorId, setOf(5L), action, outcome, "/panel/x?code=secret", detail, subjectId)
+    ) = StaffAuditEvent.of(Instant.EPOCH, actorId, setOf(5L), action, outcome, "/panel/x?code=secret", detail, subjectId)
 
     @Test
     fun `each panel event lands in the audit log with its actor, action, outcome and the access target`() = runBlocking {
         val cases = listOf(
-            event(PanelAuditAction.LOGIN, PanelAuditOutcome.SUCCEEDED) to Triple(Actor.Staff(STAFF), "panel.login", "panel.login succeeded"),
-            event(PanelAuditAction.LOGOUT, PanelAuditOutcome.SUCCEEDED) to Triple(Actor.Staff(STAFF), "panel.logout", "panel.logout succeeded"),
-            event(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED) to
+            event(StaffAuditAction.LOGIN, StaffAuditOutcome.SUCCEEDED) to Triple(Actor.Staff(STAFF), "panel.login", "panel.login succeeded"),
+            event(StaffAuditAction.LOGOUT, StaffAuditOutcome.SUCCEEDED) to Triple(Actor.Staff(STAFF), "panel.logout", "panel.logout succeeded"),
+            event(StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.DENIED) to
                 Triple(Actor.Staff(STAFF), "panel.login_denied", "panel.login_denied denied"),
-            event(PanelAuditAction.LOGIN, PanelAuditOutcome.FAILED, actorId = null, detail = "discord_unavailable") to
+            event(StaffAuditAction.LOGIN, StaffAuditOutcome.FAILED, actorId = null, detail = "discord_unavailable") to
                 Triple(Actor.System("panel"), "panel.login", "panel.login failed"),
         )
 
@@ -56,8 +56,8 @@ class PanelAuditTrailIT {
 
     @Test
     fun `the member's own events are found through their user history and an anonymous one is about nobody`() = runBlocking {
-        trail.record(event(PanelAuditAction.LOGIN, PanelAuditOutcome.SUCCEEDED))
-        trail.record(event(PanelAuditAction.LOGIN, PanelAuditOutcome.FAILED, actorId = null))
+        trail.record(event(StaffAuditAction.LOGIN, StaffAuditOutcome.SUCCEEDED))
+        trail.record(event(StaffAuditAction.LOGIN, StaffAuditOutcome.FAILED, actorId = null))
 
         val own = log.pageOfUser(STAFF).entries
 
@@ -68,7 +68,7 @@ class PanelAuditTrailIT {
 
     @Test
     fun `a revoked session is recorded about the revoked member, with no Discord id in the text`() = runBlocking {
-        trail.record(event(PanelAuditAction.SESSION_REVOKED, PanelAuditOutcome.SUCCEEDED, detail = "session_revoked", subjectId = VICTIM))
+        trail.record(event(StaffAuditAction.SESSION_REVOKED, StaffAuditOutcome.SUCCEEDED, detail = "session_revoked", subjectId = VICTIM))
 
         val about = log.pageOfUser(VICTIM).entries.single()
 

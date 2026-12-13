@@ -3,10 +3,10 @@ package gg.aquatic.bot.panel.screen
 import gg.aquatic.bot.panel.NavEntry
 import gg.aquatic.bot.panel.PanelRouting
 import gg.aquatic.bot.panel.PanelScreen
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditOutcome
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditOutcome
 import gg.aquatic.bot.panel.audit.PanelAuditor
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.panel.session.SessionStore
 import gg.aquatic.bot.panel.session.StaffSession
 import io.ktor.http.HttpStatusCode
@@ -42,7 +42,7 @@ class SessionsScreen(private val store: SessionStore, private val auditor: Panel
                 call.respondText("Not found", status = HttpStatusCode.NotFound)
                 return@action
             }
-            auditor.record(PanelAuditAction.SESSION_REVOKED, PanelAuditOutcome.SUCCEEDED, call.request.path(), staff, "session_revoked", target.userId)
+            auditor.record(StaffAuditAction.SESSION_REVOKED, StaffAuditOutcome.SUCCEEDED, call.request.path(), staff, "session_revoked", target.userId)
             call.respondHtmlFragment { sessionsTable(store.list(), staff.handle) }
         }
     }

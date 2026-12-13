@@ -36,10 +36,10 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
-import gg.aquatic.bot.panel.audit.DatabasePanelAuditTrail
-import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.audit.DatabaseStaffAuditTrail
+import gg.aquatic.bot.staff.audit.LoggingStaffAuditTrail
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductChangeListener
@@ -84,8 +84,8 @@ class BotApplication(private val config: BotConfig) {
     private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
 
     // Panel events go to the audit log; the trail is a service so that it stops after the panel and finishes its writes.
-    private val panelAuditTrail: DatabasePanelAuditTrail? =
-        config.panel?.let { DatabasePanelAuditTrail(AuditedTransactions(database), LoggingPanelAuditTrail()) }
+    private val panelAuditTrail: DatabaseStaffAuditTrail? =
+        config.panel?.let { DatabaseStaffAuditTrail(AuditedTransactions(database), LoggingStaffAuditTrail()) }
 
     private val clock: Clock = Clock.systemUTC()
 

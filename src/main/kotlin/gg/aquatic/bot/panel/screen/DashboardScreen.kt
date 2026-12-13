@@ -3,7 +3,7 @@ package gg.aquatic.bot.panel.screen
 import gg.aquatic.bot.panel.NavEntry
 import gg.aquatic.bot.panel.PanelRouting
 import gg.aquatic.bot.panel.PanelScreen
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import kotlinx.html.p
 
 class DashboardScreen : PanelScreen {

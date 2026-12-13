@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.auth
+package gg.aquatic.bot.staff
 
 sealed interface MemberRoles {
     data class Member(val roleIds: Set<Long>) : MemberRoles

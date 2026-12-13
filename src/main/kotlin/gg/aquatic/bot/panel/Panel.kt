@@ -3,13 +3,13 @@ package gg.aquatic.bot.panel
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.config.PanelConfig
 import gg.aquatic.bot.http.HttpRoutes
-import gg.aquatic.bot.panel.audit.PanelAuditTrail
+import gg.aquatic.bot.staff.audit.StaffAuditTrail
 import gg.aquatic.bot.panel.audit.PanelAuditor
 import gg.aquatic.bot.panel.auth.DiscordOAuth
-import gg.aquatic.bot.panel.auth.LoginRateLimiter
+import gg.aquatic.bot.http.RateLimiter
 import gg.aquatic.bot.panel.auth.LoginStates
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.panel.screen.DashboardScreen
 import gg.aquatic.bot.panel.screen.ProductsScreen
 import gg.aquatic.bot.panel.screen.SessionsScreen
@@ -32,7 +32,7 @@ import java.time.Clock
 class Panel(
     private val config: PanelConfig,
     directory: StaffDirectory,
-    trail: PanelAuditTrail,
+    trail: StaffAuditTrail,
     clock: Clock,
     productService: ProductService,
     productCatalog: ProductCatalog,
@@ -54,7 +54,7 @@ class Panel(
         oauth = DiscordOAuth(httpClient, config),
         store = store,
         states = states,
-        limiter = LoginRateLimiter(clock),
+        limiter = RateLimiter(clock),
         directory = directory,
         auditor = auditor,
         gate = PanelSessionGate(store, directory, RolePermissions(config.rolePermissions), auditor, clock),

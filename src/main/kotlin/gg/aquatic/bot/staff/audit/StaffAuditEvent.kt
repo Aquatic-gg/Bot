@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.audit
+package gg.aquatic.bot.staff.audit
 
 import java.time.Instant
 
@@ -7,18 +7,18 @@ import java.time.Instant
  * ever holds a token, code or secret. Build it through [of], which enforces that. [subjectId] is the Discord user id the
  * event is about when that is not the actor; it goes into the audit's affected subject, never into the free text.
  */
-class PanelAuditEvent private constructor(
+class StaffAuditEvent private constructor(
     val at: Instant,
     val actorId: Long?,
     val roleIds: Set<Long>,
-    val action: PanelAuditAction,
-    val outcome: PanelAuditOutcome,
+    val action: StaffAuditAction,
+    val outcome: StaffAuditOutcome,
     val path: String,
     val detail: String,
     val subjectId: Long?,
 ) {
     override fun toString(): String =
-        "PanelAuditEvent(at=$at, actorId=$actorId, roleIds=$roleIds, action=${action.key}, outcome=$outcome, " +
+        "StaffAuditEvent(at=$at, actorId=$actorId, roleIds=$roleIds, action=${action.key}, outcome=$outcome, " +
             "path=$path, detail=$detail, subjectId=$subjectId)"
 
     companion object {
@@ -29,12 +29,12 @@ class PanelAuditEvent private constructor(
             at: Instant,
             actorId: Long?,
             roleIds: Set<Long>,
-            action: PanelAuditAction,
-            outcome: PanelAuditOutcome,
+            action: StaffAuditAction,
+            outcome: StaffAuditOutcome,
             path: String,
             detail: String = "",
             subjectId: Long? = null,
-        ): PanelAuditEvent = PanelAuditEvent(
+        ): StaffAuditEvent = StaffAuditEvent(
             at, actorId, roleIds, action, outcome,
             clean(path.substringBefore('?'), MAX_PATH_LENGTH),
             clean(detail, MAX_DETAIL_LENGTH),

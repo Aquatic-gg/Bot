@@ -3,12 +3,12 @@ package gg.aquatic.bot.panel
 import gg.aquatic.bot.config.PanelConfig
 import gg.aquatic.bot.panel.audit.PanelAuditor
 import gg.aquatic.bot.panel.auth.DiscordOAuth
-import gg.aquatic.bot.panel.auth.LoginRateLimiter
+import gg.aquatic.bot.http.RateLimiter
 import gg.aquatic.bot.panel.auth.LoginStates
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.Permission
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.panel.screen.DashboardScreen
 import gg.aquatic.bot.panel.screen.SessionsScreen
 import gg.aquatic.bot.panel.session.NewSession
@@ -65,7 +65,7 @@ class PanelTestKit(
             oauth = DiscordOAuth(createClient { }, config),
             store = store,
             states = LoginStates(clock),
-            limiter = LoginRateLimiter(clock),
+            limiter = RateLimiter(clock),
             directory = directory,
             auditor = auditor,
             gate = PanelSessionGate(store, directory, rolePermissions, auditor, clock),

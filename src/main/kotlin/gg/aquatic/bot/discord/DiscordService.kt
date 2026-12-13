@@ -5,7 +5,7 @@ import dev.minn.jda.ktx.events.CoroutineEventManager
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.health.HealthProbe
-import gg.aquatic.bot.panel.auth.MemberRoles
+import gg.aquatic.bot.staff.MemberRoles
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

@@ -8,9 +8,9 @@ import gg.aquatic.bot.api.write.RejectionAudit
 import gg.aquatic.bot.api.write.ReplayGuard
 import gg.aquatic.bot.api.write.RequestSignature
 import gg.aquatic.bot.config.ServiceKeys
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import io.mockk.mockk

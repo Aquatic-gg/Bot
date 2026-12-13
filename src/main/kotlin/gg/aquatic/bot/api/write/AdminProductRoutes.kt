@@ -6,10 +6,10 @@ import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.http.HttpRoutes
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.Permission
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.product.Change
 import gg.aquatic.bot.product.ListingCurrency
 import gg.aquatic.bot.product.Marketplace

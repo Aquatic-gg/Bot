@@ -1,24 +1,28 @@
 package gg.aquatic.bot.panel.audit
 
 import gg.aquatic.bot.panel.session.StaffSession
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditEvent
+import gg.aquatic.bot.staff.audit.StaffAuditOutcome
+import gg.aquatic.bot.staff.audit.StaffAuditTrail
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import java.time.Clock
 
-/** Stamps events and keeps a failing [PanelAuditTrail] from reaching the request. */
-class PanelAuditor(private val trail: PanelAuditTrail, private val clock: Clock) {
+/** Stamps events and keeps a failing [StaffAuditTrail] from reaching the request. */
+class PanelAuditor(private val trail: StaffAuditTrail, private val clock: Clock) {
     private val logger = LoggerFactory.getLogger(PanelAuditor::class.java)
 
     suspend fun record(
-        action: PanelAuditAction,
-        outcome: PanelAuditOutcome,
+        action: StaffAuditAction,
+        outcome: StaffAuditOutcome,
         path: String,
         actorId: Long? = null,
         roleIds: Set<Long> = emptySet(),
         detail: String = "",
         subjectId: Long? = null,
     ) {
-        val event = PanelAuditEvent.of(clock.instant(), actorId, roleIds, action, outcome, path, detail, subjectId)
+        val event = StaffAuditEvent.of(clock.instant(), actorId, roleIds, action, outcome, path, detail, subjectId)
         try {
             trail.record(event)
         } catch (failure: CancellationException) {
@@ -29,8 +33,8 @@ class PanelAuditor(private val trail: PanelAuditTrail, private val clock: Clock)
     }
 
     suspend fun record(
-        action: PanelAuditAction,
-        outcome: PanelAuditOutcome,
+        action: StaffAuditAction,
+        outcome: StaffAuditOutcome,
         path: String,
         staff: StaffSession,
         detail: String = "",

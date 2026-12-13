@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.audit
+package gg.aquatic.bot.staff.audit
 
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.audit.Actor
@@ -37,20 +37,20 @@ import kotlin.time.Duration.Companion.seconds
  * member, such as sessions and revocations, are not capped. Refused write calls have their own limit in the rejection
  * audit and are not counted twice.
  */
-class DatabasePanelAuditTrail internal constructor(
-    private val persist: suspend (PanelAuditEvent) -> Unit,
-    private val fallback: PanelAuditTrail,
+class DatabaseStaffAuditTrail internal constructor(
+    private val persist: suspend (StaffAuditEvent) -> Unit,
+    private val fallback: StaffAuditTrail,
     private val wait: Duration,
     dispatcher: CoroutineDispatcher,
     clock: Clock = Clock.systemUTC(),
-) : PanelAuditTrail, Service, ScheduledJob {
-    constructor(audited: AuditedTransactions, fallback: PanelAuditTrail, wait: Duration = DEFAULT_WAIT) :
+) : StaffAuditTrail, Service, ScheduledJob {
+    constructor(audited: AuditedTransactions, fallback: StaffAuditTrail, wait: Duration = DEFAULT_WAIT) :
         this({ event -> write(audited, event) }, fallback, wait, Dispatchers.Default)
 
     override val name = "panel-audit"
     override val interval: Duration = 30.seconds
 
-    private val logger = LoggerFactory.getLogger(DatabasePanelAuditTrail::class.java)
+    private val logger = LoggerFactory.getLogger(DatabaseStaffAuditTrail::class.java)
     private val anonymous = AuditBurstLimit(clock, ANONYMOUS_LIMIT, "panel events anybody can cause", logger)
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + dispatcher)
@@ -65,7 +65,7 @@ class DatabasePanelAuditTrail internal constructor(
 
     override suspend fun run() = anonymous.closeWindowIfOver()
 
-    override suspend fun record(event: PanelAuditEvent) {
+    override suspend fun record(event: StaffAuditEvent) {
         if (isCapped(event) && !anonymous.admit()) return
         val write = scope.async { persist(event) }
         try {
@@ -87,13 +87,13 @@ class DatabasePanelAuditTrail internal constructor(
         private val STOP_WAIT = 1500.milliseconds
         private const val NO_TARGET = 0L
 
-        private fun isCapped(event: PanelAuditEvent): Boolean = when (event.action) {
-            PanelAuditAction.LOGIN_DENIED -> true
-            PanelAuditAction.API_WRITE_REJECTED -> false
+        private fun isCapped(event: StaffAuditEvent): Boolean = when (event.action) {
+            StaffAuditAction.LOGIN_DENIED -> true
+            StaffAuditAction.API_WRITE_REJECTED -> false
             else -> event.actorId == null
         }
 
-        private suspend fun write(audited: AuditedTransactions, event: PanelAuditEvent) {
+        private suspend fun write(audited: AuditedTransactions, event: StaffAuditEvent) {
             val actor = event.actorId?.let(Actor::Staff) ?: Actor.System(event.action.key.substringBefore('.'))
             val reason = checkNotNull(Reason.parse("${event.action.key} ${event.outcome.name.lowercase()}"))
             val after = Snapshot(mapOf("outcome" to event.outcome.name, "path" to event.path, "detail" to event.detail))

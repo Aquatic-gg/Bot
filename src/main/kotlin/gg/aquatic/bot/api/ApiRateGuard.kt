@@ -1,7 +1,7 @@
 package gg.aquatic.bot.api
 
-import gg.aquatic.bot.panel.auth.LoginRateLimiter
-import gg.aquatic.bot.panel.web.ClientAddress
+import gg.aquatic.bot.http.RateLimiter
+import gg.aquatic.bot.http.ClientAddress
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
@@ -18,8 +18,8 @@ class ApiRateGuard(
     perClient: Int,
     total: Int,
 ) {
-    private val clients = LoginRateLimiter(clock, perKeyLimit = perClient, globalLimit = Int.MAX_VALUE)
-    private val everyone = LoginRateLimiter(clock, perKeyLimit = total, globalLimit = total)
+    private val clients = RateLimiter(clock, perKeyLimit = perClient, globalLimit = Int.MAX_VALUE)
+    private val everyone = RateLimiter(clock, perKeyLimit = total, globalLimit = total)
 
     /** True when the call may go on; false after the 429 has been sent. */
     suspend fun admit(call: ApplicationCall): Boolean = admitClient(call) && admitTotal(call)
