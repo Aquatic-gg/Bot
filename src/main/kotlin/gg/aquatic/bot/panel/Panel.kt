@@ -11,10 +11,13 @@ import gg.aquatic.bot.panel.auth.LoginStates
 import gg.aquatic.bot.panel.auth.RolePermissions
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.panel.screen.DashboardScreen
+import gg.aquatic.bot.panel.screen.ProductsScreen
 import gg.aquatic.bot.panel.screen.SessionsScreen
 import gg.aquatic.bot.panel.session.SessionStore
 import gg.aquatic.bot.panel.session.SessionSweepJob
 import gg.aquatic.bot.panel.web.PanelSessionGate
+import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.schedule.ScheduledJob
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -31,6 +34,8 @@ class Panel(
     directory: StaffDirectory,
     trail: PanelAuditTrail,
     clock: Clock,
+    productService: ProductService,
+    productCatalog: ProductCatalog,
     private val httpClient: HttpClient = discordClient(),
 ) : Service {
     override val name = "panel"
@@ -38,7 +43,11 @@ class Panel(
     private val store = SessionStore(clock)
     private val states = LoginStates(clock)
     private val auditor = PanelAuditor(trail, clock)
-    private val screens: List<PanelScreen> = listOf(DashboardScreen(), SessionsScreen(store, auditor))
+    private val screens: List<PanelScreen> = listOf(
+        DashboardScreen(),
+        SessionsScreen(store, auditor),
+        ProductsScreen(productService, productCatalog),
+    )
 
     val routes: HttpRoutes = PanelRoutes(
         config = config,
