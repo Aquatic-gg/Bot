@@ -1,6 +1,7 @@
 package gg.aquatic.bot.command
 
 import kotlinx.coroutines.CancellationException
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import org.slf4j.LoggerFactory
@@ -35,11 +36,28 @@ class CommandRegistry {
         }
     }
 
+    /** Answers an autocomplete request with at most 25 choices; a failing handler answers with none, never a timeout. */
+    suspend fun complete(event: CommandAutoCompleteInteractionEvent) {
+        val choices = try {
+            commands[event.name]?.complete(event).orEmpty().take(MAX_CHOICES)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            logger.error("Autocomplete for /{} failed", event.name, failure)
+            emptyList()
+        }
+        event.replyChoices(choices).queue()
+    }
+
     private fun reply(event: SlashCommandInteractionEvent, message: String) {
         if (event.isAcknowledged) {
             event.hook.sendMessage(message).setEphemeral(true).queue()
         } else {
             event.reply(message).setEphemeral(true).queue()
         }
+    }
+
+    private companion object {
+        const val MAX_CHOICES = 25
     }
 }

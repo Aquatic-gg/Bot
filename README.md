@@ -65,6 +65,27 @@ A product role cannot be @everyone, a role managed by an integration, a role abo
 
 The **public read model** (`ProductCatalog.publicProducts`, `ProductView`) exposes the slug, name, status, listings, version source and supported versions only, never Discord ids or timestamps; the **admin model** (`Product`, `/product list`) adds the role, ticket category, id and timestamps. **Archiving** keeps the row, its listings, its history and (later) its licenses: an archived product stays in the admin list and in `/audit product`, is marked archived in the public read model, and cannot be archived twice.
 
+## FAQ
+
+`/faq question [product] [public]` answers a frequently asked question. `question` autocompletes (at most 25 suggestions, ranked: question prefix, word prefix, anywhere in the question, then the entry id); `product` narrows the list to one product's entries or `General`. Answers are ephemeral and can never mention anyone. `public:true` posts for everyone only when the member has Manage Server; anyone else still gets a private answer plus a note.
+
+Entries are Markdown files in `src/main/resources/faq/<id>.md`, reviewed in pull requests and shipped in the image:
+
+```
+---
+product: general
+question: How long until my license role appears?
+---
+The answer, as posted in Discord.
+```
+
+- The **id** is the file name without `.md`: lowercase letters, digits and hyphens, 3 to 64 characters. Ids are permanent: never rename or reuse one, because other features refer to an entry by it (`FaqCatalog.find(id)`).
+- `product` is `general` or a product slug; `question` is one line of at most 100 characters; the answer is at most 1700 characters and must not contain `@everyone`, `@here` or a user or role mention. Both keys are required and no other key is allowed.
+- A product slug that is not an active product is not an error (registry data changes at runtime): the entry is still found by its question, but its product is not offered in the `product` list.
+- A bad entry (bad field, duplicate id, bad encoding) is skipped and logged as `FAQ <file>: <reason>`; the bot starts and serves the others. `BundledFaqTest` fails the build for a bad bundled entry.
+- The Gradle task `faqIndex` writes `faq/index.txt` (the entry file names) into the jar, because a jar cannot be listed as a directory. Adding an entry needs no other change.
+- The product list is read from the database within 2 seconds; if that fails the `product` suggestions fall back to the slugs that have entries.
+
 ## Licenses and roles
 
 Discord roles are a projection of the licenses: a member holds a product role exactly while an active, unsuspended, unexpired license of that product names them (and the customer role while they hold any). The bot adds and removes only product roles and the customer role, never any other role.
@@ -105,12 +126,14 @@ src/main/kotlin/gg/aquatic/bot
   command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
+  faq/               FAQ: FaqEntry, FaqParser, FaqCatalog, FaqSearch, FaqText, FaqCommand
   http/              HttpServer, HttpRoutes, HealthRoutes
   health/            HealthCheck and its probes
   persistence/       Database (Hikari + Exposed), Migrations
   schedule/          ScheduledJob, JobScheduler
   panel/             staff panel: Panel, PanelRoutes, PanelScreen; auth/, session/, audit/, web/, screen/
 src/main/resources/db/migration   SQL migrations
+src/main/resources/faq            FAQ entries, one <id>.md each
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
@@ -121,6 +144,8 @@ Services start in order (database, panel, HTTP, Discord, role reconciler, schedu
 `BotApplication` is the one place that lists everything; a feature appends to its lists.
 
 - **Slash command**: implement `SlashCommand` and `register` it on the `CommandRegistry`. Names are unique (a duplicate fails at startup). A command that throws answers the user with an ephemeral error. Answer within three seconds, or defer.
+- **Autocomplete**: override `SlashCommand.complete` and mark the option `autoComplete`; the registry sends at most 25 choices and answers with none if it fails. Answer within three seconds, so bound any database read.
+- **FAQ entry**: add `src/main/resources/faq/<id>.md` (see FAQ above); no code or index change.
 - **HTTP route**: implement `HttpRoutes` and add it to the routes list. For a webhook (for example a marketplace) verify the signature over the raw body before parsing it, compare in constant time, and limit the body size.
 - **Scheduled job**: implement `ScheduledJob` (`interval` is a fixed delay after each run, so runs never overlap) and add it to the jobs list. A failing run is logged and the job runs again.
 - **Panel screen**: implement `PanelScreen`, register its routes with `page` (GET) or `action` (POST) giving the `Permission` each needs (add a key to `Permission` and to the docs above for a new one), and add it to the screens in `Panel`. The routing runs the session, CSRF and permission checks before the handler, audits every action, and rejects a duplicate method and path at startup. Panel HTML contains no inline script or style.

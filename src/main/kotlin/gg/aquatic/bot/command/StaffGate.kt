@@ -2,6 +2,7 @@ package gg.aquatic.bot.command
 
 import dev.minn.jda.ktx.coroutines.await
 import net.dv8tion.jda.api.Permission
+import net.dv8tion.jda.api.entities.Member
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.InteractionContextType
 import net.dv8tion.jda.api.interactions.commands.DefaultMemberPermissions
@@ -19,9 +20,12 @@ object StaffGate {
         .setContexts(InteractionContextType.GUILD)
         .setDefaultPermissions(DefaultMemberPermissions.enabledFor(REQUIRED))
 
+    /** True when [member] holds the staff permission; false for no member (a direct message). */
+    fun isStaff(member: Member?): Boolean = member?.hasPermission(REQUIRED) == true
+
     /** True for staff; otherwise answers privately and returns false, and the command must stop. */
     suspend fun requireStaff(event: SlashCommandInteractionEvent): Boolean {
-        if (event.member?.hasPermission(REQUIRED) == true) return true
+        if (isStaff(event.member)) return true
         event.reply("You do not have permission to use this command.").setEphemeral(true).await()
         return false
     }
