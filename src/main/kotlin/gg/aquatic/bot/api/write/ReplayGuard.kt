@@ -4,13 +4,14 @@ import java.time.Clock
 import java.time.Duration
 
 /**
- * Remembers the signatures accepted in the last [window], which is longer than twice the allowed clock skew, so a
- * captured call cannot be sent again. Bounded: when [capacity] live entries are held it admits nothing new
- * rather than forgetting one, so a flood cannot make an old signature usable again.
+ * Remembers a signature for as long as its timestamp can still pass [RequestSignature]: that check accepts whole seconds
+ * up to [RequestSignature.MAX_SKEW_SECONDS] either side of now, so one timestamp is usable for just under
+ * 2 * skew + 1 seconds, and the default window adds a second of margin. Bounded: when [capacity] live entries are
+ * held it admits nothing new rather than forgetting one, so a flood cannot make an old signature usable again.
  */
 class ReplayGuard(
     private val clock: Clock,
-    private val window: Duration = Duration.ofSeconds(120),
+    private val window: Duration = DEFAULT_WINDOW,
     private val capacity: Int = 10_000,
 ) {
     enum class Outcome { FRESH, REPLAY, FULL }
@@ -27,5 +28,9 @@ class ReplayGuard(
         if (seen.size >= capacity) return Outcome.FULL
         seen[signature] = now + window.toMillis()
         return Outcome.FRESH
+    }
+
+    companion object {
+        val DEFAULT_WINDOW: Duration = Duration.ofSeconds(2 * RequestSignature.MAX_SKEW_SECONDS + 2)
     }
 }

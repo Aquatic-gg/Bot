@@ -57,7 +57,7 @@ class AdminProductRoutes(
 
     override fun Route.install() {
         post(ApiEndpoint.CREATE_PRODUCT.path) {
-            serve(call, CREATE_FIELDS) { actor, body ->
+            serve(call, ApiEndpoint.CREATE_PRODUCT, CREATE_FIELDS) { actor, body ->
                 val reason = body.reason()
                 val slug = ProductRules.slug(body.string(SLUG)).orInvalid(SLUG)
                 val name = ProductRules.name(body.string(NAME)).orInvalid(NAME)
@@ -68,7 +68,7 @@ class AdminProductRoutes(
             }
         }
         patch(ApiEndpoint.UPDATE_PRODUCT.path) {
-            serve(call, UPDATE_FIELDS) { actor, body ->
+            serve(call, ApiEndpoint.UPDATE_PRODUCT, UPDATE_FIELDS) { actor, body ->
                 val reason = body.reason()
                 val slug = pathSlug(call)
                 val patch = ProductRules.patch(
@@ -81,10 +81,10 @@ class AdminProductRoutes(
             }
         }
         post(ApiEndpoint.ARCHIVE_PRODUCT.path) {
-            serve(call, emptySet()) { actor, body -> products.archive(actor, body.reason(), pathSlug(call)) }
+            serve(call, ApiEndpoint.ARCHIVE_PRODUCT, emptySet()) { actor, body -> products.archive(actor, body.reason(), pathSlug(call)) }
         }
         put(ApiEndpoint.SET_LISTING.path) {
-            serve(call, LISTING_FIELDS) { actor, body ->
+            serve(call, ApiEndpoint.SET_LISTING, LISTING_FIELDS) { actor, body ->
                 val reason = body.reason()
                 val slug = pathSlug(call)
                 val marketplace = pathMarketplace(call)
@@ -94,7 +94,7 @@ class AdminProductRoutes(
             }
         }
         delete(ApiEndpoint.REMOVE_LISTING.path) {
-            serve(call, emptySet()) { actor, body ->
+            serve(call, ApiEndpoint.REMOVE_LISTING, emptySet()) { actor, body ->
                 products.removeListing(actor, body.reason(), pathSlug(call), pathMarketplace(call))
             }
         }
@@ -102,12 +102,13 @@ class AdminProductRoutes(
 
     private suspend fun serve(
         call: ApplicationCall,
+        endpoint: ApiEndpoint,
         allowed: Set<String>,
         write: suspend (Actor.Staff, WriteBody) -> ProductResult<Product>,
     ) {
-        if (!guard.admit(call)) return
+        if (!guard.admitClient(call)) return
         val bytes = readBody(call) ?: return
-        val actor = authenticate(call, bytes) ?: return
+        val actor = authenticate(call, endpoint, bytes) ?: return
         try {
             respond(call, write(actor, WriteBody.parse(bytes, allowed)))
         } catch (invalid: WriteBody.Invalid) {
@@ -135,9 +136,11 @@ class AdminProductRoutes(
     }
 
     /** The staff member the call acts for, or null after the refusal has been answered and audited. */
-    private suspend fun authenticate(call: ApplicationCall, body: ByteArray): Actor.Staff? {
+    private suspend fun authenticate(call: ApplicationCall, endpoint: ApiEndpoint, body: ByteArray): Actor.Staff? {
         val headers = call.request.headers
         val path = call.request.path()
+        // The audit entry names the route, never the caller's own path text.
+        val route = endpoint.path
         val actorHeader = headers[RequestSignature.ACTOR_HEADER]
         val actorId = actorHeader?.toLongOrNull()?.takeIf { it > 0 }
         val verdict = signature.verify(
@@ -150,11 +153,12 @@ class AdminProductRoutes(
             body = body,
         )
         val valid = when (verdict) {
-            is RequestSignature.Verdict.Rejected -> return unauthenticated(call, path, verdict.code)
+            is RequestSignature.Verdict.Rejected -> return unauthenticated(call, route, verdict.code)
             is RequestSignature.Verdict.Valid -> verdict
         }
+        if (!guard.admitTotal(call)) return null
         when (replay.admit(valid.signature)) {
-            ReplayGuard.Outcome.REPLAY -> return unauthenticated(call, path, "replay")
+            ReplayGuard.Outcome.REPLAY -> return unauthenticated(call, route, "replay")
             ReplayGuard.Outcome.FULL -> {
                 logger.warn("The replay guard is full; write calls are refused until signatures expire")
                 ApiError.UNAVAILABLE.respond(call)
@@ -176,12 +180,12 @@ class AdminProductRoutes(
                 ApiError.DISCORD_UNAVAILABLE.respond(call)
                 null
             }
-            MemberRoles.NotMember -> forbidden(call, path, staffId, "not_staff")
+            MemberRoles.NotMember -> forbidden(call, route, staffId, "not_staff")
             is MemberRoles.Member -> {
                 if (Permission.PRODUCTS_MANAGE in permissions.permissionsFor(roles.roleIds)) {
                     Actor.Staff(staffId)
                 } else {
-                    forbidden(call, path, staffId, "missing_permission")
+                    forbidden(call, route, staffId, "missing_permission")
                 }
             }
         }

@@ -92,6 +92,8 @@ class BotApplication(private val config: BotConfig) {
         },
     )
 
+    private val rejectionAudit: RejectionAudit? = config.api.serviceKeys?.let { RejectionAudit(checkNotNull(panelAuditTrail), Clock.systemUTC()) }
+
     // The signed write API exists only with BOT_API_KEYS, which the configuration allows only together with the panel.
     private val adminProductRoutes: AdminProductRoutes? = config.api.serviceKeys?.let { keys ->
         val clock = Clock.systemUTC()
@@ -101,7 +103,7 @@ class BotApplication(private val config: BotConfig) {
             StaffDirectory { userId -> discord.memberRoles(userId) },
             RolePermissions(checkNotNull(config.panel).rolePermissions),
             productService,
-            RejectionAudit(checkNotNull(panelAuditTrail), clock),
+            checkNotNull(rejectionAudit),
             ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
         )
     }
@@ -126,6 +128,7 @@ class BotApplication(private val config: BotConfig) {
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
         panel?.sweepJob,
+        rejectionAudit,
     )
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.

@@ -13,20 +13,29 @@ import gg.aquatic.bot.panel.auth.Permission
 import gg.aquatic.bot.panel.auth.RolePermissions
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.PostgresTestDatabase
+import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.product.ProductInput
+import gg.aquatic.bot.product.ProductResult
+import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.ProductService
+import gg.aquatic.bot.product.Validation
 import gg.aquatic.bot.testkit.MutableClock
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import org.junit.jupiter.api.Tag
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 
 @Tag("integration")
@@ -66,6 +75,42 @@ class AdminProductWriteIT {
         assertEquals(Actor.Staff(STAFF), entry.actor)
         assertEquals("first release", entry.reason)
     }
+
+    @Test
+    fun `an archived product can still be patched, listed and unlisted over the API`() = testApplication {
+        val service = ProductService(AuditedTransactions(database))
+        val routes = AdminProductRoutes(
+            RequestSignature(ServiceKeys(mapOf("site" to secret)), clock),
+            ReplayGuard(clock),
+            StaffDirectory { MemberRoles.Member(setOf(ROLE)) },
+            RolePermissions(mapOf(ROLE to setOf(Permission.PRODUCTS_MANAGE))),
+            service,
+            RejectionAudit(RecordingAuditTrail(), clock),
+            ApiRateGuard(clock, trustProxy = false, perClient = 30, total = 300),
+        )
+        application { routing { with(routes) { install() } } }
+        val reason = checkNotNull(Reason.parse("setup of the test"))
+        val input = assertIs<Validation.Valid<ProductInput>>(ProductRules.input("old", "Old", null, null, null, null)).value
+        check(service.create(Actor.Staff(STAFF), reason, input) is ProductResult.Ok)
+        check(service.archive(Actor.Staff(STAFF), reason, "old") is ProductResult.Ok)
+        val listing = """{"url":"https://www.spigotmc.org/resources/1/","amountMinor":500,"currency":"EUR","reason":"list"}"""
+
+        val patched = signed(HttpMethod.Patch, "/api/v1/admin/products/old", """{"name":"Older","reason":"rename"}""")
+        val listed = signed(HttpMethod.Put, "/api/v1/admin/products/old/listings/spigotmc", listing)
+        val removed = signed(HttpMethod.Delete, "/api/v1/admin/products/old/listings/spigotmc", """{"reason":"unlist"}""")
+
+        assertEquals(listOf(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK), listOf(patched, listed, removed))
+    }
+
+    private suspend fun ApplicationTestBuilder.signed(method: HttpMethod, path: String, body: String): HttpStatusCode =
+        client.request(path) {
+            this.method = method
+            header("X-Bot-Key", "site")
+            header("X-Bot-Timestamp", "1700000000")
+            header("X-Bot-Actor", STAFF.toString())
+            header("X-Bot-Signature", RequestSignature.sign(secret, "1700000000", method.value, path, STAFF.toString(), body.toByteArray()))
+            setBody(body)
+        }.status
 
     private companion object {
         const val STAFF = 123456789012345678L

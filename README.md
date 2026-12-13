@@ -153,7 +153,7 @@ v1
 <lower-case hex SHA-256 of the exact body bytes>
 ```
 
-The HMAC key is the secret's bytes after base64url decoding (not the text). `<path>` is the request path exactly as sent on the wire, percent-encoding and all, without the query string; `<METHOD>` is upper case; an empty body hashes the empty string. The bot compares in constant time and remembers every accepted signature for 120 seconds (at most 10000), so a captured call cannot be replayed within the 60 second skew; resend with a fresh timestamp and body instead. When the replay memory is full, calls answer `503 unavailable` until entries expire. Sign the bytes you send: any re-serialisation changes the hash.
+The HMAC key is the secret's bytes after base64url decoding (not the text). `<path>` is the request path exactly as sent on the wire, percent-encoding and all, without the query string; `<METHOD>` is upper case; an empty body hashes the empty string. The bot compares in constant time and remembers every accepted signature for 122 seconds (at most 10000), which outlasts the whole span in which a timestamp passes (60 seconds either side of the bot's clock, to the second), so a captured call cannot be replayed; resend with a fresh timestamp and body instead. When the replay memory is full, calls answer `503 unavailable` until entries expire. Sign the bytes you send: any re-serialisation changes the hash.
 
 Worked example with a placeholder secret (the 32 ASCII bytes `0123456789abcdef0123456789abcdef`, base64url `MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY`, never use it): `BOT_API_KEYS=website:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY`, calling `POST /api/v1/admin/products/aqua-crates/archive` with the body `{"reason":"Retired in favour of v2"}` (no newline), timestamp `1767225600`, actor `123456789012345678`. The body hash is `c68d71cb02c360e6557545b1a2d4bf4a8723be31f484a12bd671ab129dd14b36`, so the signed text is
 
@@ -176,7 +176,7 @@ Errors are `{"error":"<code>"}` (plus `"field"` for `invalid_field`):
 | 400 | `invalid_field` | Unknown field, wrong type or refused value; `field` names it |
 | 401 | `unauthenticated` | Unknown key, bad or stale timestamp, bad actor, bad signature or replayed call; the reason is only in the audit log |
 | 403 | `forbidden` | The actor is not in the guild, or has no role with `products.manage` |
-| 404 | `not_found` | Unknown or archived product |
+| 404 | `not_found` | Unknown product. An archived product still exists for the write API: patching it, setting or removing its listings answer `200` like `/product` does; only archiving it again is `409 already_archived` |
 | 404 | `listing_missing` | No listing for that marketplace to remove |
 | 409 | `slug_taken` | Another product has the slug |
 | 409 | `slug_locked` | The product has licenses, so its slug can no longer change |
@@ -188,9 +188,9 @@ Errors are `{"error":"<code>"}` (plus `"field"` for `invalid_field`):
 | 503 | `discord_unavailable` | The actor's roles could not be read from Discord |
 | 503 | `unavailable` | The replay memory is full |
 
-The rate limit counts every call, signed or not, before any check; behind a reverse proxy set `HTTP_TRUST_PROXY=true`.
+The per-client limit (30 a minute) counts every call, signed or not, before any check; the total (300 a minute) counts only calls whose signature verified, so unsigned traffic can exhaust its own client's budget but never the website's. Behind a reverse proxy set `HTTP_TRUST_PROXY=true`.
 
-Rejection audit: a call refused for its signature, key, timestamp, actor or a replay writes an `api.write_rejected` entry (no actor, the path and a short reason code such as `bad_signature`, `stale_timestamp`, `replay`); a correctly signed call for a member without the permission writes `api.write_denied` with that member as actor (`not_staff` or `missing_permission`). Unsigned calls cost the sender nothing, so at most 20 entries are written a minute and the rest are counted and logged. Accepted writes are audited like `/product` changes, with the reason. Neither the secret nor the signature is ever logged or stored.
+Rejection audit: a call refused for its signature, key, timestamp, actor or a replay writes an `api.write_rejected` entry (no actor, the route template such as `/api/v1/admin/products/{slug}`, never the path the caller sent, and a short reason code such as `bad_signature`, `stale_timestamp`, `replay`); a correctly signed call for a member without the permission writes `api.write_denied` with that member as actor (`not_staff` or `missing_permission`). Unsigned calls cost the sender nothing, so at most 20 entries are written a minute and the rest are counted; the count is logged when the minute ends. Accepted writes are audited like `/product` changes, with the reason. Neither the secret nor the signature is ever logged or stored.
 
 Key rotation, without a gap: add the new key to `BOT_API_KEYS` next to the old (`old:...;new:...`) and restart the bot; switch the website to the new id and secret; when no call uses the old id any more, remove it and restart. Generate a secret with `openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n'`. A key leaked is rotated the same way, minus the waiting.
 

@@ -11,6 +11,7 @@ import gg.aquatic.bot.panel.auth.Permission
 import gg.aquatic.bot.panel.auth.RolePermissions
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.product.Change
+import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductError
 import gg.aquatic.bot.product.ProductPatch
@@ -54,7 +55,7 @@ class AdminProductRoutesTest {
         OffsetDateTime.parse("2026-01-01T00:00:00Z"), OffsetDateTime.parse("2026-01-01T00:00:00Z"), emptyList(),
     )
 
-    private fun ApplicationTestBuilder.serve(audit: PanelAuditTrail = trail) {
+    private fun ApplicationTestBuilder.serve(audit: PanelAuditTrail = trail, total: Int = ApiRateGuard.WRITE_TOTAL) {
         val routes = AdminProductRoutes(
             RequestSignature(ServiceKeys(mapOf("site" to secret)), clock),
             ReplayGuard(clock),
@@ -65,7 +66,7 @@ class AdminProductRoutesTest {
             RolePermissions(mapOf(MANAGER_ROLE to setOf(Permission.PRODUCTS_MANAGE), VIEWER_ROLE to setOf(Permission.DASHBOARD_VIEW))),
             service,
             RejectionAudit(audit, clock),
-            ApiRateGuard(clock, trustProxy = false, perClient = ApiRateGuard.WRITE_PER_CLIENT, total = ApiRateGuard.WRITE_TOTAL),
+            ApiRateGuard(clock, trustProxy = false, perClient = ApiRateGuard.WRITE_PER_CLIENT, total = total),
         )
         application { routing { with(routes) { install() } } }
     }
@@ -255,6 +256,61 @@ class AdminProductRoutesTest {
         val refused = call(HttpMethod.Post, CREATE, CREATE_BODY, signed = false)
 
         assertEquals(HttpStatusCode.TooManyRequests, refused.status)
+    }
+
+    @Test
+    fun `unsigned calls never use the total budget, signed calls do and the one past it is 429`() = testApplication {
+        serve(total = 2)
+        coEvery { service.create(any(), any(), any()) } returns ProductResult.Ok(product)
+
+        repeat(10) { assertEquals(HttpStatusCode.Unauthorized, call(HttpMethod.Post, CREATE, CREATE_BODY, signed = false).status) }
+        val first = call(HttpMethod.Post, CREATE, """{"slug":"aqua-one","name":"Aqua One","reason":"first"}""")
+        val second = call(HttpMethod.Post, CREATE, """{"slug":"aqua-two","name":"Aqua Two","reason":"second"}""")
+        val third = call(HttpMethod.Post, CREATE, """{"slug":"aqua-three","name":"Aqua Three","reason":"three"}""")
+
+        assertEquals(HttpStatusCode.OK, first.status)
+        assertEquals(HttpStatusCode.OK, second.status)
+        assertEquals(HttpStatusCode.TooManyRequests, third.status)
+        coVerify(exactly = 2) { service.create(any(), any(), any()) }
+    }
+
+    @Test
+    fun `the audit entry of a refused call names the route, never the path the caller sent`() = testApplication {
+        serve()
+
+        call(HttpMethod.Post, "$CREATE/123456789012345678/archive", """{"reason":"x"}""", signed = false)
+        roles = MemberRoles.Member(setOf(VIEWER_ROLE))
+        call(HttpMethod.Patch, "$CREATE/987654321098765432", """{"name":"X","reason":"x"}""")
+
+        assertEquals(
+            listOf("/api/v1/admin/products/{slug}/archive", "/api/v1/admin/products/{slug}"),
+            trail.events.map { it.path },
+        )
+    }
+
+    @Test
+    fun `a signed DELETE with a body and an encoded slug verifies against the path as sent`() = testApplication {
+        serve()
+        coEvery { service.removeListing(any(), any(), any(), any()) } returns ProductResult.Ok(product)
+
+        val response = call(HttpMethod.Delete, "$CREATE/aqua%2Dcrates/listings/spigotmc", """{"reason":"gone"}""")
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        coVerify(exactly = 1) { service.removeListing(Actor.Staff(STAFF), any(), "aqua-crates", Marketplace.SPIGOTMC) }
+    }
+
+    @Test
+    fun `archived products are not refused by the routes, the service decides`() = testApplication {
+        serve()
+        coEvery { service.update(any(), any(), "old", any()) } returns ProductResult.Ok(product)
+        coEvery { service.setListing(any(), any(), "old", any()) } returns ProductResult.Ok(product)
+        coEvery { service.removeListing(any(), any(), "old", any()) } returns ProductResult.Ok(product)
+
+        val patched = call(HttpMethod.Patch, "$CREATE/old", """{"name":"Old","reason":"rename"}""")
+        val listed = call(HttpMethod.Put, "$CREATE/old/listings/spigotmc", """{"url":"https://www.spigotmc.org/resources/1/","amountMinor":500,"currency":"EUR","reason":"list"}""")
+        val removed = call(HttpMethod.Delete, "$CREATE/old/listings/spigotmc", """{"reason":"unlist"}""")
+
+        assertEquals(listOf(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK), listOf(patched.status, listed.status, removed.status))
     }
 
     private companion object {

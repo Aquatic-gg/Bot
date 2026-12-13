@@ -4,16 +4,22 @@ import gg.aquatic.bot.panel.audit.PanelAuditAction
 import gg.aquatic.bot.panel.audit.PanelAuditEvent
 import gg.aquatic.bot.panel.audit.PanelAuditOutcome
 import gg.aquatic.bot.panel.audit.PanelAuditTrail
+import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import java.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Audits write calls that were refused before they changed anything. Unsigned calls cost the sender nothing, so at most
  * [LIMIT] entries are written a minute; the rest are counted and the count is logged. A failing audit never changes
  * the answer the caller gets.
  */
-class RejectionAudit(private val trail: PanelAuditTrail, private val clock: Clock) {
+class RejectionAudit(private val trail: PanelAuditTrail, private val clock: Clock) : ScheduledJob {
+    override val name = "write-rejection-audit"
+    override val interval: Duration = 30.seconds
+
     private val logger = LoggerFactory.getLogger(RejectionAudit::class.java)
     private var windowStart = Long.MIN_VALUE / 2
     private var written = 0
@@ -36,15 +42,21 @@ class RejectionAudit(private val trail: PanelAuditTrail, private val clock: Cloc
         }
     }
 
+    /** Logs the count of a window that has closed even when no further refusal arrives to close it. */
+    override suspend fun run() = closeWindowIfOver(clock.millis())
+
+    @Synchronized
+    private fun closeWindowIfOver(now: Long) {
+        if (now - windowStart < WINDOW_MILLIS) return
+        if (dropped > 0) logger.warn("{} refused write calls were not audited in the last minute", dropped)
+        windowStart = now
+        written = 0
+        dropped = 0
+    }
+
     @Synchronized
     private fun admit(): Boolean {
-        val now = clock.millis()
-        if (now - windowStart >= WINDOW_MILLIS) {
-            if (dropped > 0) logger.warn("{} refused write calls were not audited in the last minute", dropped)
-            windowStart = now
-            written = 0
-            dropped = 0
-        }
+        closeWindowIfOver(clock.millis())
         if (written < LIMIT) {
             written++
             return true
