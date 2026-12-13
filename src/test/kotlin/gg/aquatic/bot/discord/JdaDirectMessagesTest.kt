@@ -2,6 +2,8 @@ package gg.aquatic.bot.discord
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.exceptions.ErrorResponseException
 import net.dv8tion.jda.api.requests.ErrorResponse
@@ -34,6 +36,19 @@ class JdaDirectMessagesTest {
         val result = JdaDirectMessages.map(IllegalStateException("token=secret-sentinel"))
 
         assertEquals(DirectMessageResult.Failed("IllegalStateException"), result)
+    }
+
+    @Test
+    fun `calls that never answer end as Failed once the bound has passed`() = runTest {
+        val result = JdaDirectMessages.bounded(GuildMemberRoles.TIMEOUT) { awaitCancellation() }
+
+        assertIs<DirectMessageResult.Failed>(result)
+        assertEquals(GuildMemberRoles.TIMEOUT.inWholeMilliseconds, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `calls that answer in time are Sent`() = runTest {
+        assertEquals(DirectMessageResult.Sent, JdaDirectMessages.bounded(GuildMemberRoles.TIMEOUT) { delay(1_000) })
     }
 
     @Test

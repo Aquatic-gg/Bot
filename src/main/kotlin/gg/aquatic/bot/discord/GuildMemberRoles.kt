@@ -14,7 +14,7 @@ import kotlin.time.Duration as KotlinDuration
 /** The one way the bot reads a member's roles: over REST, never from a cache, bounded in time, never blocking a thread. */
 internal object GuildMemberRoles {
     private val logger = LoggerFactory.getLogger(GuildMemberRoles::class.java)
-    private val TIMEOUT: KotlinDuration = 10.seconds
+    internal val TIMEOUT: KotlinDuration = 10.seconds
 
     suspend fun read(guild: Guild, userId: Long): MemberRoles =
         try {
