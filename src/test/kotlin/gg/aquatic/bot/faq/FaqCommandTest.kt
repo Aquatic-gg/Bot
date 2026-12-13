@@ -20,6 +20,8 @@ import net.dv8tion.jda.api.requests.restaction.interactions.ReplyCallbackAction
 import net.dv8tion.jda.api.utils.messages.MessageCreateData
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -136,10 +138,11 @@ class FaqCommandTest {
     }
 
     @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `product choices fall back to the faq slugs after two seconds when the lookup never answers`() = runTest {
         val release = CountDownLatch(1)
         try {
-            val choices = command(Dispatchers.IO) { release.await(); emptyList() }.productChoices("")
+            val choices = command(Dispatchers.IO) { release.await(30, TimeUnit.SECONDS); emptyList() }.productChoices("")
 
             assertEquals(listOf("crates", "general"), choices.map { it.asString })
             assertEquals(2_000L, testScheduler.currentTime)
