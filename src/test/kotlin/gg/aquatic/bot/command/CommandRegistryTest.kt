@@ -2,9 +2,13 @@ package gg.aquatic.bot.command
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
+import net.dv8tion.jda.api.interactions.commands.Command
+import net.dv8tion.jda.api.requests.restaction.interactions.AutoCompleteCallbackAction
 import net.dv8tion.jda.api.interactions.commands.build.Commands
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import net.dv8tion.jda.api.requests.restaction.interactions.ReplyCallbackAction
@@ -51,6 +55,47 @@ class CommandRegistryTest {
 
         verify(exactly = 1) { action.setEphemeral(true) }
         verify(exactly = 1) { action.queue() }
+    }
+
+    private class CompletingCommand(private val onComplete: suspend () -> List<Command.Choice>) : SlashCommand {
+        override val data: SlashCommandData = Commands.slash("faq", "test command")
+
+        override suspend fun execute(event: SlashCommandInteractionEvent) = Unit
+
+        override suspend fun complete(event: CommandAutoCompleteInteractionEvent): List<Command.Choice> = onComplete()
+    }
+
+    private fun completionEvent(): Pair<CommandAutoCompleteInteractionEvent, AutoCompleteCallbackAction> {
+        val action = mockk<AutoCompleteCallbackAction>(relaxed = true)
+        val event = mockk<CommandAutoCompleteInteractionEvent>()
+        every { event.name } returns "faq"
+        every { event.replyChoices(any<Collection<Command.Choice>>()) } returns action
+        return event to action
+    }
+
+    @Test
+    fun `a failing autocomplete answers with no choices`() = runTest {
+        val registry = CommandRegistry()
+        registry.register(CompletingCommand { error("boom") })
+        val (event, action) = completionEvent()
+
+        registry.complete(event)
+
+        verify(exactly = 1) { event.replyChoices(emptyList<Command.Choice>()) }
+        verify(exactly = 1) { action.queue() }
+    }
+
+    @Test
+    fun `thirty choices are cut to the twenty five Discord accepts`() = runTest {
+        val registry = CommandRegistry()
+        registry.register(CompletingCommand { (1..30).map { Command.Choice("c$it", "v$it") } })
+        val (event, _) = completionEvent()
+        val sent = slot<Collection<Command.Choice>>()
+        every { event.replyChoices(capture(sent)) } returns mockk(relaxed = true)
+
+        registry.complete(event)
+
+        assertEquals(25, sent.captured.size)
     }
 
     @Test
