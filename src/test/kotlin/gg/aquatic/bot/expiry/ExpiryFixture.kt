@@ -14,6 +14,7 @@ import gg.aquatic.bot.persistence.PostgresTestDatabase
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductInput
 import gg.aquatic.bot.product.ProductResult
+import gg.aquatic.bot.product.ProductRoleListener
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.Validation
@@ -38,7 +39,7 @@ internal class ExpiryFixture {
     val reconciled = mutableListOf<Long>()
     val inactive = mutableListOf<Long>()
     val licenses = LicenseStore(database)
-    val policies = AccessPolicyStore()
+    val policies = AccessPolicyStore(ProductRoleListener.None)
     val grants = SubuserGrantStore(clock)
     private val staff = Actor.Staff(111L)
     private val reason = checkNotNull(Reason.parse("because tests"))

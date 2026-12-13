@@ -35,7 +35,7 @@ class RoleReconciler(
     private val customerRoleId: Long?,
     private val grants: SubuserGrants = SubuserGrants.None,
     private val blocks: AccessBlocks = AccessBlocks.None,
-    private val policies: AccessPolicyStore = AccessPolicyStore(),
+    private val policies: AccessPolicyStore = AccessPolicyStore(ProductRoleListener.None),
     private val limiter: RoleChangeLimiter = RoleChangeLimiter(),
     private val now: () -> Instant = Instant::now,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),

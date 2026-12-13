@@ -25,7 +25,7 @@ import org.jetbrains.exposed.v1.jdbc.upsert
  * write has committed.
  */
 class AccessPolicyStore(
-    private val roleListener: ProductRoleListener = ProductRoleListener.None,
+    private val roleListener: ProductRoleListener,
 ) {
     /** The stored policy of [productId], or the defaults when it has none. */
     fun of(tx: JdbcTransaction, productId: Long): AccessPolicy =

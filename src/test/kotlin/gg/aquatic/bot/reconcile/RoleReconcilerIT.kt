@@ -16,6 +16,7 @@ import gg.aquatic.bot.product.ProductInput
 import gg.aquatic.bot.product.ProductPatch
 import gg.aquatic.bot.product.ProductQueries
 import gg.aquatic.bot.product.ProductResult
+import gg.aquatic.bot.product.ProductRoleListener
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.Validation
@@ -403,10 +404,23 @@ class RoleReconcilerIT {
         assertEquals(emptySet(), gateway.members.getValue(9L))
     }
 
+    @Test
+    fun `a subuser role changed through the policy store moves the current subusers to the new role`() = runBlocking {
+        val shared = license(crates, 1L)
+        policy(crates, AccessPolicy(subuserRoleId = SUBUSER_ROLE, subuserLimit = 1))
+        val gateway = FakeGuildRoleGateway(mapOf(9L to setOf(SUBUSER_ROLE)))
+        val reconciler = reconciler(gateway, SubuserGrants { listOf(SubuserGrant(shared.id, 9L)) })
+
+        policy(crates, AccessPolicy(subuserRoleId = NEW_ROLE, subuserLimit = 1), reconciler)
+
+        eventually { gateway.members.getValue(9L) == setOf(NEW_ROLE) }
+        reconciler.stop()
+    }
+
     private fun <T> write(block: (gg.aquatic.bot.audit.AuditScope) -> T): T = runBlocking { audited.write(staff, reason, block) }
 
-    private fun policy(productId: Long, policy: AccessPolicy) {
-        write { AccessPolicyStore().set(it, productId, policy) }
+    private fun policy(productId: Long, policy: AccessPolicy, listener: ProductRoleListener = ProductRoleListener.None) {
+        write { AccessPolicyStore(listener).set(it, productId, policy) }
     }
 
     private companion object {
