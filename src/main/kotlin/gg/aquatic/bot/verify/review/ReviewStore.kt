@@ -70,6 +70,17 @@ class ReviewStore(private val database: Database) {
             .singleOrNull()?.get(VerificationReviewTable.userDiscordId)
     }
 
+    /** [approvedClaimant] outside a write, for the staff flag that names the holder. */
+    suspend fun approvedClaimantOf(payment: PaymentRef): Long? = database.transaction {
+        VerificationReviewTable.selectAll()
+            .where {
+                (VerificationReviewTable.marketplace eq payment.marketplace.name) and
+                    (VerificationReviewTable.paymentRef eq payment.reference) and
+                    (VerificationReviewTable.status eq ReviewStatus.APPROVED.name)
+            }
+            .singleOrNull()?.get(VerificationReviewTable.userDiscordId)
+    }
+
     /** The message that carries the review [id], recorded once it is posted. */
     fun attachMessage(scope: AuditScope, id: Long, messageId: Long) {
         scope.tx.run {

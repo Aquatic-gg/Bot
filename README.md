@@ -44,6 +44,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `TICKET_TRANSCRIPT_RETENTION_DAYS` | no | Days to keep stored transcripts, 30 to 3650; empty keeps them forever (the default) |
 | `SHOWCASE_CHANNEL_ID` | no | Text channel that holds one message per active product; positive channel id, different from `TICKET_CHANNEL_ID`; empty means no showcase (see Showcase) |
 | `RELEASE_CHANNEL_ID` | with the group | Text channel the release announcements go to; positive channel id, different from `TICKET_CHANNEL_ID` and `SHOWCASE_CHANNEL_ID` (checked at start); see Releases |
+| `VERIFY_REVIEW_CHANNEL_ID` | no | Staff-only text channel that receives manual `/verify` reviews and claim conflict flags; positive channel id; empty means no `/verify` (see Verification) |
 | `GITHUB_WEBHOOK_SECRET` | with the group | The secret of the GitHub webhook, 32 to 256 printable characters without whitespace; never logged |
 | `API_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell API clients apart for the API rate limits. The old name `PANEL_TRUST_PROXY` is still read when this one is unset (one warning at start asks for the rename) |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
@@ -161,7 +162,7 @@ What each type does:
 
 ## Marketplace verification
 
-A marketplace purchase gives a license, and the license follows the purchase. This is the BuiltByBit part; the member-facing `/verify` command that asks for a claim is a later change and uses the pieces below. It is on when `BUILTBYBIT_API_TOKEN` is set and logs "BuiltByBit verification disabled" once at start otherwise. With the token set and no purchase linked yet it sends no request.
+A marketplace purchase gives a license, and the license follows the purchase. This is the BuiltByBit part; the member-facing `/verify` command (see Verification) uses the pieces below. It is on when `BUILTBYBIT_API_TOKEN` is set and logs "BuiltByBit verification disabled" once at start otherwise. With the token set and no purchase linked yet it sends no request.
 
 **What BuiltByBit offers (read from its published OpenAPI spec and the v1 wrapper; no live call was made, so the items marked NOT_VERIFIED are unconfirmed):**
 
@@ -179,6 +180,21 @@ A marketplace purchase gives a license, and the license follows the purchase. Th
 **Second factor.** The BuiltByBit buyer id is public, so a claim also needs a transaction id of that buyer: the claim is accepted only when BuiltByBit lists a purchase of that buyer, for one of the bot's BuiltByBit listings, with that transaction id. A claim that fails either part is refused without saying which. One payment links to one license; a second member claiming it is refused, and a blacklisted member or payment cannot link. `PurchaseLinks.claimantOf(payment)` names the holder of a linked payment and `PurchaseLinks.lockPayment` serialises claims of the same payment.
 
 **Stored data.** Per linked purchase: the marketplace, the payment reference, the BuiltByBit buyer id, the product, the license, a state (`ACTIVE`, `EXPIRED`, `REFUNDED`), the end BuiltByBit last reported, the miss counter and times, and when the blacklist was applied (table `marketplace_purchases`, migration `V16`, with `marketplace_poll_state`). No BuiltByBit name or e-mail and not the transaction id are stored.
+
+## Verification
+
+`/verify` lets a member prove a purchase. It is off unless `VERIFY_REVIEW_CHANNEL_ID` is set (the bot logs "Verification disabled" once at start). At start the review channel is checked: if the bot cannot post in it, or everyone can read it, `/verify` stays off and the log names the reason. It works in the server only, and every answer is private to the member.
+
+- `/verify purchase <marketplace>` opens a form (the fields come from the marketplace's provider: a proof and, where the marketplace needs it, an account). The provider is asked, and each purchase it proves is linked to a license like a poll would. The marketplaces offered are the configured providers, so a new provider needs no change to the command. Today only BuiltByBit exists, and only with `BUILTBYBIT_API_TOKEN`.
+- `/verify manual <marketplace> <product> <proof> [payment] [note]` sends a screenshot or PDF (PNG, JPEG, WebP or PDF, up to 8 MB) to staff. Staff see a card in the review channel with Approve and Deny, each asking for a reason; an approval can carry a duration. The member gets a direct message with the outcome. A member has at most 3 pending requests and one per product. A decision needs the staff permission and never the member's own request; a payment blacklisted, linked to someone else or held by an approved review is refused. An approval gives a license of the marketplace without a purchase row, so the poller never takes it back, and staff revoke it with `/license`.
+
+**Abuse limits.** Five refused claims in an hour lock the member out of `/verify` for the rest of the window (the lock-out is audited as `verify.rate_limited`, at most 20 a minute); lookups of one member are 15 seconds apart and never overlap. A marketplace that is slow, rate limited or failing is not counted against the member. The table of members is bounded (10,000); when it is full a new member is asked to try later, never let through. The limits live in memory and start over on a restart. Replies never say which part of a claim was wrong, and never name another member.
+
+**Conflicts.** A member who names a payment someone else holds gets the same generic reply as for a wrong claim. Staff get one flag in the review channel naming both members, and one audit row `verify.claim_conflict`, once per payment and claimant however often it is repeated. The holder's license is untouched. The BuiltByBit buyer id is public, which is why a claim also needs the transaction id (see Marketplace verification).
+
+**Stored data.** A review keeps the member, marketplace, product, the payment and note the member typed, the proof's file name, type, size and its Discord link, the status and the staff decision (table `verification_reviews`, migration `V17`). The file itself is never copied, so the link is the only copy and Discord lets it expire; a review that outlives its link keeps the metadata, and the card must be judged while the link works. The reason of a decision goes to the audit log, not the table. Members are kept as pseudonymous subjects in the audit log like everywhere else.
+
+The blacklist is checked before the decision is written, not inside it: a blacklisting committed in between does not stop that one approval. Staff can revoke the license, and a refund of the payment still blacklists it.
 
 ## Public API
 
@@ -411,6 +427,7 @@ src/main/kotlin/gg/aquatic/bot
   license/           licenses: LicenseStore
   punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
   marketplace/       purchase verification: MarketplaceModule, PurchaseLinker, PurchaseLinks, PurchasePoller, PurchasePollJob, MarketplaceProvider; builtbybit/ (client, provider, license mapper)
+  verify/            /verify: VerifyService, VerifyCommand, VerifyModals, VerifyButtons, AttemptLimiter, ClaimFlags, VerifyModule; review/ (ReviewService, ReviewStore, ReviewChannel, JdaReviewChannel, ReviewOtherClaims)
   subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
   command/           SlashCommand, CommandRegistry, ButtonRegistry, SelectRegistry, StaffGate, HealthCommand
   pings/             release ping opt-in: PingRoles, PingMenuView, PingSelect, PingButton, ReleasesCommand
@@ -435,7 +452,7 @@ src/main/resources/log-rules      log rule files, one <name>.yml each
 src/test/resources/logs           log fixtures for the analyzer tests; synthetic only, never a real customer log
 ```
 
-Services start in order (database, staff audit trail, rebuild hook, HTTP, Discord, showcase, release announcer, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
+Services start in order (database, staff audit trail, rebuild hook, HTTP, Discord, showcase, release announcer, tickets, verification, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
 
 Staff events without a staff member (a refused API call) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
 
@@ -456,7 +473,7 @@ Staff events without a staff member (a refused API call) are written to the audi
 
 ## Migrations
 
-Schema changes are SQL files in `src/main/resources/db/migration`, named `V<n>__<description>.sql` and applied at startup by [exposed-shift](https://github.com/MrLarkyy/exposed-shift). A merged migration is immutable (checksums are verified). The bot refuses to start against a database that holds a migration newer than the build. `V16` adds `marketplace_purchases` and `marketplace_poll_state` (additive; see Marketplace verification).
+Schema changes are SQL files in `src/main/resources/db/migration`, named `V<n>__<description>.sql` and applied at startup by [exposed-shift](https://github.com/MrLarkyy/exposed-shift). A merged migration is immutable (checksums are verified). The bot refuses to start against a database that holds a migration newer than the build. `V16` adds `marketplace_purchases` and `marketplace_poll_state` (additive; see Marketplace verification). `V17` adds `verification_reviews` (additive; see Verification).
 
 ### Database roles and upgrade
 
