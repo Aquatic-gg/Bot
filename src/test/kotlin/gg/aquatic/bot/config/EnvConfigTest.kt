@@ -179,4 +179,54 @@ class EnvConfigTest {
         assertFalse("token-sentinel-1" in text)
         assertFalse("password-sentinel-2" in text)
     }
+
+    private val migration = valid + mapOf(
+        "DATABASE_MIGRATION_USER" to "bot_owner",
+        "DATABASE_MIGRATION_PASSWORD" to "migration-sentinel-3",
+    )
+
+    @Test
+    fun `the migration pair is optional and read as a pair`() {
+        val none = EnvConfig.load(valid)
+        assertNull(none.migrationUser)
+        assertNull(none.migrationPassword)
+        assertNull(EnvConfig.load(valid + ("DATABASE_MIGRATION_USER" to " ") + ("DATABASE_MIGRATION_PASSWORD" to "")).migrationUser)
+
+        val pair = EnvConfig.load(migration)
+        assertEquals("bot_owner", pair.migrationUser)
+        assertEquals("migration-sentinel-3", pair.migrationPassword)
+    }
+
+    @Test
+    fun `one half of the migration pair names the missing variable`() {
+        assertEquals(
+            listOf("DATABASE_MIGRATION_PASSWORD"),
+            problems(valid + ("DATABASE_MIGRATION_USER" to "bot_owner")).map { it.substringBefore(' ') },
+        )
+        assertEquals(
+            listOf("DATABASE_MIGRATION_USER"),
+            problems(valid + ("DATABASE_MIGRATION_PASSWORD" to "migration-sentinel-3")).map { it.substringBefore(' ') },
+        )
+    }
+
+    @Test
+    fun `the migration user must differ from the app user and the app user must be a plain role name`() {
+        assertEquals(listOf("DATABASE_MIGRATION_USER"), problems(migration + ("DATABASE_MIGRATION_USER" to "bot")).map { it.substringBefore(' ') })
+        for (name in listOf("bot-app", "1bot", "bot\"; DROP", "a".repeat(64))) {
+            val found = problems(migration + ("DATABASE_USER" to name))
+            assertEquals(listOf("DATABASE_USER"), found.map { it.substringBefore(' ') }, name)
+        }
+        assertEquals("bot_app", EnvConfig.load(migration + ("DATABASE_USER" to "bot_app")).databaseUser)
+    }
+
+    @Test
+    fun `migration credentials stay out of problems and toString`() {
+        val text = EnvConfig.load(migration).toString()
+        assertFalse("migration-sentinel-3" in text)
+        assertTrue("bot_owner" in text)
+
+        val found = problems(migration + ("DATABASE_USER" to "bad name")).joinToString()
+        assertFalse("migration-sentinel-3" in found)
+        assertFalse("password-sentinel-2" in found)
+    }
 }

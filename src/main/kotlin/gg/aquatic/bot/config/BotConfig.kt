@@ -6,6 +6,8 @@ data class BotConfig(
     val databaseUrl: String,
     val databaseUser: String,
     val databasePassword: String,
+    val migrationUser: String? = null,
+    val migrationPassword: String? = null,
     val httpHost: String = "0.0.0.0",
     val httpPort: Int = 8080,
     val poolSize: Int = 5,
@@ -24,6 +26,6 @@ data class BotConfig(
     }
 
     override fun toString(): String =
-        "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, " +
-            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, panel=$panel, tickets=$tickets, api=$api, discordToken=<redacted>, databasePassword=<redacted>)"
+        "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, migrationUser=$migrationUser, " +
+            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, panel=$panel, tickets=$tickets, api=$api, discordToken=<redacted>, databasePassword=<redacted>, migrationPassword=<redacted>)"
 }
