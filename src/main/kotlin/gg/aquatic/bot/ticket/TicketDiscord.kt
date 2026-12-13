@@ -11,6 +11,9 @@ interface TicketDiscord {
     /** A private thread in the ticket channel; only the opener is added to it, staff see it through their permissions. */
     suspend fun createThread(name: String, openerId: Long): ThreadCreation
 
+    /** Posts the message with the open button in the ticket channel; it mentions nobody. */
+    suspend fun postPanel(text: String)
+
     /** The first message of a thread: the details, the claim and close buttons, and a ping of the support role only. */
     suspend fun postOpening(threadId: Long, message: OpeningMessage)
 

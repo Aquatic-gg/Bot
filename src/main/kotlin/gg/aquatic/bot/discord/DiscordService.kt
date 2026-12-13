@@ -17,7 +17,10 @@ import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.events.guild.member.GuildMemberJoinEvent
+import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
+import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
+import net.dv8tion.jda.api.events.message.MessageReceivedEvent
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
 import net.dv8tion.jda.api.hooks.IEventManager
 import net.dv8tion.jda.api.requests.GatewayIntent
@@ -29,7 +32,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration as KotlinDuration
 
 /**
- * Logs in with the Server Members intent only, syncs the guild's commands and routes
+ * Logs in with the Server Members intent, plus the message intents when [readMessages] is set, syncs the guild's commands and routes
  * interactions to the [CommandRegistry]. A failed start releases its own connection, because a failed start is never stopped.
  *
  * [connect] builds and logs in the client around the given event manager; tests replace it.
@@ -39,7 +42,11 @@ class DiscordService(
     private val guildId: Long,
     private val registry: CommandRegistry,
     private val onMemberJoin: suspend (Long) -> Unit = {},
-    private val connect: (IEventManager) -> JDA = { manager -> defaultConnect(token, manager) },
+    private val onButton: suspend (ButtonInteractionEvent) -> Unit = {},
+    private val onModal: suspend (ModalInteractionEvent) -> Unit = {},
+    private val onGuildMessage: suspend (MessageReceivedEvent) -> Unit = {},
+    private val readMessages: Boolean = false,
+    private val connect: (IEventManager) -> JDA = { manager -> defaultConnect(token, manager, readMessages) },
 ) : Service {
     override val name: String = "discord"
     override val stopTimeout: KotlinDuration = 4.seconds
@@ -75,6 +82,9 @@ class DiscordService(
         )
         val manager = CoroutineEventManager(listenerScope)
         manager.listener<SlashCommandInteractionEvent> { registry.dispatch(it) }
+        manager.listener<ButtonInteractionEvent> { onButton(it) }
+        manager.listener<ModalInteractionEvent> { onModal(it) }
+        manager.listener<MessageReceivedEvent> { onGuildMessage(it) }
         manager.listener<GuildMemberJoinEvent> { event ->
             if (event.guild.idLong == guildId && !event.user.isBot) onMemberJoin(event.user.idLong)
         }
@@ -114,6 +124,10 @@ class DiscordService(
     internal companion object {
         private const val GRACEFUL_SECONDS = 3L
 
+        fun intents(readMessages: Boolean): Set<GatewayIntent> =
+            if (readMessages) setOf(GatewayIntent.GUILD_MEMBERS, GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT)
+            else setOf(GatewayIntent.GUILD_MEMBERS)
+
         /**
          * JDA reports close code 4014 (privileged intent not enabled) only as the IllegalStateException `awaitReady`
          * throws once the session is shut down, carrying the reason text that names the disallowed intents.
@@ -122,18 +136,19 @@ class DiscordService(
             failure is InvalidTokenException -> IllegalStateException("DISCORD_TOKEN was rejected by Discord", failure)
             failure is IllegalStateException && failure.message.orEmpty().contains("intent", ignoreCase = true) ->
                 IllegalStateException(
-                    "Discord refused the login: enable \"Server Members Intent\" in the developer portal " +
-                        "(Bot, Privileged Gateway Intents) and restart",
+                    "Discord refused the login: enable \"Server Members Intent\" and, for tickets, \"Message Content Intent\" " +
+                        "in the developer portal (Bot, Privileged Gateway Intents) and restart",
                     failure,
                 )
             else -> failure
         }
 
         // JDA 6 has no GUILDS constant: JDABuilder always ORs the GUILDS bit into the identify payload, so the
-        // GUILD_MEMBERS intent (privileged) is the only one added. Members are never cached or chunked: roles are
+        // GUILD_MEMBERS intent (privileged) is added, and with [readMessages] GUILD_MESSAGES plus MESSAGE_CONTENT
+        // (privileged), which a ticket transcript and its activity need. Members are never cached or chunked: roles are
         // retrieved over REST when needed, and member joins arrive as events.
-        private fun defaultConnect(token: String, manager: IEventManager): JDA =
-            JDABuilder.createLight(token, listOf(GatewayIntent.GUILD_MEMBERS))
+        private fun defaultConnect(token: String, manager: IEventManager, readMessages: Boolean): JDA =
+            JDABuilder.createLight(token, intents(readMessages))
                 .setMemberCachePolicy(MemberCachePolicy.NONE)
                 .setChunkingFilter(ChunkingFilter.NONE)
                 .setEventManager(manager)

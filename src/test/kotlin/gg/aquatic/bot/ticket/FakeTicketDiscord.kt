@@ -18,6 +18,8 @@ class FakeTicketDiscord : TicketDiscord {
     val posts = mutableListOf<Posted>()
     val dms = mutableListOf<Dm>()
     val archived = mutableListOf<Long>()
+    val panels = mutableListOf<String>()
+    var dmFailure: Exception? = null
 
     private var nextThread = FIRST_THREAD
 
@@ -31,6 +33,10 @@ class FakeTicketDiscord : TicketDiscord {
         return ThreadCreation(id, openerAdded)
     }
 
+    override suspend fun postPanel(text: String) {
+        panels += text
+    }
+
     override suspend fun postOpening(threadId: Long, message: OpeningMessage) {
         openings += threadId to message
     }
@@ -42,6 +48,7 @@ class FakeTicketDiscord : TicketDiscord {
     override suspend fun history(threadId: Long, max: Int): ThreadHistory = history
 
     override suspend fun dm(userId: Long, message: DmMessage): DmResult {
+        dmFailure?.let { throw it }
         dms += Dm(userId, message)
         return dmResult
     }

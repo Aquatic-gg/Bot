@@ -53,6 +53,13 @@ class JdaTicketDiscord(
         return ThreadCreation(thread.idLong, added)
     }
 
+    override suspend fun postPanel(text: String) {
+        ticketChannel().sendMessage(text)
+            .setComponents(ActionRow.of(Button.primary(TicketCustomId.open(), "Open a ticket")))
+            .setAllowedMentions(emptyList())
+            .await()
+    }
+
     override suspend fun postOpening(threadId: Long, message: OpeningMessage) {
         val thread = requireThread(threadId)
         val embed = EmbedBuilder()
