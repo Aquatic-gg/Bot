@@ -3,13 +3,10 @@ package gg.aquatic.bot.faq
 import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.command.SlashCommand
 import gg.aquatic.bot.command.StaffGate
+import gg.aquatic.bot.command.awaitWithin
 import gg.aquatic.bot.product.ProductView
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.withTimeoutOrNull
 import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.InteractionContextType
@@ -68,18 +65,8 @@ class FaqCommand(
             .take(OptionData.MAX_CHOICES)
     }
 
-    private suspend fun loadProducts(): List<ProductView>? {
-        val lookup = CoroutineScope(dispatcher).async { publicProducts() }
-        return try {
-            withTimeoutOrNull(PRODUCT_BUDGET) { lookup.await() }.also { if (it == null) lookup.cancel() }
-        } catch (cancellation: CancellationException) {
-            lookup.cancel()
-            throw cancellation
-        } catch (failure: Exception) {
-            logger.warn("FAQ product autocomplete could not read the products", failure)
-            null
-        }
-    }
+    private suspend fun loadProducts(): List<ProductView>? =
+        awaitWithin(dispatcher, PRODUCT_BUDGET, logger, "FAQ product autocomplete could not read the products") { publicProducts() }
 
     override suspend fun execute(event: SlashCommandInteractionEvent) {
         val typed = event.getOption(QUESTION)?.asString.orEmpty().trim()

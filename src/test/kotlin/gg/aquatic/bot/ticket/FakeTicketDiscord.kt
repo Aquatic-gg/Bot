@@ -43,7 +43,10 @@ class FakeTicketDiscord : TicketDiscord {
         openings += threadId to message
     }
 
+    var onPost: suspend () -> Unit = {}
+
     override suspend fun post(threadId: Long, text: String, pingUserId: Long?) {
+        onPost()
         posts += Posted(threadId, text, pingUserId)
     }
 

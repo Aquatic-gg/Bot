@@ -7,6 +7,8 @@ import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.Validation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 
 /**
@@ -145,7 +147,11 @@ class TicketService(
         try {
             discord.post(thread, "${mention}This ticket has had no reply for a while. It closes automatically in about $closeHours hours unless someone writes here.", ticket.openerDiscordId)
         } catch (failure: Exception) {
-            store.unwarn(ticket.id, ticket.lastActivityAt)
+            try {
+                withContext(NonCancellable) { store.unwarn(ticket.id, ticket.lastActivityAt) }
+            } catch (unwarnFailure: Exception) {
+                failure.addSuppressed(unwarnFailure)
+            }
             throw failure
         }
     }

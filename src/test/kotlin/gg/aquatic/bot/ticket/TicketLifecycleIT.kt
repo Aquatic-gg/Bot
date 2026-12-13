@@ -5,6 +5,12 @@ import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.product.ProductCatalog
+import io.mockk.coEvery
+import io.mockk.spyk
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -14,6 +20,7 @@ import java.time.Duration
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -78,6 +85,43 @@ class TicketLifecycleIT {
 
         assertTrue(warnings().isEmpty())
         assertNull(fresh(ticket).warnedAt)
+    }
+
+    @Test
+    fun `a warning cancelled while it is posted clears the warned mark`() {
+        val ticket = open()
+        pass(hours = 48)
+        val chosen = runBlocking { store.dueForWarning(48) }.single()
+        discord.onPost = {
+            currentCoroutineContext().job.cancel()
+            awaitCancellation()
+        }
+
+        runBlocking { launch { service.warnIdle(chosen, 24) }.join() }
+
+        assertNull(fresh(ticket).warnedAt)
+    }
+
+    @Test
+    fun `a failing unwarn does not hide why the warning could not be posted`() {
+        open()
+        pass(hours = 48)
+        val chosen = runBlocking { store.dueForWarning(48) }.single()
+        val postFailure = IllegalStateException("discord is down")
+        val unwarnFailure = IllegalStateException("database is down")
+        val spy = spyk(store)
+        coEvery { spy.unwarn(any(), any()) } throws unwarnFailure
+        discord.onPost = { throw postFailure }
+        val failing = TicketService(
+            spy, fixtures.audited, discord, TicketGate.AllowAll, ProductCatalog(fixtures.database),
+            TranscriptWriter(transcripts, discord), SUPPORT_ROLE,
+        )
+
+        val thrown = assertFailsWith<IllegalStateException> { runBlocking { failing.warnIdle(chosen, 24) } }
+
+        assertEquals("discord is down", thrown.message)
+        val chain = generateSequence<Throwable>(thrown) { it.cause }.toList()
+        assertTrue(chain.any { link -> link.suppressed.any { it.message == "database is down" } }, "chain: $chain")
     }
 
     @Test
