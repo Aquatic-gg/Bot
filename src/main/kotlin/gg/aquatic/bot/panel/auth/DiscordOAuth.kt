@@ -23,21 +23,25 @@ import java.io.IOException
  */
 class DiscordOAuth(private val client: HttpClient, private val config: PanelConfig) {
 
-    fun authorizeUrl(state: String): String = URLBuilder(AUTHORIZE_URL).apply {
+    /** The authorize URL for [state]; [challenge] is the S256 PKCE challenge of the verifier kept in [LoginStates]. */
+    fun authorizeUrl(state: String, challenge: String): String = URLBuilder(AUTHORIZE_URL).apply {
         parameters.append("response_type", "code")
         parameters.append("client_id", config.clientId.toString())
         parameters.append("scope", "identify")
         parameters.append("redirect_uri", config.redirectUri)
         parameters.append("state", state)
+        parameters.append("code_challenge", challenge)
+        parameters.append("code_challenge_method", "S256")
     }.buildString()
 
-    /** Exchanges the authorization [code] and returns the id of the Discord user it belongs to. */
-    suspend fun userIdOf(code: String): Long = userId(exchange(code))
+    /** Exchanges the authorization [code] with the PKCE [verifier] and returns the id of the Discord user it belongs to. */
+    suspend fun userIdOf(code: String, verifier: String): Long = userId(exchange(code, verifier))
 
-    suspend fun exchange(code: String): String {
+    suspend fun exchange(code: String, verifier: String): String {
         val form = parameters {
             append("grant_type", "authorization_code")
             append("code", code)
+            append("code_verifier", verifier)
             append("redirect_uri", config.redirectUri)
             append("client_id", config.clientId.toString())
             append("client_secret", config.clientSecret)

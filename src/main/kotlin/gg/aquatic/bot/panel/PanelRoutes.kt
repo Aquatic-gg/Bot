@@ -74,6 +74,11 @@ class PanelRoutes(
     }
 
     private suspend fun login(call: ApplicationCall) {
+        val fetchDest = call.request.headers["Sec-Fetch-Dest"]
+        if (fetchDest != null && !fetchDest.trim().equals("document", ignoreCase = true)) {
+            Pages.loginRefused(call)
+            return
+        }
         val current = PanelCookies.read(call, PanelCookies.SESSION)
         if (current != null && store.resolve(current) != null) {
             call.respondRedirect(RedirectTarget.DEFAULT)
@@ -83,13 +88,13 @@ class PanelRoutes(
             Pages.tooManyRequests(call)
             return
         }
-        val state = states.create(RedirectTarget.sanitize(call.request.queryParameters["next"]))
-        if (state == null) {
+        val started = states.create(RedirectTarget.sanitize(call.request.queryParameters["next"]))
+        if (started == null) {
             Pages.serviceUnavailable(call)
             return
         }
-        PanelCookies.set(call, PanelCookies.LOGIN, state, PanelCookies.LOGIN_MAX_AGE_SECONDS)
-        call.respondRedirect(oauth.authorizeUrl(state))
+        PanelCookies.set(call, PanelCookies.LOGIN, started.state, PanelCookies.LOGIN_MAX_AGE_SECONDS)
+        call.respondRedirect(oauth.authorizeUrl(started.state, started.challenge))
     }
 
     private suspend fun callback(call: ApplicationCall) {
@@ -103,7 +108,7 @@ class PanelRoutes(
         val matches = state != null && loginCookie != null && state.length <= MAX_STATE_LENGTH &&
             SecureTokens.constantTimeEquals(state, loginCookie)
         // A callback that is not the browser's own (no or another state) must not end the login it did not start.
-        val next = if (matches) {
+        val login = if (matches) {
             PanelCookies.clear(call, PanelCookies.LOGIN)
             states.consume(state.orEmpty())
         } else {
@@ -116,14 +121,14 @@ class PanelRoutes(
             return
         }
         val code = call.request.queryParameters["code"]
-        if (next == null || code.isNullOrEmpty() || code.length > MAX_CODE_LENGTH) {
+        if (login == null || code.isNullOrEmpty() || code.length > MAX_CODE_LENGTH) {
             auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, path, detail = "invalid_request")
             Pages.badRequest(call)
             return
         }
 
         val userId = try {
-            oauth.userIdOf(code)
+            oauth.userIdOf(code, login.verifier)
         } catch (failure: DiscordOAuthException) {
             logger.warn("Panel login failed at Discord: {}", failure.message)
             auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.FAILED, path, detail = "oauth_failed")
@@ -139,7 +144,7 @@ class PanelRoutes(
             MemberRoles.NotMember -> deny(call, path, userId, "not_member")
             is MemberRoles.Member -> {
                 val granted = permissions.permissionsFor(roles.roleIds)
-                if (granted.isEmpty()) deny(call, path, userId, "no_staff_role") else grant(call, path, userId, roles, granted, next)
+                if (granted.isEmpty()) deny(call, path, userId, "no_staff_role") else grant(call, path, userId, roles, granted, login.next)
             }
         }
     }
