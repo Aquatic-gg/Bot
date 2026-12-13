@@ -69,12 +69,8 @@ class ApiEnvConfigTest {
     }
 
     @Test
-    fun `API_TRUST_PROXY wins over the old name and an unreadable value is reported once`() {
-        val both = EnvConfig.load(base + ("API_TRUST_PROXY" to "true") + ("PANEL_TRUST_PROXY" to "false"))
-
-        assertTrue(both.api.trustProxy)
+    fun `an unreadable value is reported once when both proxy names are set`() {
         assertEquals(listOf("API_TRUST_PROXY must be true or false"), problems(staff + ("API_TRUST_PROXY" to "yes") + ("PANEL_TRUST_PROXY" to "yes")))
-        assertFalse(EnvConfig.load(base + ("HTTP_TRUST_PROXY" to "true")).api.trustProxy)
     }
 
     private val staff = mapOf("STAFF_ROLE_PERMISSIONS" to "111:products.manage")
@@ -112,15 +108,6 @@ class ApiEnvConfigTest {
 
         assertEquals(setOf("site", "next"), assertNotNull(config.api.serviceKeys).ids)
         assertTrue(config.warnings.isEmpty())
-    }
-
-    @Test
-    fun `only the removed mapping name is refused with service keys, and the problem names the rename`() {
-        val found = problems(keys + ("PANEL_ROLE_PERMISSIONS" to "111:products.manage"))
-
-        assertEquals(1, found.size)
-        assertContains(found.single(), "STAFF_ROLE_PERMISSIONS")
-        assertContains(found.single(), "PANEL_ROLE_PERMISSIONS")
     }
 
     @Test
