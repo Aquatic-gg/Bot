@@ -1,5 +1,9 @@
 package gg.aquatic.bot.expiry
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.discord.DirectMessageResult
@@ -7,6 +11,7 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.subuser.SubuserStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
+import org.slf4j.LoggerFactory
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -103,15 +108,26 @@ class LicenseExpirySweepIT {
             error("listener down")
         }
 
-        clock.advance(Duration.ofMinutes(10))
-        run(fixture.sweep(failing))
+        val logger = LoggerFactory.getLogger(LicenseExpirySweep::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
 
-        assertEquals(1, calls)
-        assertEquals(listOf(holder), fixture.reconciled)
-        assertEquals(1, dms.to(holder).count { "has expired" in it })
-        assertTrue(fixture.notices(license.id).containsKey("EXPIRED"))
-        run(fixture.sweep(failing))
-        assertEquals(1, calls)
+        try {
+            clock.advance(Duration.ofMinutes(10))
+            run(fixture.sweep(failing))
+
+            assertEquals(1, calls)
+            assertEquals(listOf(holder), fixture.reconciled)
+            assertEquals(1, dms.to(holder).count { "has expired" in it })
+            assertTrue(fixture.notices(license.id).containsKey("EXPIRED"))
+            val errors = appender.list.filter { it.level == Level.ERROR }
+            assertEquals(1, errors.count { "The inactive-license listener failed" in it.formattedMessage })
+            assertTrue(errors.none { "The expiry of license" in it.formattedMessage })
+            run(fixture.sweep(failing))
+            assertEquals(1, calls)
+        } finally {
+            logger.detachAppender(appender)
+        }
     }
 
     @Test
