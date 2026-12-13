@@ -3,6 +3,7 @@ package gg.aquatic.bot.api.write
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import gg.aquatic.bot.staff.audit.StaffAuditAction
 import gg.aquatic.bot.testkit.MutableClock
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import kotlinx.coroutines.test.runTest
@@ -25,6 +26,15 @@ class RejectionAuditTest {
         repeat(3) { audit.denied("/api/v1/admin/products", 7L, "missing_permission") }
 
         assertEquals(23, trail.events.size)
+    }
+
+    @Test
+    fun `refused reads and writes share one burst limit`() = runTest {
+        repeat(15) { audit.rejected("/api/v1/admin/products", "bad_signature") }
+        repeat(15) { audit.readRejected("/api/v1/admin/permissions", "bad_signature") }
+
+        assertEquals(20, trail.events.size)
+        assertEquals(5, trail.of(StaffAuditAction.API_READ_REJECTED).size)
     }
 
     @Test

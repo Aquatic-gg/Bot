@@ -12,4 +12,5 @@ enum class StaffAuditAction(val key: String) {
     SESSION_ENDED("panel.session_ended"),
     API_WRITE_REJECTED("api.write_rejected"),
     API_WRITE_DENIED("api.write_denied"),
+    API_READ_REJECTED("api.read_rejected"),
 }

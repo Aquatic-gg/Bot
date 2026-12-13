@@ -89,7 +89,7 @@ class DatabaseStaffAuditTrail internal constructor(
 
         private fun isCapped(event: StaffAuditEvent): Boolean = when (event.action) {
             StaffAuditAction.LOGIN_DENIED -> true
-            StaffAuditAction.API_WRITE_REJECTED -> false
+            StaffAuditAction.API_WRITE_REJECTED, StaffAuditAction.API_READ_REJECTED -> false
             else -> event.actorId == null
         }
 

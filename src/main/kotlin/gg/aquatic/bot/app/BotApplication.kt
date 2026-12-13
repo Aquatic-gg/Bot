@@ -3,6 +3,7 @@ package gg.aquatic.bot.app
 import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.OpenApiRoutes
 import gg.aquatic.bot.api.hook.KtorHookTransport
+import gg.aquatic.bot.api.service.StaffPermissionRoutes
 import gg.aquatic.bot.api.write.AdminProductRoutes
 import gg.aquatic.bot.api.write.RejectionAudit
 import gg.aquatic.bot.api.write.ReplayGuard
@@ -83,9 +84,13 @@ class BotApplication(private val config: BotConfig) {
     // The health check and /health reach the Discord service through lambdas: it is built after them, from the registry they feed.
     private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
 
-    // Panel events go to the audit log; the trail is a service so that it stops after the panel and finishes its writes.
-    private val panelAuditTrail: DatabaseStaffAuditTrail? =
-        config.panel?.let { DatabaseStaffAuditTrail(AuditedTransactions(database), LoggingStaffAuditTrail()) }
+    // Panel events and refused API calls go to the audit log; the trail is a service so that it stops after the panel and finishes its writes.
+    private val staffAuditTrail: DatabaseStaffAuditTrail? =
+        if (config.panel != null || config.api.serviceKeys != null) {
+            DatabaseStaffAuditTrail(AuditedTransactions(database), LoggingStaffAuditTrail())
+        } else {
+            null
+        }
 
     private val clock: Clock = Clock.systemUTC()
 
@@ -165,26 +170,42 @@ class BotApplication(private val config: BotConfig) {
         },
     )
 
+    private val staffDirectory = StaffDirectory { userId -> discord.memberRoles(userId) }
+
     // Off unless the panel environment group is set. It writes products through the same service as /product and the signed API.
     private val panel: Panel? = config.panel?.let {
-        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, checkNotNull(panelAuditTrail), Clock.systemUTC(), productService, productCatalog)
+        Panel(it, staffDirectory, checkNotNull(staffAuditTrail), Clock.systemUTC(), productService, productCatalog)
     }
 
-    private val rejectionAudit: RejectionAudit? = config.api.serviceKeys?.let { RejectionAudit(checkNotNull(panelAuditTrail), Clock.systemUTC()) }
+    private val rejectionAudit: RejectionAudit? = config.api.serviceKeys?.let { RejectionAudit(checkNotNull(staffAuditTrail), Clock.systemUTC()) }
 
-    // The signed write API exists only with BOT_API_KEYS, which the configuration allows only together with the panel.
-    private val adminProductRoutes: AdminProductRoutes? = config.api.serviceKeys?.let { keys ->
+    // The signed API needs the service keys and the staff mapping, not the panel.
+    private val serviceRoutes: List<HttpRoutes> = config.api.serviceKeys?.let { keys ->
         val clock = Clock.systemUTC()
-        AdminProductRoutes(
-            RequestSignature(keys, clock),
-            ReplayGuard(clock),
-            StaffDirectory { userId -> discord.memberRoles(userId) },
-            RolePermissions(checkNotNull(config.panel).rolePermissions),
-            productService,
-            checkNotNull(rejectionAudit),
-            ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
+        val signature = RequestSignature(keys, clock)
+        val replay = ReplayGuard(clock)
+        val permissions = RolePermissions(checkNotNull(config.staff).rolePermissions)
+        val audit = checkNotNull(rejectionAudit)
+        listOf(
+            AdminProductRoutes(
+                signature,
+                replay,
+                staffDirectory,
+                permissions,
+                productService,
+                audit,
+                ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
+            ),
+            StaffPermissionRoutes(
+                signature,
+                replay,
+                staffDirectory,
+                permissions,
+                audit,
+                ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
+            ),
         )
-    }
+    }.orEmpty()
 
     private val apiGuard = ApiRateGuard(Clock.systemUTC(), config.api.trustProxy, ApiRateGuard.READ_PER_CLIENT, ApiRateGuard.READ_TOTAL)
     private val routes: List<HttpRoutes> = listOfNotNull(
@@ -192,8 +213,7 @@ class BotApplication(private val config: BotConfig) {
         panel?.routes,
         PublicProductRoutes(catalogCache, apiGuard),
         OpenApiRoutes(apiGuard),
-        adminProductRoutes,
-    )
+    ) + serviceRoutes
 
     private val commands: CommandRegistry = CommandRegistry().apply {
         tickets?.let { module ->
@@ -239,14 +259,14 @@ class BotApplication(private val config: BotConfig) {
             ),
         ),
         panel?.sweepJob,
-        panelAuditTrail,
+        staffAuditTrail,
         rejectionAudit,
     ) + tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
         database,
-        panelAuditTrail,
+        staffAuditTrail,
         panel,
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),

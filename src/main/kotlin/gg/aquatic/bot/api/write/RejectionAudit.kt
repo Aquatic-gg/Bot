@@ -13,7 +13,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Audits write calls that were refused before they changed anything. Unsigned calls cost the sender nothing, so at most
+ * Audits signed API calls that were refused before they changed anything. Unsigned calls cost the sender nothing, so at most
  * [LIMIT] entries are written a minute; the rest are counted and the count is logged. A failing audit never changes
  * the answer the caller gets.
  */
@@ -26,6 +26,9 @@ class RejectionAudit(private val trail: StaffAuditTrail, private val clock: Cloc
 
     /** A call whose signature, timestamp or key did not check out; the sender is unknown, so the entry has no staff actor. */
     suspend fun rejected(path: String, code: String) = record(StaffAuditAction.API_WRITE_REJECTED, null, path, code)
+
+    /** A signed read call refused for its signature, timestamp, key or as a replay; same burst limit as [rejected]. */
+    suspend fun readRejected(path: String, code: String) = record(StaffAuditAction.API_READ_REJECTED, null, path, code)
 
     /** A correctly signed call for a staff member who may not manage products. */
     suspend fun denied(path: String, actorId: Long, code: String) = record(StaffAuditAction.API_WRITE_DENIED, actorId, path, code)
