@@ -24,4 +24,7 @@ sealed interface LicenseResult {
 
     /** The license never expires, so there is nothing to extend. */
     data object NoExpiry : LicenseResult
+
+    /** Staff may not grant or extend their own license. */
+    data object SelfAction : LicenseResult
 }

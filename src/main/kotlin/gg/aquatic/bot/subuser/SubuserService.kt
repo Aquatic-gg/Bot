@@ -30,7 +30,7 @@ import java.time.Duration
  * after the commit.
  *
  * The audit actor is the system: a subuser change is made by a member, not by staff, and the members stay in the entry
- * as the pseudonymous affected subject.
+ * as the pseudonymous affected subject. Only [removeAsStaff] is audited under the staff member.
  */
 class SubuserService(
     private val database: Database,
@@ -72,25 +72,42 @@ class SubuserService(
     /** [holder] removes [subuser], or withdraws the invitation still waiting for them. Removing a member who had access counts against the swap quota. */
     suspend fun remove(holder: Long, productId: Long, subuser: Long): RemoveResult =
         audited.write(ACTOR, REMOVE_REASON) { scope ->
-            val held = licenses.lockOf(scope, holder, productId)
-            val ids = held.map { it.id }
+            val ids = licenses.lockOf(scope, holder, productId).map { it.id }
             val grant = grants.openOf(scope.tx, ids, subuser) ?: return@write unchanged(scope, RemoveResult.NotSubuser)
-            val hadAccess = grant.status == SubuserStatus.ACTIVE
-            if (hadAccess) {
+            if (grant.status == SubuserStatus.ACTIVE) {
                 val policy = policies.of(scope.tx, productId)
                 val removed = grants.removedSince(scope.tx, ids, clock.instant().minus(policy.swapWindow))
                 if (removed >= policy.swapLimit) {
                     return@write unchanged(scope, RemoveResult.QuotaReached(policy.swapLimit, policy.swapWindowDays))
                 }
             }
-            grants.end(scope, grant, SubuserEndKind.REMOVED)
-            val product = productName(scope.tx, productId)
-            scope.afterCommit {
-                trigger.enqueue(subuser)
-                if (hadAccess) tell(subuser, "Your shared access to $product was removed by the license holder.")
-            }
-            RemoveResult.Removed(hadAccess)
+            RemoveResult.Removed(endGrant(scope, grant, productId, "removed by the license holder"))
         }
+
+    /**
+     * Staff end [subuser]'s open grant on [holder]'s license of [productId], audited under [actor] and [reason]. A staff
+     * decision is not rotation by the holder, so the holder's swap quota neither refuses it nor is checked; the grant ends
+     * as REMOVED like a holder's removal and so counts in the holder's later swap window. Staff cannot act on their own license.
+     */
+    suspend fun removeAsStaff(actor: Actor.Staff, reason: Reason, holder: Long, productId: Long, subuser: Long): StaffRemoveResult =
+        audited.write(actor, reason) { scope ->
+            if (actor.discordUserId == holder) return@write unchanged(scope, StaffRemoveResult.OwnLicense)
+            val ids = licenses.lockOf(scope, holder, productId).map { it.id }
+            val grant = grants.openOf(scope.tx, ids, subuser) ?: return@write unchanged(scope, StaffRemoveResult.NotSubuser)
+            StaffRemoveResult.Removed(endGrant(scope, grant, productId, "removed by staff"))
+        }
+
+    /** Ends [grant] as REMOVED and, after the commit, reconciles the subuser and, if they had access, tells them [why]. Returns whether they had access. */
+    private fun endGrant(scope: AuditScope, grant: StoredGrant, productId: Long, why: String): Boolean {
+        val hadAccess = grant.status == SubuserStatus.ACTIVE
+        grants.end(scope, grant, SubuserEndKind.REMOVED)
+        val product = productName(scope.tx, productId)
+        scope.afterCommit {
+            trigger.enqueue(grant.subuserId)
+            if (hadAccess) tell(grant.subuserId, "Your shared access to $product was $why.")
+        }
+        return hadAccess
+    }
 
     /** [clicker] accepts invitation [grantId]. Only the invited member can; anything else answers [InvitationAnswer.Unavailable]. */
     suspend fun accept(grantId: Long, clicker: Long): InvitationAnswer =

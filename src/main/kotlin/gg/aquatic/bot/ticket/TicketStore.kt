@@ -22,6 +22,7 @@ import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -275,37 +276,9 @@ class TicketStore(
         return load(ticketId)
     }
 
-    private fun selectTickets() = TicketTable.join(SubjectTable, JoinType.INNER, TicketTable.openerSubject, SubjectTable.id).selectAll()
-
     private fun target(ticket: Ticket) = AuditTarget(AuditTargetKind.USER, ticket.openerSubject)
 
     private fun Instant.utc(): OffsetDateTime = atOffset(ZoneOffset.UTC)
-
-    private fun ResultRow.toTicket() = Ticket(
-        id = this[TicketTable.id],
-        openerSubject = this[TicketTable.openerSubject],
-        openerDiscordId = this[SubjectTable.discordUserId],
-        productId = this[TicketTable.productId],
-        threadId = this[TicketTable.threadId],
-        status = TicketStatus.valueOf(this[TicketTable.status]),
-        priority = TicketPriority.valueOf(this[TicketTable.priority]),
-        licenseInactive = this[TicketTable.licenseInactive],
-        mcVersion = this[TicketTable.mcVersion],
-        serverSoftware = this[TicketTable.serverSoftware],
-        pluginVersion = this[TicketTable.pluginVersion],
-        logLink = this[TicketTable.logLink],
-        openedAt = this[TicketTable.openedAt].toInstant(),
-        lastActivityAt = this[TicketTable.lastActivityAt].toInstant(),
-        warnedAt = this[TicketTable.warnedAt]?.toInstant(),
-        claimedBySubject = this[TicketTable.claimedBySubject],
-        claimedAt = this[TicketTable.claimedAt]?.toInstant(),
-        firstStaffReplyAt = this[TicketTable.firstStaffReplyAt]?.toInstant(),
-        closedAt = this[TicketTable.closedAt]?.toInstant(),
-        closedBySubject = this[TicketTable.closedBySubject],
-        closeKind = this[TicketTable.closeKind]?.let(CloseKind::valueOf),
-        transcriptState = TranscriptState.valueOf(this[TicketTable.transcriptState]),
-        rating = this[TicketTable.rating]?.toInt(),
-    )
 
     internal companion object {
         const val BATCH = 50
@@ -316,6 +289,48 @@ class TicketStore(
         val ACTIVE = listOf(TicketStatus.PENDING.name, TicketStatus.OPEN.name)
         val CLAIM = AuditAction("ticket.claim")
         val CLOSE = AuditAction("ticket.close")
+
+        /**
+         * The newest [limit] tickets [discordUserId] opened, newest first, read in the caller's transaction. It joins the
+         * subject and never creates one, so asking about a member the bot has not seen yet writes nothing. It reads the
+         * table whether or not the ticket module is on.
+         */
+        fun recentOf(tx: JdbcTransaction, discordUserId: Long, limit: Int): List<Ticket> = tx.run {
+            selectTickets()
+                .where { SubjectTable.discordUserId eq discordUserId }
+                .orderBy(TicketTable.openedAt, SortOrder.DESC)
+                .orderBy(TicketTable.id, SortOrder.DESC)
+                .limit(limit)
+                .map { it.toTicket() }
+        }
+
+        private fun selectTickets() = TicketTable.join(SubjectTable, JoinType.INNER, TicketTable.openerSubject, SubjectTable.id).selectAll()
+
+        private fun ResultRow.toTicket() = Ticket(
+            id = this[TicketTable.id],
+            openerSubject = this[TicketTable.openerSubject],
+            openerDiscordId = this[SubjectTable.discordUserId],
+            productId = this[TicketTable.productId],
+            threadId = this[TicketTable.threadId],
+            status = TicketStatus.valueOf(this[TicketTable.status]),
+            priority = TicketPriority.valueOf(this[TicketTable.priority]),
+            licenseInactive = this[TicketTable.licenseInactive],
+            mcVersion = this[TicketTable.mcVersion],
+            serverSoftware = this[TicketTable.serverSoftware],
+            pluginVersion = this[TicketTable.pluginVersion],
+            logLink = this[TicketTable.logLink],
+            openedAt = this[TicketTable.openedAt].toInstant(),
+            lastActivityAt = this[TicketTable.lastActivityAt].toInstant(),
+            warnedAt = this[TicketTable.warnedAt]?.toInstant(),
+            claimedBySubject = this[TicketTable.claimedBySubject],
+            claimedAt = this[TicketTable.claimedAt]?.toInstant(),
+            firstStaffReplyAt = this[TicketTable.firstStaffReplyAt]?.toInstant(),
+            closedAt = this[TicketTable.closedAt]?.toInstant(),
+            closedBySubject = this[TicketTable.closedBySubject],
+            closeKind = this[TicketTable.closeKind]?.let(CloseKind::valueOf),
+            transcriptState = TranscriptState.valueOf(this[TicketTable.transcriptState]),
+            rating = this[TicketTable.rating]?.toInt(),
+        )
 
         /** Linear interpolation between the closest ranks, so an even count has the mean of its middle pair as median. */
         fun percentile(sorted: List<Long>, fraction: Double): Long? {
