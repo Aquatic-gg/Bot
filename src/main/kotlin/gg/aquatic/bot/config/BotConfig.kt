@@ -24,6 +24,7 @@ data class BotConfig(
     val showcase: ShowcaseConfig? = null,
     val release: ReleaseConfig? = null,
     val marketplace: MarketplaceConfig = MarketplaceConfig(),
+    val verify: VerifyConfig? = null,
 ) {
     companion object {
         const val DEFAULT_SOCKET_TIMEOUT_SECONDS = 30
@@ -32,5 +33,5 @@ data class BotConfig(
 
     override fun toString(): String =
         "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, migrationUser=$migrationUser, " +
-            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, staff=${staff?.rolePermissions?.size}, tickets=$tickets, api=$api, stats=$stats, showcase=$showcase, release=$release, marketplace=$marketplace, discordToken=<redacted>, databasePassword=<redacted>, migrationPassword=<redacted>)"
+            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, staff=${staff?.rolePermissions?.size}, tickets=$tickets, api=$api, stats=$stats, showcase=$showcase, release=$release, marketplace=$marketplace, verify=$verify, discordToken=<redacted>, databasePassword=<redacted>, migrationPassword=<redacted>)"
 }
