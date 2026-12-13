@@ -8,8 +8,6 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.Permission
 import net.dv8tion.jda.api.entities.Member
@@ -21,6 +19,7 @@ import net.dv8tion.jda.api.requests.restaction.WebhookMessageCreateAction
 import net.dv8tion.jda.api.requests.restaction.interactions.ReplyCallbackAction
 import net.dv8tion.jda.api.utils.messages.MessageCreateData
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -138,12 +137,15 @@ class FaqCommandTest {
 
     @Test
     fun `product choices fall back to the faq slugs after two seconds when the lookup never answers`() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
+        val release = CountDownLatch(1)
+        try {
+            val choices = command(Dispatchers.IO) { release.await(); emptyList() }.productChoices("")
 
-        val choices = command(dispatcher) { awaitCancellation() }.productChoices("")
-
-        assertEquals(listOf("crates", "general"), choices.map { it.asString })
-        assertEquals(2_000L, testScheduler.currentTime)
+            assertEquals(listOf("crates", "general"), choices.map { it.asString })
+            assertEquals(2_000L, testScheduler.currentTime)
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test

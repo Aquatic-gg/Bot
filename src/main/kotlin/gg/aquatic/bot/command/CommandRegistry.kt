@@ -3,6 +3,7 @@ package gg.aquatic.bot.command
 import kotlinx.coroutines.CancellationException
 import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
+import net.dv8tion.jda.api.interactions.commands.build.OptionData
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -39,7 +40,7 @@ class CommandRegistry {
     /** Answers an autocomplete request with at most 25 choices; a failing handler answers with none, never a timeout. */
     suspend fun complete(event: CommandAutoCompleteInteractionEvent) {
         val choices = try {
-            commands[event.name]?.complete(event).orEmpty().take(MAX_CHOICES)
+            commands[event.name]?.complete(event).orEmpty().take(OptionData.MAX_CHOICES)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
@@ -55,9 +56,5 @@ class CommandRegistry {
         } else {
             event.reply(message).setEphemeral(true).queue()
         }
-    }
-
-    private companion object {
-        const val MAX_CHOICES = 25
     }
 }

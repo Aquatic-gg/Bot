@@ -16,6 +16,7 @@ import net.dv8tion.jda.api.interactions.InteractionContextType
 import net.dv8tion.jda.api.interactions.commands.Command
 import net.dv8tion.jda.api.interactions.commands.OptionType
 import net.dv8tion.jda.api.interactions.commands.build.Commands
+import net.dv8tion.jda.api.interactions.commands.build.OptionData
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import org.slf4j.LoggerFactory
 import java.util.Locale
@@ -64,7 +65,7 @@ class FaqCommand(
             general + active.filter { it.slug in withEntries }.map { Command.Choice(it.name.take(MAX_NAME), it.slug) }
         }
         return choices.filter { needle in it.name.lowercase(Locale.ROOT) || needle in it.asString.lowercase(Locale.ROOT) }
-            .take(FaqSearch.MAX_CHOICES)
+            .take(OptionData.MAX_CHOICES)
     }
 
     private suspend fun loadProducts(): List<ProductView>? {
@@ -101,7 +102,7 @@ class FaqCommand(
         const val QUESTION = "question"
         const val PRODUCT = "product"
         const val PUBLIC = "public"
-        const val MAX_NAME = 100
+        const val MAX_NAME = OptionData.MAX_CHOICE_NAME_LENGTH
         val PRODUCT_BUDGET = 2.seconds
     }
 }

@@ -1,11 +1,11 @@
 package gg.aquatic.bot.faq
 
 import net.dv8tion.jda.api.interactions.commands.Command
+import net.dv8tion.jda.api.interactions.commands.build.OptionData
 import java.util.Locale
 
-/** Autocomplete over the FAQ entries: plain substring matching, ranked, at most [MAX_CHOICES]. */
+/** Autocomplete over the FAQ entries: plain substring matching, ranked, at most [OptionData.MAX_CHOICES]. */
 internal object FaqSearch {
-    const val MAX_CHOICES = 25
     private const val MAX_QUERY = 100
 
     /** Choices named by the question with the entry id as value; [product] null means every product. */
@@ -19,7 +19,7 @@ internal object FaqSearch {
                 .sortedWith(compareBy({ it.first }, { it.second.question.lowercase(Locale.ROOT) }))
                 .map { it.second }
         }
-        return ranked.take(MAX_CHOICES).map { Command.Choice(it.question, it.id) }
+        return ranked.take(OptionData.MAX_CHOICES).map { Command.Choice(it.question, it.id) }
     }
 
     private fun rank(entry: FaqEntry, needle: String): Int? {
