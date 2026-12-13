@@ -44,7 +44,7 @@ class JdaDirectMessages(
     internal companion object {
         /** Runs the Discord calls of one message within [timeout]; a call that never answers is a failure, not a hung caller. */
         suspend fun bounded(timeout: KotlinDuration, calls: suspend () -> Unit): DirectMessageResult =
-            if (withTimeoutOrNull(timeout) { calls() } == null) DirectMessageResult.Failed("Discord did not answer within $timeout") else DirectMessageResult.Sent
+            if (withTimeoutOrNull(timeout) { calls() } == null) DirectMessageResult.Failed("Discord did not answer within $timeout", timedOut = true) else DirectMessageResult.Sent
 
         fun map(failure: Throwable): DirectMessageResult = when {
             failure is ErrorResponseException && failure.errorResponse == ErrorResponse.CANNOT_SEND_TO_USER -> DirectMessageResult.Closed

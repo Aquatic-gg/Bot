@@ -52,6 +52,7 @@ class SubuserCommand(
         val name = code(product.name)
         return when (val result = service.invite(caller, product.id, invitee)) {
             is InviteResult.Invited -> "Invited <@$invitee> to share $name. They have ${SubuserService.INVITE_LIFETIME.toDays()} days to accept in their private messages."
+            is InviteResult.DeliveryUnconfirmed -> "Invited <@$invitee> to share $name, but Discord was slow to answer, so the message may arrive late. The invitation stays open for ${SubuserService.INVITE_LIFETIME.toDays()} days; remove it with `/subuser remove` to invite again."
             is InviteResult.Undeliverable -> "<@$invitee> does not accept private messages from this server, so the invitation could not be delivered and was cancelled."
             InviteResult.NotHolder -> NOT_HOLDER
             InviteResult.SelfInvite -> "You cannot invite yourself."

@@ -92,6 +92,20 @@ class SubuserServiceIT {
     }
 
     @Test
+    fun `an invitation whose message timed out stays open and can still be accepted, any other failure ends it`() {
+        val product = productWithSubusers()
+        val license = fixture.license(product, holder, null)
+        invitations.results[first] = DirectMessageResult.Failed("Discord did not answer within 10s", timedOut = true)
+        invitations.results[second] = DirectMessageResult.Failed("Discord answered UNKNOWN_USER (10013)")
+
+        val late = assertIs<InviteResult.DeliveryUnconfirmed>(invite(product, user = first))
+        assertIs<InviteResult.Undeliverable>(invite(product, user = second))
+
+        assertEquals(mapOf(first to "PENDING", second to "ENDED"), fixture.grantStatuses(license.id))
+        assertEquals(InvitationAnswer.Accepted("Crates"), accept(late.grantId, first))
+    }
+
+    @Test
     fun `only the invited member can answer, and an answered invitation is gone`() {
         val product = productWithSubusers()
         fixture.license(product, holder, null)

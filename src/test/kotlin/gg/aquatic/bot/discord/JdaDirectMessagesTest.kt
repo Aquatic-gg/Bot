@@ -10,6 +10,7 @@ import net.dv8tion.jda.api.requests.ErrorResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class JdaDirectMessagesTest {
     private fun discord(response: ErrorResponse): ErrorResponseException {
@@ -42,7 +43,7 @@ class JdaDirectMessagesTest {
     fun `calls that never answer end as Failed once the bound has passed`() = runTest {
         val result = JdaDirectMessages.bounded(GuildMemberRoles.TIMEOUT) { awaitCancellation() }
 
-        assertIs<DirectMessageResult.Failed>(result)
+        assertTrue(assertIs<DirectMessageResult.Failed>(result).timedOut)
         assertEquals(GuildMemberRoles.TIMEOUT.inWholeMilliseconds, testScheduler.currentTime)
     }
 

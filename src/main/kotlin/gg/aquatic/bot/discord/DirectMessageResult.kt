@@ -6,5 +6,6 @@ sealed interface DirectMessageResult {
 
     data object Closed : DirectMessageResult
 
-    data class Failed(val reason: String) : DirectMessageResult
+    /** [timedOut]: Discord did not answer in time, so the message may still arrive; otherwise it did not and will not. */
+    data class Failed(val reason: String, val timedOut: Boolean = false) : DirectMessageResult
 }

@@ -64,7 +64,7 @@ class SubuserService(
             DirectMessageResult.Closed -> undeliverable(stored)
             is DirectMessageResult.Failed -> {
                 logger.warn("An invitation to share access could not be delivered: {}", sent.reason)
-                undeliverable(stored)
+                if (sent.timedOut) InviteResult.DeliveryUnconfirmed(stored.grantId, stored.productName) else undeliverable(stored)
             }
         }
     }

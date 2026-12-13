@@ -5,6 +5,9 @@ sealed interface InviteResult {
     /** The invitation was stored and, as [SubuserService.invite] returns it, its message delivered. */
     data class Invited(val grantId: Long, val productName: String) : InviteResult
 
+    /** The invitation was stored and stays open, but Discord did not answer in time, so the message may still arrive. */
+    data class DeliveryUnconfirmed(val grantId: Long, val productName: String) : InviteResult
+
     /** The invitation was stored, but the member cannot be reached by private message, so it was ended. */
     data class Undeliverable(val productName: String) : InviteResult
 

@@ -86,6 +86,16 @@ class SubuserCommandTest {
     }
 
     @Test
+    fun `an invitation whose message may arrive late tells the holder it stays open`() = runTest {
+        invoking("add", options())
+        coEvery { service.invite(CALLER, PRODUCT_ID, OTHER) } returns InviteResult.DeliveryUnconfirmed(1L, "Crates")
+
+        command.execute(event)
+
+        assertTrue("may arrive late" in sent.captured && "stays open" in sent.captured, sent.captured)
+    }
+
+    @Test
     fun `an unknown product answers like a product the member does not hold`() = runTest {
         invoking("add", mapOf("user" to user(), "product" to text("nope")))
 
