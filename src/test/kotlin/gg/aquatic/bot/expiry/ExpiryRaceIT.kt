@@ -34,7 +34,7 @@ class ExpiryRaceIT {
         assertTrue(locked.await(10, TimeUnit.SECONDS))
 
         val sweep = async(Dispatchers.IO) { fixture.sweep().run() }
-        Thread.sleep(500)
+        fixture.awaitLockWait()
         release.countDown()
         renewal.await()
         sweep.await()

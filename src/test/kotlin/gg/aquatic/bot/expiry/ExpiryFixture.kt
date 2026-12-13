@@ -27,12 +27,16 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import java.sql.Connection
+import java.sql.DriverManager
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertIs
 
 /** A migrated database, a controllable clock and recorders for everything the sweep reaches outside the database. */
 internal class ExpiryFixture {
-    val database = PostgresTestDatabase.startedService()
+    private val config = PostgresTestDatabase.freshConfig()
+    val database = PostgresTestDatabase.startedService(config)
     val audited = AuditedTransactions(database)
     val clock = MutableClock()
     val dms = FakeDirectMessages()
@@ -43,6 +47,25 @@ internal class ExpiryFixture {
     val grants = SubuserGrantStore(clock)
     private val staff = Actor.Staff(111L)
     private val reason = checkNotNull(Reason.parse("because tests"))
+
+    /** Polls until some backend of this database is parked on a row lock another transaction holds, so the order is not left to timing. */
+    fun awaitLockWait(timeoutSeconds: Long = 30) {
+        DriverManager.getConnection(config.databaseUrl, config.databaseUser, config.databasePassword).use { observer ->
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+            while (!lockWaiting(observer)) {
+                check(System.nanoTime() < deadline) { "no transaction ever waited for a row lock" }
+                Thread.onSpinWait()
+            }
+        }
+    }
+
+    private fun lockWaiting(observer: Connection): Boolean =
+        observer.createStatement().use { statement ->
+            statement.executeQuery(
+                "SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid " +
+                    "WHERE NOT l.granted AND a.datname = current_database() AND a.pid <> pg_backend_pid()",
+            ).use { it.next() }
+        }
 
     /** A new sweep on the same database, as after a restart. */
     fun sweep() = LicenseExpirySweep(
