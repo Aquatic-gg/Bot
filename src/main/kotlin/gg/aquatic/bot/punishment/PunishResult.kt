@@ -18,4 +18,7 @@ sealed interface PunishResult {
 
     /** The punishment has already ended or its expiry has passed. */
     data object NotActive : PunishResult
+
+    /** Staff tried to pardon their own punishment; nothing was written. */
+    data object SelfPardon : PunishResult
 }

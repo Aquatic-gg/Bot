@@ -8,6 +8,9 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.license.AccessPolicyStore
+import gg.aquatic.bot.license.License
+import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.reconcile.AccessBlock
@@ -44,6 +47,8 @@ class PunishmentStore(
     private val audited: AuditedTransactions,
     private val cascade: PunishmentCascade,
     private val grants: SubuserGrantStore,
+    private val licenses: LicenseStore,
+    private val policies: AccessPolicyStore,
     private val clock: Clock,
 ) : AccessBlocks, Blacklist, BlacklistLookup {
     override fun all(): List<AccessBlock> {
@@ -97,6 +102,7 @@ class PunishmentStore(
             val punishment = lock(punishmentId)
             when {
                 punishment == null -> unchanged(scope, PunishResult.NotFound)
+                actor is Actor.Staff && actor.discordUserId == punishment.userId -> unchanged(scope, PunishResult.SelfPardon)
                 !punishment.activeAt(clock.instant()) -> unchanged(scope, PunishResult.NotActive)
                 else -> PunishResult.Pardoned(punishment, end(scope, punishment, PunishmentEndKind.PARDONED, PARDON))
             }
@@ -135,6 +141,7 @@ class PunishmentStore(
             val existing = openOf(request)
             if (existing != null) return unchanged(scope, PunishResult.AlreadyActive(existing))
         }
+        val stopped = if (request.type.withholdsAccess) newlyInactive(scope, request, now) else emptyList()
         val expiresAt = request.duration?.let { now.plus(it) }
         val id = PunishmentTable.insert {
             it[userDiscordId] = request.userId
@@ -171,6 +178,7 @@ class PunishmentStore(
             scope.afterCommit {
                 cascade.reconcile(request.userId, subusers)
                 cascade.tell(subusers, "Your shared access was paused: the license behind it is under a staff restriction.")
+                cascade.inactive(stopped)
             }
         }
         val punishment = Punishment(id, request.userId, request.type, request.productId, now, expiresAt, null, null)
@@ -196,6 +204,16 @@ class PunishmentStore(
         val subusers = cascade.subusersOf(scope.tx, punishment.userId, punishment.productId)
         scope.afterCommit { cascade.reconcile(punishment.userId, subusers) }
         return subusers.size
+    }
+
+    /** The licenses the new punishment reaches that grant now and that no active punishment withheld already. */
+    private fun newlyInactive(scope: AuditScope, request: PunishmentRequest, now: Instant): List<License> {
+        val withheld = PunishmentTable.selectAll()
+            .where { (PunishmentTable.userDiscordId eq request.userId) and PunishmentTable.type.inList(WITHHOLDING) and active(now) }
+            .map { it[PunishmentTable.productId] }
+        if (withheld.any { it == null }) return emptyList()
+        return licenses.readOf(scope.tx, request.userId, request.productId)
+            .filter { it.productId !in withheld && it.grants(now, policies.of(scope.tx, it.productId).grace) }
     }
 
     private fun target(scope: AuditScope, userId: Long) = AuditTarget(AuditTargetKind.USER, scope.subject(userId))

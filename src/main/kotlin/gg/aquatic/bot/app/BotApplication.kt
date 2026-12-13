@@ -81,12 +81,17 @@ class BotApplication(private val config: BotConfig) {
 
     private val directMessages = JdaDirectMessages({ discord.guild()?.jda })
 
+    // A policy's subuser-role change is passed on to the reconciler, which is built later: it is reached through a lambda.
+    private val accessPolicies = AccessPolicyStore { productId, oldRole -> roleReconciler.roleChanged(productId, oldRole) }
+
     // The store is the reconciler's access blocks and reconciles through it: the trigger reaches the reconciler through a lambda.
     private val punishments: PunishmentStore = PunishmentStore(
         database,
         AuditedTransactions(database),
-        PunishmentCascade({ roleReconciler.enqueue(it) }, directMessages),
+        PunishmentCascade({ roleReconciler.enqueue(it) }, directMessages, LicenseInactiveListener.None),
         subuserGrants,
+        LicenseStore(database),
+        accessPolicies,
         clock,
     )
 
@@ -102,12 +107,11 @@ class BotApplication(private val config: BotConfig) {
         config.customerRoleId,
         grants = subuserGrants,
         blocks = punishments,
+        policies = accessPolicies,
         now = clock::instant,
     )
 
     private val memberModeration = JdaMemberModeration { discord.guild() }
-
-    private val accessPolicies = AccessPolicyStore()
 
     private val licenseService = LicenseService(
         AuditedTransactions(database),

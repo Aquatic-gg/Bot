@@ -4,6 +4,7 @@ import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.expiry.ExpiryFixture
+import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.product.Marketplace
 import kotlinx.coroutines.runBlocking
@@ -20,8 +21,10 @@ class ChargebackHookIT {
     private val store = PunishmentStore(
         fixture.database,
         fixture.audited,
-        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms),
+        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms, LicenseInactiveListener { id, _, _ -> fixture.inactive += id }),
         fixture.grants,
+        fixture.licenses,
+        fixture.policies,
         fixture.clock,
     )
     private val hook = ChargebackHook(store)

@@ -4,6 +4,7 @@ import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.expiry.ExpiryFixture
+import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.reconcile.AccessBlock
 import gg.aquatic.bot.subuser.SubuserStatus
@@ -30,8 +31,10 @@ class PunishmentStoreIT {
     private val store = PunishmentStore(
         fixture.database,
         fixture.audited,
-        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms),
+        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms, LicenseInactiveListener { id, _, _ -> fixture.inactive += id }),
         fixture.grants,
+        fixture.licenses,
+        fixture.policies,
         clock,
     )
     private val sweep = PunishmentSweep(store)
@@ -72,6 +75,46 @@ class PunishmentStoreIT {
         runBlocking { sweep.run() }
         assertEquals(2, fixture.reconciled.size)
         assertTrue("punishment.lapse" in auditActions())
+    }
+
+    @Test
+    fun `a suspension or blacklist announces each granting license once, never one that was blocked or not granting already`() {
+        val crates = fixture.product("crates")
+        val menus = fixture.product("menus")
+        val first = fixture.license(crates, holder, null)
+        val second = fixture.license(menus, holder, null)
+        val expired = fixture.license(menus, holder, clock.instant().minusSeconds(60))
+
+        create(PunishmentType.LICENSE_SUSPEND, product = crates)
+
+        assertEquals(listOf(first.id), fixture.inactive.toList())
+
+        create(PunishmentType.BLACKLIST)
+
+        assertEquals(listOf(first.id, second.id), fixture.inactive.toList())
+        assertTrue(expired.id !in fixture.inactive)
+
+        create(PunishmentType.BLACKLIST, product = crates)
+        assertEquals(listOf(first.id, second.id), fixture.inactive.toList())
+    }
+
+    @Test
+    fun `staff cannot pardon their own punishment, another staff member can`() {
+        val created = assertIs<PunishResult.Created>(create(PunishmentType.BLACKLIST, user = staff.discordUserId))
+
+        assertEquals(PunishResult.SelfPardon, runBlocking { store.pardon(staff, reason, created.punishment.id) })
+        assertNull(endKind(created.punishment.id))
+        assertIs<PunishResult.Pardoned>(runBlocking { store.pardon(Actor.Staff(222L), reason, created.punishment.id) })
+    }
+
+    @Test
+    fun `warn and mute announce no license`() {
+        fixture.license(fixture.product(), holder, null)
+
+        create(PunishmentType.WARN)
+        create(PunishmentType.MUTE, duration = Duration.ofDays(1))
+
+        assertEquals(emptyList(), fixture.inactive.toList())
     }
 
     @Test
