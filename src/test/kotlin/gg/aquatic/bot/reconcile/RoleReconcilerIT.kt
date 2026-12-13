@@ -50,6 +50,7 @@ class RoleReconcilerIT {
 
     private fun reconciler(gateway: GuildRoleGateway, grants: SubuserGrants = SubuserGrants.None): RoleReconciler =
         RoleReconciler(database, store, gateway, CUSTOMER_ROLE, grants, limiter = RoleChangeLimiter(changes = 1_000))
+            .also { runBlocking { it.start() } }
 
     private suspend fun eventually(condition: () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(10) }
 

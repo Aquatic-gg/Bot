@@ -3,6 +3,7 @@ package gg.aquatic.bot.reconcile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -15,7 +16,7 @@ import org.slf4j.LoggerFactory
  * When [capacity] users are pending, further users are refused; the periodic full pass picks them up.
  */
 class ReconcileQueue(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val capacity: Int = 10_000,
     private val process: suspend (Long) -> Unit,
 ) {
@@ -23,7 +24,13 @@ class ReconcileQueue(
     private val lock = Mutex()
     private val pending = LinkedHashSet<Long>()
     private val signal = Channel<Unit>(Channel.CONFLATED)
-    private val worker: Job = scope.launch { work() }
+    private var worker: Job? = null
+
+    /** Starts the worker; users enqueued before it are handled as soon as it runs. Calling it again does nothing. */
+    @Synchronized
+    fun start() {
+        if (worker == null) worker = scope.launch { work() }
+    }
 
     /** Returns false when the queue is full and [userId] was not accepted. */
     suspend fun enqueue(userId: Long): Boolean {
@@ -36,9 +43,11 @@ class ReconcileQueue(
 
     suspend fun size(): Int = lock.withLock { pending.size }
 
-    fun stop() {
+    /** Cancels the worker and returns once it has finished, so no user is processed after this returns. */
+    suspend fun stop() {
         signal.close()
-        worker.cancel()
+        val running = synchronized(this) { worker }
+        running?.cancelAndJoin()
     }
 
     private suspend fun work() {

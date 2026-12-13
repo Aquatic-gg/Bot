@@ -42,6 +42,7 @@ class RoleReconciler(
 
     override suspend fun start() {
         if (customerRoleId == null) logger.info("CUSTOMER_ROLE_ID is not set: license holders get their product role only")
+        queue.start()
     }
 
     override suspend fun stop() {

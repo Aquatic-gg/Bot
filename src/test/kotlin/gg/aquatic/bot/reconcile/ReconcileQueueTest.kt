@@ -2,6 +2,7 @@ package gg.aquatic.bot.reconcile
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -24,6 +25,7 @@ class ReconcileQueueTest {
     fun `a user enqueued twice while pending is processed once, in arrival order`() = runTest {
         val seen = mutableListOf<Long>()
         val queue = ReconcileQueue(workerScope()) { seen += it }
+        queue.start()
         queue.enqueue(1)
         queue.enqueue(2)
         queue.enqueue(1)
@@ -41,6 +43,7 @@ class ReconcileQueueTest {
             seen += it
             if (seen.size == 1) queue.enqueue(it)
         }
+        queue.start()
         queue.enqueue(1)
         advanceUntilIdle()
         assertEquals(listOf(1L, 1L), seen)
@@ -53,6 +56,7 @@ class ReconcileQueueTest {
             if (it == 1L) error("boom")
             seen += it
         }
+        queue.start()
         queue.enqueue(1)
         queue.enqueue(2)
         advanceUntilIdle()
@@ -65,11 +69,50 @@ class ReconcileQueueTest {
     fun `a full queue refuses new users but still accepts a pending one`() = runTest {
         val seen = mutableListOf<Long>()
         val queue = ReconcileQueue(workerScope(), capacity = 2) { seen += it }
+        queue.start()
         assertTrue(queue.enqueue(1))
         assertTrue(queue.enqueue(2))
         assertFalse(queue.enqueue(3))
         assertTrue(queue.enqueue(2))
         advanceUntilIdle()
         assertEquals(listOf(1L, 2L), seen)
+    }
+
+    @Test
+    fun `users enqueued before the start are processed once it starts, none before`() = runTest {
+        val seen = mutableListOf<Long>()
+        val queue = ReconcileQueue(workerScope()) { seen += it }
+        queue.enqueue(1)
+        advanceUntilIdle()
+        assertEquals(emptyList(), seen)
+
+        queue.start()
+        advanceUntilIdle()
+
+        assertEquals(listOf(1L), seen)
+    }
+
+    @Test
+    fun `stop returns only after the item in flight has unwound, and nothing is processed after it`() = runTest {
+        val events = mutableListOf<String>()
+        val queue = ReconcileQueue(workerScope()) {
+            events += "start $it"
+            try {
+                awaitCancellation()
+            } finally {
+                events += "end $it"
+            }
+        }
+        queue.start()
+        queue.enqueue(1)
+        queue.enqueue(2)
+        advanceUntilIdle()
+
+        queue.stop()
+        events += "stopped"
+        queue.enqueue(3)
+        advanceUntilIdle()
+
+        assertEquals(listOf("start 1", "end 1", "stopped"), events)
     }
 }
