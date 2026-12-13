@@ -83,19 +83,31 @@ object ProductRules {
 
     /** [price] is a decimal with at most two places, 0 to 10000, such as `9.99`. */
     fun listing(marketplace: Marketplace, url: String, price: String, currency: String): Validation<ListingInput> {
-        val checkedUrl = url.trim()
-        httpsUrl(checkedUrl, "The listing URL", marketplace)?.let { return Validation.Invalid(it) }
-        val priceMinor = priceMinor(price.trim()).valueOr { return it }
-        val listingCurrency = ListingCurrency.entries.firstOrNull { it.name == currency.trim().uppercase() }
-            ?: return Validation.Invalid("The currency must be one of ${ListingCurrency.entries.joinToString(", ")}.")
+        val checkedUrl = listingUrl(marketplace, url).valueOr { return it }
+        val priceMinor = price(price).valueOr { return it }
+        val listingCurrency = currency(currency).valueOr { return it }
         return Validation.Valid(ListingInput(Listing(marketplace, checkedUrl, priceMinor, listingCurrency)))
     }
 
-    private fun priceMinor(raw: String): Validation<Int> {
+    fun listingUrl(marketplace: Marketplace, raw: String): Validation<String> {
+        val url = raw.trim()
+        return httpsUrl(url, "The listing URL", marketplace)?.let { Validation.Invalid(it) } ?: Validation.Valid(url)
+    }
+
+    /** Gives the price in minor units. */
+    fun price(raw: String): Validation<Int> {
+        val trimmed = raw.trim()
         val invalid = Validation.Invalid("The price must be a number from 0 to $MAX_PRICE with at most two decimals, such as 9.99.")
-        if (!PRICE.matches(raw)) return invalid
-        val price = BigDecimal(raw)
+        if (!PRICE.matches(trimmed)) return invalid
+        val price = BigDecimal(trimmed)
         return if (price > BigDecimal(MAX_PRICE)) invalid else Validation.Valid(price.movePointRight(2).toInt())
+    }
+
+    fun currency(raw: String): Validation<ListingCurrency> {
+        val currency = ListingCurrency.entries.firstOrNull { it.name == raw.trim().uppercase() }
+        return if (currency != null) Validation.Valid(currency) else {
+            Validation.Invalid("The currency must be one of ${ListingCurrency.entries.joinToString(", ")}.")
+        }
     }
 
     private fun <T> checked(change: Change<T>, check: (T) -> Validation<T>): Validation<Change<T>> = when (change) {
