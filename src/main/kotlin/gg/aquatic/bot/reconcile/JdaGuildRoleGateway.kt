@@ -3,10 +3,12 @@ package gg.aquatic.bot.reconcile
 import dev.minn.jda.ktx.coroutines.await
 import kotlinx.coroutines.CancellationException
 import net.dv8tion.jda.api.entities.Guild
+import net.dv8tion.jda.api.entities.Member
 import net.dv8tion.jda.api.entities.Role
 import net.dv8tion.jda.api.entities.UserSnowflake
 import net.dv8tion.jda.api.exceptions.ErrorResponseException
 import net.dv8tion.jda.api.requests.ErrorResponse
+import java.util.function.Predicate
 
 /**
  * [GuildRoleGateway] over JDA. Every request is awaited, never completed, so no thread blocks on Discord.
@@ -29,10 +31,8 @@ class JdaGuildRoleGateway(private val guild: () -> Guild?) : GuildRoleGateway {
     }
 
     override suspend fun membersWithAnyRole(roleIds: Set<Long>): Set<Long> {
-        val current = requireGuild()
-        val roles = roleIds.mapNotNull { current.getRoleById(it) }
-        if (roles.isEmpty()) return emptySet()
-        return current.findMembersWithRoles(roles).await().mapTo(mutableSetOf()) { it.idLong }
+        if (roleIds.isEmpty()) return emptySet()
+        return requireGuild().findMembers(holdsAny(roleIds)).await().mapTo(mutableSetOf()) { it.idLong }
     }
 
     private suspend fun change(roleId: Long, request: suspend (Guild, Role) -> Unit): RoleChangeResult {
@@ -49,4 +49,9 @@ class JdaGuildRoleGateway(private val guild: () -> Guild?) : GuildRoleGateway {
     }
 
     private fun requireGuild(): Guild = guild() ?: throw IllegalStateException("The bot is not connected to the guild")
+
+    internal companion object {
+        /** JDA's own role search returns members holding all the roles given, which is not what a managed-role sweep needs. */
+        fun holdsAny(roleIds: Set<Long>): Predicate<Member> = Predicate { member -> member.roles.any { it.idLong in roleIds } }
+    }
 }
