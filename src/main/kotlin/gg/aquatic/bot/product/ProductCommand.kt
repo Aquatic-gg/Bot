@@ -146,7 +146,8 @@ class ProductCommand(
     private fun optionProblem(event: SlashCommandInteractionEvent): String? {
         event.getOption(ROLE)?.asRole?.let { role ->
             val self = event.guild?.selfMember ?: return "This command only works in the server."
-            roles.problem(role, self)?.let { return it }
+            val invoker = event.member ?: return "This command only works in the server."
+            roles.problem(role, self, invoker)?.let { return it }
         }
         event.getOption(CATEGORY)?.asChannel?.let { channel ->
             if (channel.type != ChannelType.CATEGORY) return "The ticket category must be a category."

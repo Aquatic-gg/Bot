@@ -21,6 +21,7 @@ import net.dv8tion.jda.api.interactions.commands.OptionMapping
 import net.dv8tion.jda.api.requests.restaction.WebhookMessageCreateAction
 import net.dv8tion.jda.api.requests.restaction.interactions.ReplyCallbackAction
 import java.time.OffsetDateTime
+import java.util.EnumSet
 import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,13 +58,25 @@ class ProductCommandTest {
 
     private fun text(value: String) = mockk<OptionMapping> { every { asString } returns value }
 
-    private fun role(public: Boolean = false, managed: Boolean = false, id: Long = ROLE_ID, canInteract: Boolean = true): Role =
+    private fun role(
+        public: Boolean = false,
+        managed: Boolean = false,
+        id: Long = ROLE_ID,
+        canInteract: Boolean = true,
+        permissions: Set<Permission> = emptySet(),
+    ): Role =
         mockk<Role>().also {
             every { it.isPublicRole } returns public
             every { it.isManaged } returns managed
             every { it.idLong } returns id
+            every { it.permissions } returns EnumSet.noneOf(Permission::class.java).apply { addAll(permissions) }
             every { self.canInteract(it) } returns canInteract
         }
+
+    private fun invoker(manageRoles: Boolean = true, outranks: Boolean = true): Member = mockk<Member>().also {
+        every { it.hasPermission(Permission.MANAGE_ROLES) } returns manageRoles
+        every { it.canInteract(any<Role>()) } returns outranks
+    }
 
     private fun roleOption(role: Role) = mockk<OptionMapping> { every { asRole } returns role }
 
@@ -166,16 +179,33 @@ class ProductCommandTest {
     fun `the guard names why each role is refused`() {
         val guard = RoleGuard(protectedRoleIds = setOf(CUSTOMER_ID))
         val cases = listOf(
-            role(public = true) to "everyone",
-            role(managed = true) to "managed by an integration",
-            role(id = CUSTOMER_ID) to "reserved by the bot",
-            role(canInteract = false) to "cannot manage that role",
-            role() to null,
-        )
-        for ((candidate, expected) in cases) {
-            val problem = guard.problem(candidate, self)
+            Triple(role(public = true), invoker(), "everyone"),
+            Triple(role(managed = true), invoker(), "managed by an integration"),
+            Triple(role(id = CUSTOMER_ID), invoker(), "reserved by the bot"),
+            Triple(role(canInteract = false), invoker(), "cannot manage that role"),
+            Triple(role(), invoker(manageRoles = false), "Manage Roles"),
+            Triple(role(), invoker(outranks = false), "not below your highest role"),
+            Triple(role(), invoker(), null),
+            Triple(role(permissions = setOf(Permission.MESSAGE_SEND, Permission.VIEW_CHANNEL)), invoker(), null),
+        ) + DANGEROUS_PERMISSIONS.map { Triple(role(permissions = setOf(Permission.VIEW_CHANNEL, it)), invoker(), "administrator, management or moderation") }
+        for ((candidate, who, expected) in cases) {
+            val problem = guard.problem(candidate, self, who)
             if (expected == null) assertNull(problem) else assertTrue(problem?.contains(expected) == true, "$expected vs $problem")
         }
+    }
+
+    @Test
+    fun `a role tied by a member without Manage Roles stops the add before the service`() = runTest {
+        asStaffInvoking(
+            "add",
+            mapOf("slug" to text("my-plugin"), "name" to text("My Plugin"), "reason" to text("new"), "role" to roleOption(role())),
+        )
+        every { event.member } returns staff().also { every { it.hasPermission(Permission.MANAGE_ROLES) } returns false }
+
+        ProductCommand(service, catalog).execute(event)
+
+        assertTrue(sent.captured.contains("Manage Roles"))
+        coVerify(exactly = 0) { service.create(any(), any(), any()) }
     }
 
     @Test
@@ -192,5 +222,11 @@ class ProductCommandTest {
         const val STAFF_ID = 42L
         const val ROLE_ID = 1000L
         const val CUSTOMER_ID = 2000L
+        val DANGEROUS_PERMISSIONS = listOf(
+            Permission.ADMINISTRATOR, Permission.MANAGE_SERVER, Permission.MANAGE_ROLES, Permission.MANAGE_CHANNEL,
+            Permission.MANAGE_PERMISSIONS, Permission.MANAGE_WEBHOOKS, Permission.MANAGE_THREADS, Permission.MESSAGE_MANAGE,
+            Permission.NICKNAME_MANAGE, Permission.KICK_MEMBERS, Permission.BAN_MEMBERS, Permission.MODERATE_MEMBERS,
+            Permission.MESSAGE_MENTION_EVERYONE,
+        )
     }
 }
