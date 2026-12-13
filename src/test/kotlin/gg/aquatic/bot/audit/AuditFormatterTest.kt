@@ -56,6 +56,20 @@ class AuditFormatterTest {
     }
 
     @Test
+    fun `a long line cut in the middle of an emoji loses the emoji whole`() {
+        val text = AuditFormatter.format(AuditPage(listOf(entry(reason = "x".repeat(258) + "😀" + "tail")), older = 0))
+
+        assertTrue(text.endsWith("x…"), text.takeLast(5))
+        assertTrue(text.none { Character.isSurrogate(it) })
+    }
+
+    @Test
+    fun `the older count is never negative when a purge ran between the two reads`() {
+        assertEquals(0L, AuditPage.of(listOf(entry(), entry(id = 2)), total = 1).older)
+        assertEquals(3L, AuditPage.of(listOf(entry()), total = 4).older)
+    }
+
+    @Test
     fun `an empty page says so`() {
         assertEquals("No audit entries.", AuditFormatter.format(AuditPage(emptyList(), older = 0)))
     }

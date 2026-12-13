@@ -1,5 +1,6 @@
 package gg.aquatic.bot.audit
 
+import gg.aquatic.bot.text.LineCut
 import net.dv8tion.jda.api.utils.MarkdownSanitizer
 
 /** Renders a history page as one Discord message of at most [MAX_LENGTH] characters, dropping the oldest lines first. */
@@ -30,7 +31,7 @@ internal object AuditFormatter {
         val keys = if (changed.isEmpty()) "" else " (${changed.joinToString(", ")})"
         val reason = MarkdownSanitizer.escape(entry.reason.replace(Regex("\\s+"), " "))
         val text = "<t:${entry.occurredAt.toEpochSecond()}:f> ${actor(entry.actor)} ${entry.action.value}: $reason$keys"
-        return if (text.length <= MAX_LINE) text else text.take(MAX_LINE - 1) + "…"
+        return LineCut.cut(text, MAX_LINE)
     }
 
     private fun actor(actor: Actor?): String = when (actor) {

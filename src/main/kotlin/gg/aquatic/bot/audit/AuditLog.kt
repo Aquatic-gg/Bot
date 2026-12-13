@@ -52,7 +52,7 @@ class AuditLog(private val database: Database) {
             .map { row -> row.toEntry(row[staff[SubjectTable.discordUserId]]) }
             .reversed()
         val total = AuditTable.selectAll().where(where()).count()
-        return AuditPage(entries, total - entries.size)
+        return AuditPage.of(entries, total)
     }
 
     private fun ResultRow.toEntry(staffDiscordId: Long?) = AuditEntry(

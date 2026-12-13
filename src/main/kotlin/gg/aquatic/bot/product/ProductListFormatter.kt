@@ -1,5 +1,6 @@
 package gg.aquatic.bot.product
 
+import gg.aquatic.bot.text.LineCut
 import net.dv8tion.jda.api.utils.MarkdownSanitizer
 
 /** Renders the admin list as one Discord message of at most [MAX_LENGTH] characters; products that do not fit are counted. */
@@ -34,6 +35,6 @@ internal object ProductListFormatter {
             if (product.listings.isNotEmpty()) add(product.listings.joinToString(",") { it.marketplace.name.lowercase() })
         }
         val text = parts.joinToString(" | ")
-        return if (text.length <= MAX_LINE) text else text.take(MAX_LINE - 1) + "…"
+        return LineCut.cut(text, MAX_LINE)
     }
 }
