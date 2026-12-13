@@ -104,6 +104,25 @@ class ProductServiceIT {
     }
 
     @Test
+    fun `a role change is announced once after its commit, a refused or unrelated edit announces nothing`() = runBlocking {
+        val heard = mutableListOf<Pair<Long, Long?>>()
+        val listening = ProductService(audited, ProductRoleListener { id, old -> heard += id to old })
+        val crates = ok(listening.create(staff, reason, input("crates")))
+        ok(listening.create(staff, reason, input("tags", role = 9L).copy(name = "Aquatic Tags")))
+
+        ok(listening.update(staff, reason, "crates", assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(name = "Renamed")).value))
+        assertEquals(emptyList(), heard)
+
+        val taken = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(9L))).value
+        assertEquals(ProductResult.Rejected(ProductError.RoleTaken(9L)), listening.update(staff, reason, "crates", taken))
+        assertEquals(emptyList(), heard)
+
+        ok(listening.update(staff, reason, "crates", assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(5L))).value))
+        ok(listening.update(staff, reason, "crates", assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(null))).value))
+        assertEquals(listOf(crates.id to null, crates.id to 5L), heard)
+    }
+
+    @Test
     fun `an edit that changes nothing and a write to a missing product are refused without an entry`() = runBlocking {
         val created = ok(service.create(staff, reason, input("crates")))
 

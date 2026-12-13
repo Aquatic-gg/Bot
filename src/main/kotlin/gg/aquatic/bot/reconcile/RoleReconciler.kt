@@ -5,10 +5,14 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductQueries
+import gg.aquatic.bot.product.ProductRoleListener
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.time.Instant
 
@@ -29,17 +33,19 @@ class RoleReconciler(
     private val limiter: RoleChangeLimiter = RoleChangeLimiter(),
     private val now: () -> Instant = Instant::now,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-) : Service, ReconcileTrigger {
+) : Service, ReconcileTrigger, ProductRoleListener {
     override val name: String = "role-reconciler"
 
     private val logger = LoggerFactory.getLogger(RoleReconciler::class.java)
     private val queue = ReconcileQueue(scope) { reconcile(it) }
+    private val roleChanges = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
 
     override suspend fun start() {
         if (customerRoleId == null) logger.info("CUSTOMER_ROLE_ID is not set: license holders get their product role only")
     }
 
     override suspend fun stop() {
+        roleChanges.cancel()
         queue.stop()
     }
 
@@ -65,9 +71,36 @@ class RoleReconciler(
         logger.info("Full role pass queued {} member(s)", users.size)
     }
 
+    /**
+     * The old role is no longer managed, so no pass would ever take it back: remove it from everyone who holds it
+     * (unless another product has taken it over), then queue the product's license holders for the new role.
+     * Runs in the background so the command that changed the role is not held up by Discord's pacing.
+     */
+    override suspend fun roleChanged(productId: Long, oldRoleId: Long?) {
+        roleChanges.launch {
+            try {
+                moveRole(productId, oldRoleId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                logger.error("Could not move the role of product {} off role {}, the next full pass queues its license holders", productId, oldRoleId, failure)
+            }
+        }
+    }
+
+    private suspend fun moveRole(productId: Long, oldRoleId: Long?) {
+        val state = loadState()
+        if (oldRoleId != null && oldRoleId !in DesiredRoles.managed(state, customerRoleId)) {
+            for (userId in gateway.membersWithAnyRole(setOf(oldRoleId))) {
+                apply(userId, oldRoleId, "remove") { gateway.remove(userId, oldRoleId, REASON) }
+            }
+        }
+        state.usersOf(productId).forEach { queue.enqueue(it) }
+    }
+
     /** Reconciles one member now; the queue calls it, tests may too. */
     suspend fun reconcile(userId: Long) {
-        val state = loadState()
+        val state = loadState(userId)
         val managed = DesiredRoles.managed(state, customerRoleId)
         val current = gateway.rolesOf(userId)
         if (current == null) {
@@ -99,8 +132,15 @@ class RoleReconciler(
         return true
     }
 
-    private suspend fun loadState(): RoleState = database.transaction {
-        RoleState(ProductQueries.roleIds(this), licenses.all(this), grants.all(), blocks.all())
+    /** With [userId] only that member's own and shared licenses are read; without it, all of them. */
+    private suspend fun loadState(userId: Long? = null): RoleState = database.transaction {
+        val shared = grants.all()
+        val relevant = if (userId == null) {
+            licenses.all(this)
+        } else {
+            licenses.relevantTo(this, userId, shared.filter { it.userId == userId }.map { it.licenseId })
+        }
+        RoleState(ProductQueries.roleIds(this), relevant, shared, blocks.all())
     }
 
     private companion object {

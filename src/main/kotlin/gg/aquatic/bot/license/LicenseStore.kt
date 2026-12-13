@@ -11,6 +11,7 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.statements.UpdateStatement
@@ -90,6 +91,13 @@ class LicenseStore(
     /** Every license whatever its status, read inside the caller's transaction so the reconciler sees one consistent state. */
     fun all(tx: JdbcTransaction): List<License> = tx.run {
         LicenseTable.selectAll().orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    /** The licenses [userId] holds and those in [sharedLicenseIds], whatever their status; the rest are not read. */
+    fun relevantTo(tx: JdbcTransaction, userId: Long, sharedLicenseIds: Collection<Long>): List<License> = tx.run {
+        LicenseTable.selectAll()
+            .where { (LicenseTable.holderDiscordId eq userId) or (LicenseTable.id inList sharedLicenseIds) }
+            .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
     }
 
     /** Every license that gives its holder a product at [now], for the reconciler. */

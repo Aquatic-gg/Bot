@@ -24,9 +24,13 @@ import org.postgresql.util.PSQLException
 
 /**
  * Every product write: it locks the product row, changes it and records who did what and why in the same transaction.
- * Input must come from [ProductRules]. A refused write changes and audits nothing.
+ * Input must come from [ProductRules]. A refused write changes and audits nothing. A changed role is passed to
+ * [roleListener] once the write has committed.
  */
-class ProductService(private val audited: AuditedTransactions) {
+class ProductService(
+    private val audited: AuditedTransactions,
+    private val roleListener: ProductRoleListener = ProductRoleListener.None,
+) {
     suspend fun create(actor: Actor, reason: Reason, input: ProductInput): ProductResult<Product> =
         write(actor, reason) { scope ->
             val id = guarded(input.slug, input.discordRoleId) {
@@ -68,6 +72,10 @@ class ProductService(private val audited: AuditedTransactions) {
                 }
             }
             scope.record(UPDATE, target(id), Snapshot(before.filterKeys { it in changed }), Snapshot(changed))
+            if ("role" in changed) {
+                val oldRole = before["role"]?.toLong()
+                scope.afterCommit { roleListener.roleChanged(id, oldRole) }
+            }
             ProductQueries.load(this, ProductTable.id eq id).single()
         }
 

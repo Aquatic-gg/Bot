@@ -8,8 +8,10 @@ import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.PostgresTestDatabase
+import gg.aquatic.bot.product.Change
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductInput
+import gg.aquatic.bot.product.ProductPatch
 import gg.aquatic.bot.product.ProductResult
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.ProductService
@@ -28,6 +30,7 @@ class RoleReconcilerIT {
     private val database = PostgresTestDatabase.startedService()
     private val audited = AuditedTransactions(database)
     private val store = LicenseStore(database)
+    private var service = ProductService(audited)
     private val staff = Actor.Staff(111L)
     private val reason = checkNotNull(Reason.parse("because tests"))
 
@@ -165,7 +168,60 @@ class RoleReconcilerIT {
         reconciler.stop()
     }
 
+    private fun changeRole(slug: String, role: Long?) = runBlocking {
+        val patch = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(role))).value
+        assertIs<ProductResult.Ok<Product>>(service.update(staff, reason, slug, patch))
+    }
+
+    @Test
+    fun `a changed product role is taken from every holder and the new one given to the license holders without a full pass`() = runBlocking {
+        license(crates, 1L)
+        license(crates, 2L, LicenseStatus.REVOKED)
+        val gateway = FakeGuildRoleGateway(
+            mapOf(1L to setOf(CRATES_ROLE, CUSTOMER_ROLE), 2L to setOf(CRATES_ROLE, UNMANAGED), 3L to setOf(CRATES_ROLE), 4L to setOf(TAGS_ROLE)),
+        )
+        val reconciler = reconciler(gateway)
+        service = ProductService(audited, reconciler)
+
+        changeRole("crates", NEW_ROLE)
+        eventually {
+            gateway.members.getValue(1L) == setOf(NEW_ROLE, CUSTOMER_ROLE) && gateway.members.getValue(2L) == setOf(UNMANAGED) &&
+                gateway.members.getValue(3L).isEmpty()
+        }
+
+        assertEquals(setOf(TAGS_ROLE), gateway.members.getValue(4L))
+        reconciler.stop()
+    }
+
+    @Test
+    fun `a cleared product role is taken from every holder, the customer role stays with the license`() = runBlocking {
+        license(crates, 1L)
+        val gateway = FakeGuildRoleGateway(mapOf(1L to setOf(CRATES_ROLE, CUSTOMER_ROLE), 3L to setOf(CRATES_ROLE)))
+        val reconciler = reconciler(gateway)
+        service = ProductService(audited, reconciler)
+
+        changeRole("crates", null)
+        eventually { gateway.members.getValue(1L) == setOf(CUSTOMER_ROLE) && gateway.members.getValue(3L).isEmpty() }
+
+        reconciler.stop()
+    }
+
+    @Test
+    fun `reconciling a member reads only their own and shared licenses and still grants a shared one`() = runBlocking {
+        val shared = license(crates, 1L)
+        repeat(20) { license(tags, 100L + it) }
+        val gateway = FakeGuildRoleGateway(mapOf(9L to emptySet(), 100L to emptySet()))
+        val reconciler = reconciler(gateway, SubuserGrants { listOf(SubuserGrant(shared.id, 9L)) })
+
+        reconciler.reconcile(9L)
+        reconciler.reconcile(100L)
+
+        assertEquals(setOf(CRATES_ROLE, CUSTOMER_ROLE), gateway.members.getValue(9L))
+        assertEquals(setOf(TAGS_ROLE, CUSTOMER_ROLE), gateway.members.getValue(100L))
+    }
+
     private companion object {
+        const val NEW_ROLE = 300L
         const val CRATES_ROLE = 100L
         const val TAGS_ROLE = 200L
         const val CUSTOMER_ROLE = 900L

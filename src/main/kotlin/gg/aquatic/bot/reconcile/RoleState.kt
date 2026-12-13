@@ -22,6 +22,12 @@ class RoleState(
     /** Users who hold a license or share one, whatever its status. */
     val involvedUsers: Set<Long> = ownLicenses.keys + sharedLicenses.keys
 
+    /** Holders of a license of [productId] and the users it is shared with, whatever its status. */
+    fun usersOf(productId: Long): Set<Long> = buildSet {
+        licenses.filter { it.productId == productId }.mapTo(this) { it.holderDiscordId }
+        sharedLicenses.forEach { (userId, shared) -> if (shared.any { it.productId == productId }) add(userId) }
+    }
+
     internal fun licensesOf(userId: Long): List<Pair<License, Boolean>> =
         ownLicenses[userId].orEmpty().map { it to true } + sharedLicenses[userId].orEmpty().map { it to false }
 

@@ -143,4 +143,19 @@ class LicenseStoreIT {
         assertTrue(store.licensesOf(holder).all { it.grants(now) })
         assertEquals(emptyList(), store.licensesOf(555L))
     }
+
+    @Test
+    fun `relevantTo reads the user's own and the shared licenses and no one else's`() = runBlocking {
+        val crates = product("crates")
+        val own = audited.write(staff, reason) { store.create(it, crates, holder, LicenseSource.MANUAL) }
+        val shared = audited.write(staff, reason) { store.create(it, crates, 7L, LicenseSource.MANUAL) }
+        audited.write(staff, reason) { store.create(it, crates, 8L, LicenseSource.MANUAL) }
+        audited.write(staff, reason) { store.setStatus(it, own.id, LicenseStatus.REVOKED) }
+
+        val read = database.transaction { store.relevantTo(this, holder, listOf(shared.id)) }
+        val ownOnly = database.transaction { store.relevantTo(this, holder, emptyList()) }
+
+        assertEquals(listOf(own.id, shared.id), read.map { it.id })
+        assertEquals(listOf(own.id), ownOnly.map { it.id })
+    }
 }

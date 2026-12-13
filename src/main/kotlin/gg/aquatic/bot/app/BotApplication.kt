@@ -55,19 +55,26 @@ class BotApplication(private val config: BotConfig) {
 
     private val productCatalog = ProductCatalog(database)
 
-    private val commands: CommandRegistry = CommandRegistry().apply {
-        register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
-        register(AuditCommand(AuditLog(database), productCatalog))
-        register(ProductCommand(ProductService(AuditedTransactions(database)), productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
-    }
-
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
+    // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
     private val roleReconciler = RoleReconciler(
         database,
         LicenseStore(database),
         JdaGuildRoleGateway { discord.guild() },
         config.customerRoleId,
     )
+
+    private val commands: CommandRegistry = CommandRegistry().apply {
+        register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
+        register(AuditCommand(AuditLog(database), productCatalog))
+        register(
+            ProductCommand(
+                ProductService(AuditedTransactions(database), roleReconciler),
+                productCatalog,
+                RoleGuard(setOfNotNull(config.customerRoleId)),
+            ),
+        )
+    }
     private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
 
     private val jobs: List<ScheduledJob> = listOfNotNull(
