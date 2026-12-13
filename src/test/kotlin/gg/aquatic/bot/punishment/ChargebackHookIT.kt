@@ -7,6 +7,9 @@ import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.product.Marketplace
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -14,6 +17,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 @Tag("integration")
 class ChargebackHookIT {
@@ -74,5 +78,78 @@ class ChargebackHookIT {
         runBlocking { store.create(staff, reason, PunishmentRequest(holder, PunishmentType.BLACKLIST, payment = payment)) }
 
         assertEquals(VerificationVerdict.BlacklistedPayment, runBlocking { guard.check(holder + 1, payment) })
+    }
+
+    @Test
+    fun `a payment named by two blacklists stays blocked until both are pardoned`() {
+        val staff = Actor.Staff(111L)
+        val reason = checkNotNull(Reason.parse("shared account"))
+        val first = assertIs<PunishResult.Created>(runBlocking { store.create(staff, reason, PunishmentRequest(holder, PunishmentType.BLACKLIST, payment = payment)) })
+        val second = assertIs<PunishResult.Created>(runBlocking { store.create(staff, reason, PunishmentRequest(holder + 1, PunishmentType.BLACKLIST, payment = payment)) })
+
+        runBlocking { store.pardon(staff, reason, first.punishment.id) }
+        assertEquals(VerificationVerdict.BlacklistedPayment, runBlocking { guard.check(holder + 5, payment) })
+
+        runBlocking { store.pardon(staff, reason, second.punishment.id) }
+        assertEquals(VerificationVerdict.Allowed, runBlocking { guard.check(holder + 5, payment) })
+    }
+
+    @Test
+    fun `a chargeback for an already blacklisted member still blacklists the new payment`() {
+        val staff = Actor.Staff(111L)
+        val reason = checkNotNull(Reason.parse("abuse"))
+        val existing = assertIs<PunishResult.Created>(runBlocking { store.create(staff, reason, PunishmentRequest(holder, PunishmentType.BLACKLIST)) }).punishment.id
+
+        assertEquals(PunishResult.AlreadyActive(existing), runBlocking { hook.chargeback(payment, holder) })
+
+        assertEquals(1, punishments())
+        assertEquals(VerificationVerdict.BlacklistedPayment, runBlocking { guard.check(holder + 5, payment) })
+        assertEquals(PunishResult.PaymentKnown, runBlocking { hook.chargeback(payment, holder) })
+        runBlocking { store.pardon(staff, reason, existing) }
+        assertEquals(VerificationVerdict.Allowed, runBlocking { guard.check(holder + 5, payment) })
+    }
+
+    @Test
+    fun `the audit rows hold no payment reference`() {
+        val staff = Actor.Staff(111L)
+        val reason = checkNotNull(Reason.parse("abuse"))
+        runBlocking { hook.chargeback(payment, holder) }
+        runBlocking { store.create(staff, reason, PunishmentRequest(holder + 1, PunishmentType.BLACKLIST)) }
+        runBlocking { hook.chargeback(PaymentRef(Marketplace.POLYMART, "pay-2"), holder + 1) }
+
+        val states = runBlocking {
+            fixture.database.transaction {
+                AuditTable.selectAll().map { listOf(it[AuditTable.beforeState], it[AuditTable.afterState]).joinToString(" ") }
+            }
+        }
+        assertTrue(states.isNotEmpty())
+        assertTrue(states.none { "pay-1" in it || "pay-2" in it }, states.toString())
+    }
+
+    @Test
+    fun `concurrent chargebacks for one payment write one punishment and never fail`() {
+        repeat(5) { round ->
+            val reported = PaymentRef(Marketplace.BUILTBYBIT, "race-$round")
+            val results = runBlocking {
+                List(4) { index -> async(Dispatchers.IO) { hook.chargeback(reported, holder + 100L * round + index) } }.awaitAll()
+            }
+
+            assertEquals(1, results.count { it is PunishResult.Created }, results.toString())
+            assertEquals(3, results.count { it == PunishResult.PaymentKnown }, results.toString())
+        }
+        assertEquals(5, punishments())
+    }
+
+    @Test
+    fun `concurrent punishments of one member and type write one row`() {
+        val staff = Actor.Staff(111L)
+        val reason = checkNotNull(Reason.parse("abuse"))
+        val results = runBlocking {
+            List(4) { async(Dispatchers.IO) { store.create(staff, reason, PunishmentRequest(holder, PunishmentType.BLACKLIST)) } }.awaitAll()
+        }
+
+        assertEquals(1, results.count { it is PunishResult.Created }, results.toString())
+        assertEquals(3, results.count { it is PunishResult.AlreadyActive }, results.toString())
+        assertEquals(1, punishments())
     }
 }

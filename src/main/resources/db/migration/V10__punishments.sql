@@ -18,10 +18,11 @@ CREATE TABLE punishments (
 CREATE INDEX punishments_open_user ON punishments (user_discord_id) WHERE ended_at IS NULL;
 CREATE INDEX punishments_open_expiry ON punishments (expires_at) WHERE ended_at IS NULL AND expires_at IS NOT NULL;
 
--- A payment a blacklist covers, so the same payment cannot verify again under another account. The rows go with the punishment.
+-- A payment a blacklist covers, so the same payment cannot verify again under another account. The rows go with the
+-- punishment; several punishments may name one payment, so one pardon frees only its own rows.
 CREATE TABLE blacklisted_payments (
     marketplace   VARCHAR(16) NOT NULL,
     payment_ref   VARCHAR(64) NOT NULL,
     punishment_id BIGINT      NOT NULL CONSTRAINT fk_blacklisted_payments_punishment_id__id REFERENCES punishments (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT pk_blacklisted_payments PRIMARY KEY (marketplace, payment_ref)
+    CONSTRAINT pk_blacklisted_payments PRIMARY KEY (marketplace, payment_ref, punishment_id)
 );

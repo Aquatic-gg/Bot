@@ -18,6 +18,7 @@ import gg.aquatic.bot.reconcile.AccessBlocks
 import gg.aquatic.bot.subuser.SubuserGrantStore
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
@@ -27,6 +28,7 @@ import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Clock
@@ -136,10 +138,17 @@ class PunishmentStore(
         if (request.productId != null && ProductTable.selectAll().where { ProductTable.id eq request.productId }.empty()) {
             return unchanged(scope, PunishResult.UnknownProduct)
         }
+        serialise(scope, "punishment_user:${request.userId}")
+        if (payment != null) serialise(scope, "punishment_payment:${payment.marketplace.name}:${payment.reference}")
         if (newPaymentOnly && payment != null && paymentKnown(payment)) return unchanged(scope, PunishResult.PaymentKnown)
         if (request.type != PunishmentType.WARN) {
             val existing = openOf(request)
-            if (existing != null) return unchanged(scope, PunishResult.AlreadyActive(existing))
+            if (existing != null) {
+                if (payment == null) return unchanged(scope, PunishResult.AlreadyActive(existing))
+                blacklistPayment(payment, existing)
+                scope.record(PAYMENT, target(scope, request.userId), null, Snapshot(mapOf("id" to existing.toString(), "payments" to "1")), affected = request.userId)
+                return PunishResult.AlreadyActive(existing)
+            }
         }
         val stopped = if (request.type.withholdsAccess) newlyInactive(scope, request, now) else emptyList()
         val expiresAt = request.duration?.let { now.plus(it) }
@@ -150,13 +159,7 @@ class PunishmentStore(
             it[createdAt] = now.atOffset(ZoneOffset.UTC)
             it[PunishmentTable.expiresAt] = expiresAt?.atOffset(ZoneOffset.UTC)
         }[PunishmentTable.id]
-        if (payment != null && !paymentKnown(payment)) {
-            BlacklistedPaymentTable.insert {
-                it[marketplace] = payment.marketplace.name
-                it[paymentRef] = payment.reference
-                it[punishmentId] = id
-            }
-        }
+        if (payment != null) blacklistPayment(payment, id)
         if (request.type == PunishmentType.BLACKLIST) grants.declinePending(scope, request.userId)
         scope.record(
             CREATE,
@@ -168,7 +171,7 @@ class PunishmentStore(
                     "type" to request.type.name,
                     "product_id" to request.productId?.toString(),
                     "expires_at" to expiresAt?.toString(),
-                    "payment" to payment?.let { "${it.marketplace.name}:${it.reference}" },
+                    "payments" to (if (payment != null) "1" else "0"),
                 ),
             ),
             affected = request.userId,
@@ -229,6 +232,19 @@ class PunishmentStore(
             ?.get(PunishmentTable.id)
     }
 
+    private fun blacklistPayment(payment: PaymentRef, punishmentId: Long) {
+        BlacklistedPaymentTable.insertIgnore {
+            it[marketplace] = payment.marketplace.name
+            it[paymentRef] = payment.reference
+            it[BlacklistedPaymentTable.punishmentId] = punishmentId
+        }
+    }
+
+    /** Serialises the writers of one [key] until the transaction ends; the user lock is always taken before the payment lock. */
+    private fun serialise(scope: AuditScope, key: String) {
+        scope.tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(160) to key)) { it.next() }
+    }
+
     private fun paymentKnown(payment: PaymentRef): Boolean =
         BlacklistedPaymentTable.selectAll()
             .where { (BlacklistedPaymentTable.marketplace eq payment.marketplace.name) and (BlacklistedPaymentTable.paymentRef eq payment.reference) }
@@ -255,7 +271,8 @@ class PunishmentStore(
 
     private companion object {
         val CREATE = AuditAction("punishment.create")
-        val PARDON = AuditAction("punishment.pardon")
+        val PAYMENT = AuditAction("punishment.payment")
+        val PARDON =AuditAction("punishment.pardon")
         val LAPSE = AuditAction("punishment.lapse")
         val SWEEP_ACTOR = Actor.System("punishment-sweep")
         val LAPSE_REASON = checkNotNull(Reason.parse("punishment expired"))

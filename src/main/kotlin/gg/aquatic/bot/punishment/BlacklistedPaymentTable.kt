@@ -7,5 +7,5 @@ internal object BlacklistedPaymentTable : Table("blacklisted_payments") {
     val paymentRef = varchar("payment_ref", 64)
     val punishmentId = long("punishment_id").references(PunishmentTable.id)
 
-    override val primaryKey = PrimaryKey(marketplace, paymentRef)
+    override val primaryKey = PrimaryKey(marketplace, paymentRef, punishmentId)
 }
