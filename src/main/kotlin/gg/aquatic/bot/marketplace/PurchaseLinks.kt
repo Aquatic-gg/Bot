@@ -59,6 +59,11 @@ class PurchaseLinks(private val database: Database) {
         MarketplacePurchaseTable.selectAll().where { MarketplacePurchaseTable.id eq id }.forUpdate().singleOrNull()?.toRecord()
     }
 
+    /** The purchase of [payment] locked until the transaction ends, or null when none is stored. */
+    fun lockByPayment(scope: AuditScope, payment: PaymentRef): PurchaseRecord? = scope.tx.run {
+        MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.forUpdate().singleOrNull()?.toRecord()
+    }
+
     /** At most [limit] active purchases of [marketplace] with an id above [afterId], in id order, read without locking. */
     suspend fun batchAfter(marketplace: Marketplace, afterId: Long, limit: Int): List<PurchaseRecord> = database.transaction {
         MarketplacePurchaseTable.selectAll()

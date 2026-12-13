@@ -1,0 +1,119 @@
+package gg.aquatic.bot.marketplace
+
+import gg.aquatic.bot.expiry.ExpiryFixture
+import gg.aquatic.bot.license.LicenseInactiveListener
+import gg.aquatic.bot.license.LicenseSource
+import gg.aquatic.bot.license.LicenseStatus
+import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.product.Marketplace
+import gg.aquatic.bot.punishment.ChargebackHook
+import gg.aquatic.bot.punishment.PaymentRef
+import gg.aquatic.bot.punishment.PunishmentCascade
+import gg.aquatic.bot.punishment.PunishmentStore
+import gg.aquatic.bot.punishment.VerificationGuard
+import gg.aquatic.bot.punishment.VerificationVerdict
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Tag
+import java.time.Duration
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+@Tag("integration")
+class PurchaseLinkerIT {
+    private val fixture = ExpiryFixture()
+    private val store = PunishmentStore(
+        fixture.database,
+        fixture.audited,
+        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms, LicenseInactiveListener { id, _, _ -> fixture.inactive += id }),
+        fixture.grants,
+        fixture.licenses,
+        fixture.policies,
+        fixture.clock,
+    )
+    private val links = PurchaseLinks(fixture.database)
+    private val linker = PurchaseLinker(fixture.audited, VerificationGuard(store), fixture.licenses, links, fixture.clock)
+    private val product = fixture.product()
+    private val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
+    private val end = fixture.clock.instant().plus(Duration.ofDays(30))
+
+    private fun purchase(state: PurchaseState = PurchaseState.Active(end), payment: PaymentRef = this.payment) =
+        MarketplacePurchase(payment, "7", product, (state as? PurchaseState.Active)?.expiresAt, state)
+
+    private fun link(holder: Long, purchase: MarketplacePurchase = purchase()) = runBlocking { linker.link(holder, purchase) }
+
+    private fun licensesOf(holder: Long) = runBlocking { fixture.licenses.licensesOf(holder) }
+
+    @Test
+    fun `a purchase gives its buyer a license of the marketplace with the purchase's expiry, tracked as active`() {
+        val linked = assertIs<LinkResult.Linked>(link(1L))
+
+        assertEquals(LicenseSource.BUILTBYBIT, linked.license.source)
+        assertEquals(end, linked.license.expiresAt)
+        assertEquals(LicenseStatus.ACTIVE, linked.license.status)
+        val row = checkNotNull(runBlocking { links.find(payment) })
+        assertEquals(linked.license.id, row.licenseId)
+        assertEquals(PurchaseLinkStatus.ACTIVE, row.status)
+        assertEquals(end, row.lastExpiresAt)
+    }
+
+    @Test
+    fun `a permanent purchase gives a license without an expiry`() {
+        val linked = assertIs<LinkResult.Linked>(link(1L, purchase(PurchaseState.Active(null))))
+
+        assertEquals(null, linked.license.expiresAt)
+    }
+
+    @Test
+    fun `a second member claiming the payment is refused and the first keeps the license`() {
+        val first = assertIs<LinkResult.Linked>(link(1L))
+
+        assertEquals(LinkResult.AlreadyClaimed, link(2L))
+        assertEquals(emptyList(), licensesOf(2L))
+        assertEquals(listOf(first.license), licensesOf(1L))
+    }
+
+    @Test
+    fun `the same member claiming again gets the same license and no second one`() {
+        val first = assertIs<LinkResult.Linked>(link(1L))
+
+        assertEquals(LinkResult.AlreadyLinked(first.license), link(1L))
+        assertEquals(1, licensesOf(1L).size)
+    }
+
+    @Test
+    fun `two members claiming at once cannot both win`() {
+        val results = runBlocking {
+            listOf(1L, 2L).map { holder -> async(Dispatchers.Default) { linker.link(holder, purchase()) } }.awaitAll()
+        }
+
+        assertEquals(1, results.count { it is LinkResult.Linked })
+        assertEquals(1, results.count { it == LinkResult.AlreadyClaimed })
+        assertEquals(1, licensesOf(1L).size + licensesOf(2L).size)
+    }
+
+    @Test
+    fun `a blacklisted payment or member is refused and nothing is written`() {
+        runBlocking { ChargebackHook(store).chargeback(payment, 9L) }
+
+        assertEquals(LinkResult.Blacklisted(VerificationVerdict.BlacklistedPayment), link(1L))
+        assertEquals(LinkResult.Blacklisted(VerificationVerdict.BlacklistedUser), link(9L, purchase(payment = PaymentRef(Marketplace.BUILTBYBIT, "43-7"))))
+        assertEquals(emptyList(), licensesOf(1L))
+        assertEquals(emptyList(), licensesOf(9L))
+        assertEquals(null, runBlocking { links.find(payment) })
+    }
+
+    @Test
+    fun `a temporary purchase already over and a purchase the marketplace no longer reports give nothing`() {
+        val over = purchase(PurchaseState.Active(fixture.clock.instant()))
+
+        assertEquals(LinkResult.Expired, link(1L, over))
+        assertEquals(LinkResult.NotActive, link(1L, purchase(PurchaseState.Absent)))
+        assertEquals(LinkResult.NotActive, link(1L, purchase(PurchaseState.Ended(EndedKind.REFUNDED))))
+        assertEquals(emptyList(), licensesOf(1L))
+        assertEquals(null, runBlocking { links.find(payment) })
+    }
+}
