@@ -2,6 +2,9 @@ package gg.aquatic.bot.license
 
 import gg.aquatic.bot.product.ProductTable
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
 import org.jetbrains.exposed.v1.javatime.timestampWithTimeZone
 
@@ -21,5 +24,6 @@ internal object LicenseTable : Table("licenses") {
     init {
         index("licenses_holder", false, holderDiscordId)
         index("licenses_product", false, productId)
+        index("licenses_expiry", false, expiresAt, filterCondition = { (status eq LicenseStatus.ACTIVE.name) and expiresAt.isNotNull() })
     }
 }
