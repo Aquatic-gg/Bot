@@ -1,4 +1,4 @@
-package gg.aquatic.bot.api.write
+package gg.aquatic.bot.api.service
 
 import java.time.Clock
 import java.time.Duration

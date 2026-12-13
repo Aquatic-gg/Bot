@@ -3,11 +3,8 @@ package gg.aquatic.bot.app
 import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.OpenApiRoutes
 import gg.aquatic.bot.api.hook.KtorHookTransport
-import gg.aquatic.bot.api.service.StaffPermissionRoutes
-import gg.aquatic.bot.api.write.AdminProductRoutes
-import gg.aquatic.bot.api.write.RejectionAudit
-import gg.aquatic.bot.api.write.ReplayGuard
-import gg.aquatic.bot.api.write.RequestSignature
+import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.service.ServiceRoutes
 import gg.aquatic.bot.api.hook.RebuildHook
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
@@ -233,29 +230,14 @@ class BotApplication(private val config: BotConfig) {
 
     // The signed API needs the service keys and the staff mapping, not the panel.
     private val serviceRoutes: List<HttpRoutes> = config.api.serviceKeys?.let { keys ->
-        val clock = Clock.systemUTC()
-        val signature = RequestSignature(keys, clock)
-        val replay = ReplayGuard(clock)
-        val permissions = RolePermissions(checkNotNull(config.staff).rolePermissions)
-        val audit = checkNotNull(rejectionAudit)
-        listOf(
-            AdminProductRoutes(
-                signature,
-                replay,
-                staffDirectory,
-                permissions,
-                productService,
-                audit,
-                ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
-            ),
-            StaffPermissionRoutes(
-                signature,
-                replay,
-                staffDirectory,
-                permissions,
-                audit,
-                ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
-            ),
+        ServiceRoutes.create(
+            keys,
+            staffDirectory,
+            RolePermissions(checkNotNull(config.staff).rolePermissions),
+            productService,
+            checkNotNull(rejectionAudit),
+            config.api.trustProxy,
+            Clock.systemUTC(),
         )
     }.orEmpty()
 

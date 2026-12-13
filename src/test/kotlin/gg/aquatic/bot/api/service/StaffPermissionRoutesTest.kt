@@ -1,9 +1,6 @@
 package gg.aquatic.bot.api.service
 
 import gg.aquatic.bot.api.ApiRateGuard
-import gg.aquatic.bot.api.write.RejectionAudit
-import gg.aquatic.bot.api.write.ReplayGuard
-import gg.aquatic.bot.api.write.RequestSignature
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.staff.Permission

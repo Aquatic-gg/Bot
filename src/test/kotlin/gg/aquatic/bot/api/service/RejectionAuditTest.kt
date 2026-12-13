@@ -1,4 +1,4 @@
-package gg.aquatic.bot.api.write
+package gg.aquatic.bot.api.service
 
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent

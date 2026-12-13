@@ -1,10 +1,5 @@
 package gg.aquatic.bot.api.service
 
-import gg.aquatic.bot.api.ApiRateGuard
-import gg.aquatic.bot.api.write.AdminProductRoutes
-import gg.aquatic.bot.api.write.RejectionAudit
-import gg.aquatic.bot.api.write.ReplayGuard
-import gg.aquatic.bot.api.write.RequestSignature
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.config.EnvConfig
 import gg.aquatic.bot.persistence.PostgresTestDatabase
@@ -51,29 +46,16 @@ class StaffPermissionsIT {
     fun `without the panel a signed product create works and the permissions endpoint lists the keys`() = testApplication {
         val config = EnvConfig.load(env)
         assertNull(config.panel)
-        val signature = RequestSignature(checkNotNull(config.api.serviceKeys), clock)
-        val replay = ReplayGuard(clock)
-        val directory = StaffDirectory { MemberRoles.Member(setOf(ROLE)) }
-        val permissions = RolePermissions(checkNotNull(config.staff).rolePermissions)
-        val audit = RejectionAudit(RecordingAuditTrail(), clock)
-        val products = AdminProductRoutes(
-            signature,
-            replay,
-            directory,
-            permissions,
+        val routes = ServiceRoutes.create(
+            checkNotNull(config.api.serviceKeys),
+            StaffDirectory { MemberRoles.Member(setOf(ROLE)) },
+            RolePermissions(checkNotNull(config.staff).rolePermissions),
             ProductService(AuditedTransactions(database)),
-            audit,
-            ApiRateGuard(clock, trustProxy = false, perClient = 30, total = 300),
+            RejectionAudit(RecordingAuditTrail(), clock),
+            config.api.trustProxy,
+            clock,
         )
-        val keys = StaffPermissionRoutes(
-            signature,
-            replay,
-            directory,
-            permissions,
-            audit,
-            ApiRateGuard(clock, trustProxy = false, perClient = 30, total = 300),
-        )
-        application { routing { with(products) { install() }; with(keys) { install() } } }
+        application { routing { routes.forEach { with(it) { install() } } } }
         val body = """{"slug":"aqua","name":"Aqua","supportedVersions":"1.21","reason":"first release"}"""
         val createPath = "/api/v1/admin/products"
         val permissionsPath = "/api/v1/admin/permissions"

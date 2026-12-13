@@ -5,9 +5,9 @@ import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.api.service.StaffPermissionRoutes
 import gg.aquatic.bot.api.write.AdminProductRoutes
-import gg.aquatic.bot.api.write.RejectionAudit
-import gg.aquatic.bot.api.write.ReplayGuard
-import gg.aquatic.bot.api.write.RequestSignature
+import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.service.ReplayGuard
+import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.staff.Permission
