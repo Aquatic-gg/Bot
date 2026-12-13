@@ -18,12 +18,16 @@ fun interface LicenseInactiveListener {
 }
 
 /** Tells the listener of [license]; a failing listener is logged to [logger] and never thrown, a cancellation is. */
-suspend fun LicenseInactiveListener.announce(license: License, logger: Logger) {
+suspend fun LicenseInactiveListener.announce(license: License, logger: Logger) =
+    announce(license.id, license.holderDiscordId, license.productId, logger)
+
+/** Same as the [License] overload, for a caller that holds only the ids. */
+suspend fun LicenseInactiveListener.announce(licenseId: Long, holderDiscordId: Long, productId: Long, logger: Logger) {
     try {
-        inactive(license.id, license.holderDiscordId, license.productId)
+        inactive(licenseId, holderDiscordId, productId)
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (failure: Exception) {
-        logger.error("The inactive-license listener failed for license {}", license.id, failure)
+        logger.error("The inactive-license listener failed for license {}", licenseId, failure)
     }
 }

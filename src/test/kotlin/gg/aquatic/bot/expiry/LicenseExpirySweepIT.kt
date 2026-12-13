@@ -3,6 +3,7 @@ package gg.aquatic.bot.expiry
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.discord.DirectMessageResult
+import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.subuser.SubuserStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
@@ -91,6 +92,26 @@ class LicenseExpirySweepIT {
 
         assertEquals(listOf(holder), fixture.reconciled)
         assertEquals(listOf(license.id), fixture.inactive)
+    }
+
+    @Test
+    fun `a listener that throws after a committed expiry leaves the expiry done and is not retried`() {
+        val license = fixture.license(fixture.product(), holder, clock.instant().plus(Duration.ofMinutes(10)))
+        var calls = 0
+        val failing = LicenseInactiveListener { _, _, _ ->
+            calls++
+            error("listener down")
+        }
+
+        clock.advance(Duration.ofMinutes(10))
+        run(fixture.sweep(failing))
+
+        assertEquals(1, calls)
+        assertEquals(listOf(holder), fixture.reconciled)
+        assertEquals(1, dms.to(holder).count { "has expired" in it })
+        assertTrue(fixture.notices(license.id).containsKey("EXPIRED"))
+        run(fixture.sweep(failing))
+        assertEquals(1, calls)
     }
 
     @Test

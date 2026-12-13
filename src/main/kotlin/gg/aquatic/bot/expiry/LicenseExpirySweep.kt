@@ -15,6 +15,7 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.license.announce
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.subuser.SubuserEndKind
@@ -208,7 +209,7 @@ class LicenseExpirySweep(
             trigger.enqueue(candidate.holder)
             ended.forEach { trigger.enqueue(it) }
             tell(candidate.id, messages)
-            inactive.inactive(candidate.id, candidate.holder, candidate.productId)
+            inactive.announce(candidate.id, candidate.holder, candidate.productId, logger)
         }
     }
 

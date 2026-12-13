@@ -68,16 +68,17 @@ internal class ExpiryFixture {
         }
 
     /** A new sweep on the same database, as after a restart. */
-    fun sweep() = LicenseExpirySweep(
-        database,
-        audited,
-        policies,
-        grants,
-        dms,
-        ReconcileTrigger { reconciled += it },
-        LicenseInactiveListener { licenseId, _, _ -> inactive += licenseId },
-        clock,
-    )
+    fun sweep(listener: LicenseInactiveListener = LicenseInactiveListener { licenseId, _, _ -> inactive += licenseId }) =
+        LicenseExpirySweep(
+            database,
+            audited,
+            policies,
+            grants,
+            dms,
+            ReconcileTrigger { reconciled += it },
+            listener,
+            clock,
+        )
 
     fun product(slug: String = "crates", grace: Int = 0): Long = runBlocking {
         val input = assertIs<Validation.Valid<ProductInput>>(ProductRules.input(slug, "Crates", null, 7L, "https://example.com/v", "1.21")).value
