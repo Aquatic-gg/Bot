@@ -31,7 +31,9 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `RECONCILE_INTERVAL_MINUTES` | no | Minutes between full role reconciliation passes, 5 to 1440, default `60`; anything else stops the start |
 | `STATS_REFRESH_MINUTES` | no | Minutes between refreshes of a product's marketplace and bStats numbers, 30 to 1440, default `60`; anything else stops the start (see Product stats) |
 | `GITHUB_API_TOKEN` | no | Token that lifts the GitHub rate limit for release lookups; printable ASCII, at most 256 characters; never logged |
-| `BUILTBYBIT_API_TOKEN` | no | BuiltByBit API token; without it BuiltByBit products are not refreshed (see Product stats); never logged |
+| `BUILTBYBIT_API_TOKEN` | no | BuiltByBit API token; without it BuiltByBit products are not refreshed (see Product stats) and BuiltByBit purchases are not verified (see Marketplace verification); never logged |
+| `BUILTBYBIT_POLL_MINUTES` | no | Minutes between checks of the linked BuiltByBit purchases, 5 to 1440, default `15`; anything else stops the start (see Marketplace verification) |
+| `BUILTBYBIT_AUTH_SCHEME` | no | The word before the token in BuiltByBit's `Authorization` header, 1 to 20 letters, default `Private` (NOT_VERIFIED, see Marketplace verification); anything else stops the start |
 | `CUSTOMER_ROLE_ID` | no | Role every license holder gets besides the product role; empty means no customer role, otherwise a positive role id |
 | `STAFF_ROLE_PERMISSIONS` | for the write API | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys in Write API |
 | `TICKET_CHANNEL_ID` | with tickets | Text channel whose private threads hold the tickets; positive channel id |
@@ -156,6 +158,27 @@ What each type does:
 - A **blacklist** also ends the member's pending subuser invitations, and a payment named with it is blacklisted too: `VerificationGuard.check(user, payment)` refuses a blacklisted member and a blacklisted payment, whoever presents it. `ChargebackHook.chargeback(payment, holder)` is the entry for a marketplace chargeback: a global blacklist by the system actor `chargeback`, once per payment however often it is reported. A chargeback (or staff blacklist) for a member who is already blacklisted blacklists the new payment under that blacklist, and only then is it audited; staff are told the payment was added. Pardon and lapse take the member's lock first, so a payment is never attached to a blacklist that ends meanwhile. Pardoning or lapsing a blacklist frees only the payments it holds (a payment two blacklists name stays blocked until both end). The audit entries carry the number of payments, never the payment reference, which would outlive the erasure of the person.
 - **Mute** needs a duration of at most 28 days (Discord's cap). It is recorded first, then the timeout is set; if Discord refuses, the staff member is told and the record stays. The bot needs the **Moderate Members** permission and a role above the muted member's. A pardon lifts the timeout.
 - **Warn** and **ticket-ban** are records only and touch no roles and no subusers. `PunishmentStore.activeOf(user, product, type)` is the seam a ticket system asks for an active ticket ban.
+
+## Marketplace verification
+
+A marketplace purchase gives a license, and the license follows the purchase. This is the BuiltByBit part; the member-facing `/verify` command that asks for a claim is a later change and uses the pieces below. It is on when `BUILTBYBIT_API_TOKEN` is set and logs "BuiltByBit verification disabled" once at start otherwise. With the token set and no purchase linked yet it sends no request.
+
+**What BuiltByBit offers (read from its published OpenAPI spec and the v1 wrapper; no live call was made, so the items marked NOT_VERIFIED are unconfirmed):**
+
+- Purchases (`/v2/resources/creator/purchases`, filtered by resource, buyer and transaction id) and licenses (`/v2/resources/creator/licenses`, by resource and buyer), both paged (`per_page` up to 100, `data.stats.max_page`). Both need the token of the resource's creator.
+- A license is permanent (`active` true or false) or temporary (`end_date`). A renewal shows as a later `end_date`.
+- **No webhooks, no refund or chargeback field.** The bot polls. A refund can only be inferred from a license that disappears or turns inactive.
+- NOT_VERIFIED: the unit of `end_date` (read as Unix seconds; a value that is not a plausible date in seconds makes the whole answer a failure), the unit of the `retry-after` header on a rate limit (on `api.builtbybit.com` a value over 3600 is read as milliseconds, and the pause of the shared fetcher for that host, like the wait of the poller, is kept between 1 second and 15 minutes when the answer carries a `retry-after`; an answer without one that reports `x-ratelimit-remaining: 0` and an `x-ratelimit-reset` is paused until that reset, up to one hour, and other hosts keep the standard reading in seconds up to one hour), the authorization scheme (`Authorization: Private <token>` from the v1 documentation, set with `BUILTBYBIT_AUTH_SCHEME` if v2 differs), and whether a buyer can see the `external_tid` of their own purchase, which is the transaction id used as second factor.
+
+**Polling.** One job (`marketplace-builtbybit`, every `BUILTBYBIT_POLL_MINUTES`, first run a minute after start) walks the linked purchases in id order, up to 10 batches of 50 per run, from a cursor stored in `marketplace_poll_state`. Each batch is one license query (followed page by page, 100 rows a page), sent through the stats fetcher so its per-host pacing covers `api.builtbybit.com` once. The BuiltByBit answer is asked outside any transaction and applied, with the cursor, in one audited write. A failed request or an unparseable body changes nothing and the next run asks again. When a record of the answer cannot be read, or the answer has more than 20 pages, the batch is halved until the purchase that cannot be read stands alone; that purchase is skipped with a warning for this pass and the ones after it are still refreshed. A rate limit stores a pause that survives a restart. A purchase of a temporary license whose reported end is already past is marked `EXPIRED` and not polled again; a member who claims it again after BuiltByBit renewed it gets the newer expiry and the purchase is polled again. Refunded purchases whose blacklist the punishment store did not accept are retried every 6 hours, not at every run.
+
+**Renewal and refund.** A later `end_date` extends the license; an earlier one never shortens it. A purchase missing from two complete answers at least 30 minutes apart, while the end BuiltByBit last reported for it had not passed (a staff extension of the license does not move that end), is read as a refund: the license becomes `REFUNDED` (subusers lose access like on a revocation) and its payment and holder are blacklisted through the chargeback hook. A temporary license that goes missing after its end date is only expired, never blacklisted. An answer that lists none of the purchases of a batch counts no miss and is logged as an error, since it points at the wrong token or account rather than at refunds; a batch of one purchase (the last of a pass) is asked together with the neighbouring active purchase, and a lone active purchase counts no miss until a second is tracked. A staff-suspended license is not changed by the poll, but its payment is still blacklisted. If the blacklist step fails the purchase stays marked and is blacklisted on a later run without a new BuiltByBit request. Removal of a license by the author on BuiltByBit looks like a refund and is treated as one; staff recover with `/pardon` and `/license`.
+
+**Payment reference.** A BuiltByBit payment is `<resource_id>-<buyer_id>`, for example `1234-56789`. Use it with `/punish blacklist` to block a payment before it is ever claimed.
+
+**Second factor.** The BuiltByBit buyer id is public, so a claim also needs a transaction id of that buyer: the claim is accepted only when BuiltByBit lists a purchase of that buyer, for one of the bot's BuiltByBit listings, with that transaction id. A claim that fails either part is refused without saying which. One payment links to one license; a second member claiming it is refused, and a blacklisted member or payment cannot link. `PurchaseLinks.claimantOf(payment)` names the holder of a linked payment and `PurchaseLinks.lockPayment` serialises claims of the same payment.
+
+**Stored data.** Per linked purchase: the marketplace, the payment reference, the BuiltByBit buyer id, the product, the license, a state (`ACTIVE`, `EXPIRED`, `REFUNDED`), the end BuiltByBit last reported, the miss counter and times, and when the blacklist was applied (table `marketplace_purchases`, migration `V16`, with `marketplace_poll_state`). No BuiltByBit name or e-mail and not the transaction id are stored.
 
 ## Public API
 
@@ -387,6 +410,7 @@ src/main/kotlin/gg/aquatic/bot
   reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
   license/           licenses: LicenseStore
   punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
+  marketplace/       purchase verification: MarketplaceModule, PurchaseLinker, PurchaseLinks, PurchasePoller, PurchasePollJob, MarketplaceProvider; builtbybit/ (client, provider, license mapper)
   subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
   command/           SlashCommand, CommandRegistry, ButtonRegistry, SelectRegistry, StaffGate, HealthCommand
   pings/             release ping opt-in: PingRoles, PingMenuView, PingSelect, PingButton, ReleasesCommand
@@ -432,7 +456,7 @@ Staff events without a staff member (a refused API call) are written to the audi
 
 ## Migrations
 
-Schema changes are SQL files in `src/main/resources/db/migration`, named `V<n>__<description>.sql` and applied at startup by [exposed-shift](https://github.com/MrLarkyy/exposed-shift). A merged migration is immutable (checksums are verified). The bot refuses to start against a database that holds a migration newer than the build.
+Schema changes are SQL files in `src/main/resources/db/migration`, named `V<n>__<description>.sql` and applied at startup by [exposed-shift](https://github.com/MrLarkyy/exposed-shift). A merged migration is immutable (checksums are verified). The bot refuses to start against a database that holds a migration newer than the build. `V16` adds `marketplace_purchases` and `marketplace_poll_state` (additive; see Marketplace verification).
 
 ### Database roles and upgrade
 

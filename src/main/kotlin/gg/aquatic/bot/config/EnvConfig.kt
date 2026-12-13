@@ -100,6 +100,7 @@ object EnvConfig {
         val tickets = TicketEnvConfig.load(env, problems)
         val api = ApiEnvConfig.load(env, problems, StaffEnvConfig.isSet(env))
         val stats = StatsEnvConfig.load(env, problems)
+        val marketplace = MarketplaceEnvConfig.load(env, problems)
         val showcase = ShowcaseEnvConfig.load(env, problems, tickets?.channelId)
         val release = ReleaseEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId)
 
@@ -127,6 +128,7 @@ object EnvConfig {
             stats = stats,
             showcase = showcase,
             release = release,
+            marketplace = marketplace,
         )
     }
 

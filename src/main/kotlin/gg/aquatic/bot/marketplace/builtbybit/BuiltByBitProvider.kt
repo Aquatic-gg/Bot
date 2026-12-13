@@ -1,0 +1,87 @@
+package gg.aquatic.bot.marketplace.builtbybit
+
+import gg.aquatic.bot.marketplace.ClaimPrompt
+import gg.aquatic.bot.marketplace.ListingRef
+import gg.aquatic.bot.marketplace.MarketplaceProvider
+import gg.aquatic.bot.marketplace.MarketplacePurchase
+import gg.aquatic.bot.marketplace.ProviderResult
+import gg.aquatic.bot.marketplace.PurchaseClaim
+import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.marketplace.TrackedPurchase
+import gg.aquatic.bot.product.Marketplace
+import gg.aquatic.bot.punishment.PaymentRef
+
+/**
+ * BuiltByBit's side of verification. The buyer id is public on BuiltByBit, so a claim needs a second factor: the id of a
+ * transaction of that buyer, which [lookup] checks against the purchases endpoint before it reads any license. A claim
+ * that fails either factor is [ProviderResult.InvalidClaim] without saying which.
+ *
+ * NOT_VERIFIED (no token, no live call): the unit of `end_date` and of `retry-after`, the authorization scheme, and whether
+ * the buyer can see the `external_tid` of their own purchase, which is the transaction id the member is asked for.
+ */
+class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProvider {
+    override val marketplace = Marketplace.BUILTBYBIT
+    override val maxBatch = MAX_BATCH
+    override val prompt = ClaimPrompt("BuiltByBit buyer id", BUYER_MAX, "Transaction id", TRANSACTION_MAX)
+
+    override suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>> {
+        val buyer = claim.proof.takeIf { BUYER.matches(it) }?.toLongOrNull() ?: return ProviderResult.InvalidClaim
+        val transaction = claim.account?.takeIf { TRANSACTION.matches(it) } ?: return ProviderResult.InvalidClaim
+        val products = listings.mapNotNull { listing -> resourceOf(listing)?.let { it to listing.productId } }.toMap()
+        if (products.isEmpty()) return ProviderResult.Failed("no listing to verify against")
+        val bought = when (val answer = client.purchases(products.keys, listOf(buyer), listOf(transaction))) {
+            is ProviderResult.Ok -> answer.value
+            is ProviderResult.RateLimited -> return ProviderResult.RateLimited(answer.wait)
+            is ProviderResult.Failed -> return ProviderResult.Failed(answer.reason)
+            ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
+        }
+        if (bought.none { it.buyerId == buyer && it.externalTid == transaction && it.contentId in products }) return ProviderResult.InvalidClaim
+        return when (val answer = client.licenses(products.keys, listOf(buyer))) {
+            is ProviderResult.Ok -> ProviderResult.Ok(
+                answer.value.filter { it.buyerId == buyer }.mapNotNull { license -> products[license.contentId]?.let(license::toPurchase) },
+            )
+            is ProviderResult.RateLimited -> ProviderResult.RateLimited(answer.wait)
+            is ProviderResult.Failed -> ProviderResult.Failed(answer.reason)
+            ProviderResult.InvalidClaim -> ProviderResult.InvalidClaim
+        }
+    }
+
+    override suspend fun refresh(tracked: List<TrackedPurchase>): ProviderResult<Map<PaymentRef, PurchaseState>> {
+        if (tracked.isEmpty()) return ProviderResult.Ok(emptyMap())
+        val keys = tracked.map { purchase -> keyOf(purchase.payment) ?: return ProviderResult.Failed("unreadable payment reference") }
+        val answer = when (val result = client.licenses(keys.map { it.first }, keys.map { it.second })) {
+            is ProviderResult.Ok -> result.value
+            is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
+            is ProviderResult.Failed -> return result
+            ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
+        }
+        val byPayment = answer.groupBy { it.payment }
+        return ProviderResult.Ok(tracked.associate { it.payment to stateOf(byPayment[it.payment].orEmpty()) })
+    }
+
+    // A buyer holding several records of one resource counts as active while any of them is; the longest one wins.
+    private fun stateOf(licenses: List<BuiltByBitLicense>): PurchaseState {
+        val active = licenses.map { it.state }.filterIsInstance<PurchaseState.Active>()
+        if (active.isEmpty()) return PurchaseState.Absent
+        if (active.any { it.expiresAt == null }) return PurchaseState.Active(null)
+        return active.maxBy { checkNotNull(it.expiresAt) }
+    }
+
+    private fun resourceOf(listing: ListingRef): Long? = listing.externalId.toLongOrNull()?.takeIf { it >= 1 }
+
+    private fun keyOf(payment: PaymentRef): Pair<Long, Long>? {
+        val match = REFERENCE.matchEntire(payment.reference) ?: return null
+        val resource = match.groupValues[1].toLongOrNull() ?: return null
+        val buyer = match.groupValues[2].toLongOrNull() ?: return null
+        return resource to buyer
+    }
+
+    private companion object {
+        const val MAX_BATCH = 50
+        const val BUYER_MAX = 10
+        const val TRANSACTION_MAX = 64
+        val BUYER = Regex("^[1-9][0-9]{0,9}$")
+        val TRANSACTION = Regex("^[A-Za-z0-9_-]{1,64}$")
+        val REFERENCE = Regex("^([1-9][0-9]{0,9})-([1-9][0-9]{0,9})$")
+    }
+}

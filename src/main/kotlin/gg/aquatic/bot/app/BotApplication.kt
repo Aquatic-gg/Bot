@@ -34,8 +34,11 @@ import gg.aquatic.bot.license.LicenseCommand
 import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
+import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.lookup.LookupCommand
 import gg.aquatic.bot.lookup.UserLookup
+import gg.aquatic.bot.marketplace.MarketplaceModule
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.staff.audit.DatabaseStaffAuditTrail
 import gg.aquatic.bot.staff.audit.LoggingStaffAuditTrail
 import gg.aquatic.bot.staff.RolePermissions
@@ -151,11 +154,13 @@ class BotApplication(private val config: BotConfig) {
     private val memberModeration = JdaMemberModeration { discord.guild() }
     private val punishmentService = PunishmentService(punishments, memberModeration)
 
+    private val licenseCascade = LicenseCascade(subuserGrants, accessPolicies, directMessages, roleReconciler, LicenseInactiveListener.None, clock)
+
     private val licenseService = LicenseService(
         AuditedTransactions(database),
         LicenseStore(database, roleReconciler),
         accessPolicies,
-        LicenseCascade(subuserGrants, accessPolicies, directMessages, roleReconciler, LicenseInactiveListener.None, clock),
+        licenseCascade,
         clock,
     )
 
@@ -178,8 +183,26 @@ class BotApplication(private val config: BotConfig) {
         database,
         productCatalog,
         BotApplication::class.java.`package`?.implementationVersion ?: "dev",
+        BuiltByBitClient.Companion::retryAfterOf,
         clock,
     )
+
+    // Off unless BUILTBYBIT_API_TOKEN is set. It shares the stats fetcher so that api.builtbybit.com is paced once; BOT-16 claims and BOT-27 checks go through it.
+    val marketplace: MarketplaceModule? = config.stats.builtByBitToken?.let { token ->
+        val licenses = LicenseStore(database, roleReconciler)
+        MarketplaceModule(
+            config.marketplace,
+            token,
+            stats.fetcher,
+            database,
+            AuditedTransactions(database),
+            licenses,
+            LicenseSync(licenses, licenseCascade),
+            punishments,
+            { productCatalog.adminList() },
+            clock,
+        )
+    }
 
     // Off unless SHOWCASE_CHANNEL_ID is set. The channel reaches Discord through a lambda: the service is built after it.
     private val showcase: ShowcaseService? = config.showcase?.let {
@@ -320,6 +343,7 @@ class BotApplication(private val config: BotConfig) {
         staffAuditTrail,
         rejectionAudit,
         stats.job,
+        marketplace?.pollJob,
         showcase?.let { ShowcaseJob(it) },
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
     ) + tickets?.jobs.orEmpty()
@@ -338,6 +362,10 @@ class BotApplication(private val config: BotConfig) {
         JobScheduler(jobs),
     )
     private val lifecycle = Lifecycle(services)
+
+    init {
+        if (marketplace == null) logger.info("BuiltByBit verification disabled")
+    }
 
     /**
      * Blocks until SIGTERM / SIGINT (returns 0) or a failed start (returns 1). The work runs in a child job that the

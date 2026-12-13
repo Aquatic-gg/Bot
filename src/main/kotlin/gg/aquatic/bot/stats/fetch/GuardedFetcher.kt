@@ -32,6 +32,7 @@ class GuardedFetcher(
     private val throttle: HostThrottle = HostThrottle(),
     private val timeout: Duration = 10.seconds,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val retryAfterOf: (host: String, asked: Duration) -> Duration = { _, asked -> asked },
 ) : Fetcher {
     private val logger = LoggerFactory.getLogger(GuardedFetcher::class.java)
 
@@ -118,10 +119,14 @@ class GuardedFetcher(
         }
     }
 
-    /** Pauses [host] when it asked for it or says its quota is spent; returns how long, if it did. */
+    /**
+     * Pauses [host] when it asked for it or says its quota is spent; returns how long, if it did. A `Retry-After` is passed
+     * through [retryAfterOf] before the pause is capped, so a host whose unit is not seconds is read right before it is limited.
+     */
     private fun observe(host: String, status: Int, response: HttpResponse): Duration? {
         val now = Instant.ofEpochMilli(nowMillis())
-        val asked = RetryAfter.parse(response.headers[HttpHeaders.RetryAfter], now)
+        val rawAsked = RetryAfter.parse(response.headers[HttpHeaders.RetryAfter], now)
+        val asked = rawAsked?.let { retryAfterOf(host, it) }
         val wait = when {
             status == HTTP_TOO_MANY_REQUESTS -> asked ?: DEFAULT_RATE_LIMIT_PAUSE
             status == HTTP_UNAVAILABLE -> asked
@@ -131,6 +136,7 @@ class GuardedFetcher(
         }
         val capped = wait?.coerceAtMost(HostThrottle.MAX_PAUSE)
         capped?.let { throttle.pauseFor(host, it) }
+        if (capped != null) logger.debug("{} answered {} with a wait of {}, paused for {}", host, status, rawAsked ?: "none", capped)
         return capped
     }
 
