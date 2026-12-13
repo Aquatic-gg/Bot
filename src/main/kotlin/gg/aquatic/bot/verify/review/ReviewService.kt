@@ -35,7 +35,10 @@ import java.time.Duration
  * marketplace claim of the same payment take turns. An approval never writes a purchase row: the poller would not find the
  * purchase and take the license back.
  *
- * The blacklist is asked before the write, as the purchase linker does: its answer is a separate transaction.
+ * The blacklist is asked before the write, as the purchase linker does: [Blacklist] answers in a transaction of its own and
+ * the audited block cannot suspend, so it cannot be asked inside. A blacklisting that commits in the milliseconds between
+ * the answer and the write does not stop that one approval; staff can revoke the license, and a refund still blacklists
+ * the payment for the next claim.
  */
 class ReviewService(
     private val audited: AuditedTransactions,
