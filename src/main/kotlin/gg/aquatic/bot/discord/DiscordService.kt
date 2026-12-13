@@ -43,7 +43,6 @@ class DiscordService(
     private val guildId: Long,
     private val registry: CommandRegistry,
     private val onMemberJoin: suspend (Long) -> Unit = {},
-    private val onButton: suspend (ButtonInteractionEvent) -> Unit = {},
     private val onModal: suspend (ModalInteractionEvent) -> Unit = {},
     private val onGuildMessage: suspend (MessageReceivedEvent) -> Unit = {},
     private val readMessages: Boolean = false,
@@ -85,7 +84,6 @@ class DiscordService(
         manager.listener<SlashCommandInteractionEvent> { registry.dispatch(it) }
         manager.listener<ButtonInteractionEvent> { registry.buttons.dispatch(it) }
         manager.listener<CommandAutoCompleteInteractionEvent> { registry.complete(it) }
-        manager.listener<ButtonInteractionEvent> { onButton(it) }
         manager.listener<ModalInteractionEvent> { onModal(it) }
         manager.listener<MessageReceivedEvent> { onGuildMessage(it) }
         manager.listener<GuildMemberJoinEvent> { event ->

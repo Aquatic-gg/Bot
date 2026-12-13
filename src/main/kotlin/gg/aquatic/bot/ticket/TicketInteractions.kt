@@ -32,7 +32,6 @@ class TicketInteractions(
     private val logger = LoggerFactory.getLogger(TicketInteractions::class.java)
 
     suspend fun onButton(event: ButtonInteractionEvent) {
-        if (!TicketCustomId.isTicket(event.componentId)) return
         val inGuild = event.guild?.idLong == guildId
         when (val action = TicketCustomId.parse(event.componentId)) {
             TicketCustomId.Action.Open -> if (inGuild) openModal(event) else invalid(event)

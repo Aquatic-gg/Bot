@@ -1,8 +1,11 @@
 package gg.aquatic.bot.ticket
 
+import gg.aquatic.bot.command.ButtonRegistry
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
@@ -135,12 +138,33 @@ class TicketInteractionsTest {
     }
 
     @Test
-    fun `a component of another feature is left alone`() = runTest {
-        val event = mockk<ButtonInteractionEvent>()
-        every { event.componentId } returns "panel:refresh"
+    fun `a ticket claim click reaches the ticket handler exactly once through the registry, another feature's click never does`() = runTest {
+        val registry = ButtonRegistry().apply { register(TicketButtons(interactions)) }
+        val event = click("ticket:claim:5")
+        every { event.deferReply(true) } returns replyAction()
+        val edit = mockk<WebhookMessageEditAction<Message>>()
+        every { edit.setAllowedMentions(any()) } returns edit
+        every { edit.submit() } returns CompletableFuture.completedFuture(mockk<Message>())
+        val hook = mockk<InteractionHook>()
+        every { hook.editOriginal(any<String>()) } returns edit
+        every { event.hook } returns hook
+        coEvery { service.claim(9L, false, 5L) } returns "claimed"
 
-        interactions.onButton(event)
+        registry.dispatch(event)
 
+        coVerify(exactly = 1) { service.claim(9L, false, 5L) }
+        verify(exactly = 1) { hook.editOriginal("claimed") }
+
+        val other = mockk<ButtonInteractionEvent>()
+        every { other.componentId } returns "panel:refresh"
+        every { other.isAcknowledged } returns false
+        val reply = replyAction()
+        every { reply.queue() } just Runs
+        every { other.reply("That button is no longer available.") } returns reply
+
+        registry.dispatch(other)
+
+        coVerify(exactly = 1) { service.claim(any(), any(), any()) }
         coVerify(exactly = 0) { service.close(any(), any(), any()) }
     }
 

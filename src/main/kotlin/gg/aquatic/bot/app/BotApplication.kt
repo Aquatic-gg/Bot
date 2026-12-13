@@ -15,7 +15,6 @@ import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.AuditRetentionJob
 import gg.aquatic.bot.config.BotConfig
-import gg.aquatic.bot.command.ButtonHandler
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.command.HealthCommand
 import gg.aquatic.bot.discord.DiscordService
@@ -61,14 +60,13 @@ import gg.aquatic.bot.subuser.SubuserGrantStore
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
-import gg.aquatic.bot.ticket.TicketCustomId
+import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketGate
 import gg.aquatic.bot.ticket.TicketModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import kotlin.concurrent.thread
@@ -200,11 +198,7 @@ class BotApplication(private val config: BotConfig) {
     private val commands: CommandRegistry = CommandRegistry().apply {
         tickets?.let { module ->
             register(module.command)
-            buttons.register(object : ButtonHandler {
-                override val prefix: String = TicketCustomId.PREFIX
-
-                override suspend fun handle(event: ButtonInteractionEvent, payload: String) = module.interactions.onButton(event)
-            })
+            buttons.register(TicketButtons(module.interactions))
         }
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
