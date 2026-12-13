@@ -25,6 +25,7 @@ class LicenseService(
     /** Gives [holder] a license of [productId], expiring after [duration] or never when it is null. */
     suspend fun grant(actor: Actor, reason: Reason, productId: Long, holder: Long, duration: Duration?): LicenseResult =
         audited.write(actor, reason) { scope ->
+            if (isSelf(actor, holder)) return@write unchanged(scope, LicenseResult.SelfAction)
             if (!lockProduct(scope, productId)) return@write unchanged(scope, LicenseResult.UnknownProduct)
             val now = clock.instant()
             val grace = policies.of(scope.tx, productId).grace
@@ -56,6 +57,7 @@ class LicenseService(
      */
     suspend fun extend(actor: Actor, reason: Reason, productId: Long, holder: Long, duration: Duration): LicenseResult =
         audited.write(actor, reason) { scope ->
+            if (isSelf(actor, holder)) return@write unchanged(scope, LicenseResult.SelfAction)
             val license = licenses.lockOf(scope, holder, productId).lastOrNull { it.status == LicenseStatus.ACTIVE && !it.staffSuspended }
                 ?: return@write unchanged(scope, LicenseResult.NoLicense)
             val current = license.expiresAt ?: return@write unchanged(scope, LicenseResult.NoExpiry)
@@ -77,6 +79,8 @@ class LicenseService(
     private fun lockProduct(scope: AuditScope, productId: Long): Boolean = scope.tx.run {
         ProductTable.selectAll().where { ProductTable.id eq productId }.forUpdate().any()
     }
+
+    private fun isSelf(actor: Actor, holder: Long): Boolean = actor is Actor.Staff && actor.discordUserId == holder
 
     private fun unchanged(scope: AuditScope, result: LicenseResult): LicenseResult {
         scope.noChange()

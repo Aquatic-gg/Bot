@@ -114,6 +114,415 @@
         }
       }
     },
+    "/api/v1/admin/users/{userId}": {
+      "get": {
+        "operationId": "lookupUser",
+        "summary": "What staff see of one member: licenses, subuser grants both ways, active punishments and the newest tickets; needs licenses.read, sign with an empty body, recorded as a staff access",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/BotKey"
+          },
+          {
+            "$ref": "#/components/parameters/BotTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/BotActor"
+          },
+          {
+            "$ref": "#/components/parameters/BotSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile; empty lists for a member the bot has no data on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/licenses/{licenseId}": {
+      "get": {
+        "operationId": "getLicense",
+        "summary": "One license with its holder and open subuser grants; needs licenses.read, sign with an empty body, recorded as a staff access",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LicenseId"
+          },
+          {
+            "$ref": "#/components/parameters/BotKey"
+          },
+          {
+            "$ref": "#/components/parameters/BotTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/BotActor"
+          },
+          {
+            "$ref": "#/components/parameters/BotSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The license",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundLicense"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{userId}/licenses/{slug}": {
+      "post": {
+        "operationId": "grantLicense",
+        "summary": "Grant a manual license of a product; needs licenses.manage, duration is optional (no expiry without it)",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/Slug"
+          },
+          {
+            "$ref": "#/components/parameters/BotKey"
+          },
+          {
+            "$ref": "#/components/parameters/BotTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/BotActor"
+          },
+          {
+            "$ref": "#/components/parameters/BotSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseGrantRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The license that was granted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseGranted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundLicense"
+          },
+          "409": {
+            "$ref": "#/components/responses/LicenseConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{userId}/licenses/{slug}/revoke": {
+      "post": {
+        "operationId": "revokeLicense",
+        "summary": "Revoke and suspend the member's licenses of a product and end the subuser grants on them; needs licenses.manage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/Slug"
+          },
+          {
+            "$ref": "#/components/parameters/BotKey"
+          },
+          {
+            "$ref": "#/components/parameters/BotTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/BotActor"
+          },
+          {
+            "$ref": "#/components/parameters/BotSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonOnly"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How many licenses were revoked and subusers ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseRevoked"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundLicense"
+          },
+          "409": {
+            "$ref": "#/components/responses/LicenseConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{userId}/licenses/{slug}/extend": {
+      "post": {
+        "operationId": "extendLicense",
+        "summary": "Move the expiry of the member's active license of a product; needs licenses.manage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/Slug"
+          },
+          {
+            "$ref": "#/components/parameters/BotKey"
+          },
+          {
+            "$ref": "#/components/parameters/BotTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/BotActor"
+          },
+          {
+            "$ref": "#/components/parameters/BotSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseExtendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The license and its new expiry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseExtended"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundLicense"
+          },
+          "409": {
+            "$ref": "#/components/responses/LicenseConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{userId}/licenses/{slug}/subusers/{subuserId}": {
+      "delete": {
+        "operationId": "removeSubuser",
+        "summary": "Remove a subuser's grant or withdraw an invitation on the member's license; not limited by the holder's swap quota; needs licenses.manage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/Slug"
+          },
+          {
+            "$ref": "#/components/parameters/SubuserId"
+          },
+          {
+            "$ref": "#/components/parameters/BotKey"
+          },
+          {
+            "$ref": "#/components/parameters/BotTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/BotActor"
+          },
+          {
+            "$ref": "#/components/parameters/BotSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonOnly"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the subuser had access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubuserRemoved"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundLicense"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/admin/products/{slug}": {
       "patch": {
         "operationId": "updateProduct",
@@ -251,7 +660,7 @@
         "name": "X-Bot-Actor",
         "in": "header",
         "required": true,
-        "description": "Discord user id of the staff member; re-checked for products.manage on every call",
+        "description": "Discord user id of the staff member; the permission the route needs is re-checked on every call",
         "schema": { "type": "string" }
       },
       "BotSignature": {
@@ -260,6 +669,36 @@
         "required": true,
         "description": "Hex HMAC-SHA256 over v1, timestamp, METHOD, path, actor and the SHA-256 hex of the body, each on its own line",
         "schema": { "type": "string" }
+      },
+      "UserId": {
+        "name": "userId",
+        "in": "path",
+        "required": true,
+        "description": "A Discord user id as digits, 1 to 19 characters, above zero",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]{1,19}$"
+        }
+      },
+      "LicenseId": {
+        "name": "licenseId",
+        "in": "path",
+        "required": true,
+        "description": "A license id as digits, 1 to 19 characters, above zero",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]{1,19}$"
+        }
+      },
+      "SubuserId": {
+        "name": "subuserId",
+        "in": "path",
+        "required": true,
+        "description": "A Discord user id as digits, 1 to 19 characters, above zero",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]{1,19}$"
+        }
       },
       "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "schema": { "type": "string" } }
     },
@@ -274,7 +713,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Internal": {
-        "description": "The catalog could not be loaded",
+        "description": "Internal error: the call failed inside the bot and was logged; retry later.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "ProductWritten": {
@@ -290,7 +729,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Forbidden": {
-        "description": "forbidden: the staff member does not have products.manage",
+        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read or licenses.manage), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotFoundWrite": {
@@ -304,6 +743,26 @@
       "TooLarge": {
         "description": "payload_too_large: the body is over 16 KiB",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NotFoundLicense": {
+        "description": "not_found (unknown product or license), no_license (no active license of the product) or not_subuser",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "LicenseConflict": {
+        "description": "already_granting (the member has a license that gives access), nothing_to_revoke or no_expiry (the license never expires)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "Unavailable": {
         "description": "discord_unavailable (staff roles could not be read) or unavailable (replay guard full); sign the retry afresh",
@@ -359,6 +818,370 @@
           "amountMinor": { "type": "integer", "minimum": 0, "maximum": 1000000 },
           "currency": { "type": "string", "enum": ["USD", "EUR"] },
           "reason": { "$ref": "#/components/schemas/Reason" }
+        }
+      },
+      "LicenseProduct": {
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Product id"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AdminLicense": {
+        "type": "object",
+        "required": [
+          "licenseId",
+          "product",
+          "source",
+          "status",
+          "staffSuspended",
+          "expiresAt"
+        ],
+        "properties": {
+          "licenseId": {
+            "type": "string",
+            "description": "License id"
+          },
+          "product": {
+            "$ref": "#/components/schemas/LicenseProduct"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["MANUAL", "BUILTBYBIT", "SPIGOTMC", "POLYMART"],
+            "description": "Where the license came from"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "REVOKED", "REFUNDED"],
+            "description": "The license status; an expired license stays ACTIVE and is told apart by expiresAt and granting"
+          },
+          "staffSuspended": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "LicenseHeld": {
+        "type": "object",
+        "required": [
+          "licenseId",
+          "product",
+          "source",
+          "status",
+          "staffSuspended",
+          "expiresAt",
+          "granting"
+        ],
+        "properties": {
+          "licenseId": {
+            "type": "string",
+            "description": "License id"
+          },
+          "product": {
+            "$ref": "#/components/schemas/LicenseProduct"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["MANUAL", "BUILTBYBIT", "SPIGOTMC", "POLYMART"],
+            "description": "Where the license came from"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "REVOKED", "REFUNDED"],
+            "description": "The license status; an expired license stays ACTIVE and is told apart by expiresAt and granting"
+          },
+          "staffSuspended": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "granting": {
+            "type": "boolean",
+            "description": "Whether the license gives access now, grace included"
+          }
+        }
+      },
+      "LicenseGrant": {
+        "type": "object",
+        "required": [
+          "licenseId",
+          "product",
+          "memberId",
+          "status",
+          "since"
+        ],
+        "properties": {
+          "licenseId": {
+            "type": "string",
+            "description": "License id"
+          },
+          "product": {
+            "$ref": "#/components/schemas/LicenseProduct"
+          },
+          "memberId": {
+            "type": "string",
+            "description": "The other side: the subuser in shared, the holder in received"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["PENDING", "ACTIVE"],
+            "description": "The open grant status"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LicensePunishment": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "product",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Punishment id"
+          },
+          "type": {
+            "type": "string"
+          },
+          "product": {
+            "allOf": [{ "$ref": "#/components/schemas/LicenseProduct" }],
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "LicenseTicket": {
+        "type": "object",
+        "required": [
+          "id",
+          "product",
+          "status",
+          "priority",
+          "openedAt",
+          "closedAt",
+          "threadId"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Ticket id"
+          },
+          "product": {
+            "$ref": "#/components/schemas/LicenseProduct"
+          },
+          "status": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "threadId": {
+            "type": "string",
+            "description": "Discord thread id",
+            "nullable": true
+          }
+        }
+      },
+      "UserProfile": {
+        "type": "object",
+        "required": [
+          "userId",
+          "licenses",
+          "shared",
+          "received",
+          "punishments",
+          "tickets"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The Discord user id that was looked up"
+          },
+          "licenses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseHeld"
+            }
+          },
+          "shared": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseGrant"
+            }
+          },
+          "received": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseGrant"
+            }
+          },
+          "punishments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicensePunishment"
+            }
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseTicket"
+            }
+          }
+        }
+      },
+      "LicenseDetail": {
+        "type": "object",
+        "required": [
+          "holderId",
+          "license",
+          "grants"
+        ],
+        "properties": {
+          "holderId": {
+            "type": "string",
+            "description": "The Discord user id of the holder"
+          },
+          "license": {
+            "$ref": "#/components/schemas/LicenseHeld"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseGrant"
+            }
+          }
+        }
+      },
+      "LicenseGranted": {
+        "type": "object",
+        "required": [
+          "license"
+        ],
+        "properties": {
+          "license": {
+            "$ref": "#/components/schemas/AdminLicense"
+          }
+        }
+      },
+      "LicenseRevoked": {
+        "type": "object",
+        "required": [
+          "licensesRevoked",
+          "subusersEnded"
+        ],
+        "properties": {
+          "licensesRevoked": {
+            "type": "integer"
+          },
+          "subusersEnded": {
+            "type": "integer"
+          }
+        }
+      },
+      "LicenseExtended": {
+        "type": "object",
+        "required": [
+          "licenseId",
+          "expiresAt"
+        ],
+        "properties": {
+          "licenseId": {
+            "type": "string",
+            "description": "License id"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SubuserRemoved": {
+        "type": "object",
+        "required": [
+          "hadAccess"
+        ],
+        "properties": {
+          "hadAccess": {
+            "type": "boolean",
+            "description": "False for an invitation withdrawn before it was accepted"
+          }
+        }
+      },
+      "LicenseGrantRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/Reason"
+          },
+          "duration": {
+            "type": "string",
+            "pattern": "^[0-9]{1,4}[hdw]$",
+            "description": "1h to 3650d, for example 30d; no expiry when missing"
+          }
+        }
+      },
+      "LicenseExtendRequest": {
+        "type": "object",
+        "required": [
+          "reason",
+          "duration"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/Reason"
+          },
+          "duration": {
+            "type": "string",
+            "pattern": "^[0-9]{1,4}[hdw]$",
+            "description": "1h to 3650d, for example 7d"
+          }
         }
       },
       "Error": {

@@ -132,6 +132,7 @@ class LicenseCommand(
             LicenseResult.NothingToRevoke -> "<@$holder> has no license of $name left to revoke."
             LicenseResult.NoLicense -> "<@$holder> has no active license of $name."
             LicenseResult.NoExpiry -> "The license of <@$holder> for $name does not expire, so there is nothing to extend."
+            LicenseResult.SelfAction -> SELF_PROBLEM
         }
     }
 

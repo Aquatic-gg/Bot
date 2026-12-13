@@ -268,6 +268,45 @@ class SubuserServiceIT {
     }
 
     @Test
+    fun `staff removal ignores the holder's exhausted quota, is audited under the staff member and tells the subuser`() {
+        val product = productWithSubusers(limit = 5, swapLimit = 1)
+        val license = fixture.license(product, holder, null)
+        accept(grantId(invite(product, user = first)), first)
+        accept(grantId(invite(product, user = second)), second)
+        assertEquals(RemoveResult.Removed(hadAccess = true), remove(product, first))
+        assertEquals(RemoveResult.QuotaReached(1, 30), remove(product, second))
+        val staffReason = checkNotNull(Reason.parse("subuser sold the access"))
+
+        val result = runBlocking { service.removeAsStaff(staff, staffReason, holder, product, second) }
+
+        assertEquals(StaffRemoveResult.Removed(hadAccess = true), result)
+        assertEquals(mapOf(first to "ENDED", second to "ENDED"), fixture.grantStatuses(license.id))
+        val entry = runBlocking { AuditLog(fixture.database).history(AuditTarget(AuditTargetKind.LICENSE, license.id)) }
+            .last { it.action.value == "subuser.end" }
+        assertEquals(staff, entry.actor)
+        assertEquals(staffReason.text, entry.reason)
+        assertTrue(second in fixture.reconciled)
+        assertEquals(listOf("Your shared access to Crates was removed by staff."), fixture.dms.to(second))
+    }
+
+    @Test
+    fun `staff withdrawing an invitation tells nobody, a stranger is refused and staff cannot act on their own license`() {
+        val product = productWithSubusers()
+        val license = fixture.license(product, holder, null)
+        invite(product, user = first)
+
+        assertEquals(StaffRemoveResult.Removed(hadAccess = false), runBlocking { service.removeAsStaff(staff, reason, holder, product, first) })
+        assertEquals(emptyList(), fixture.dms.to(first))
+        assertEquals(StaffRemoveResult.NotSubuser, runBlocking { service.removeAsStaff(staff, reason, holder, product, second) })
+        assertEquals(StaffRemoveResult.NotSubuser, runBlocking { service.removeAsStaff(staff, reason, 5555L, product, first) })
+
+        val own = Actor.Staff(holder)
+        accept(grantId(invite(product, user = second)), second)
+        assertEquals(StaffRemoveResult.OwnLicense, runBlocking { service.removeAsStaff(own, reason, holder, product, second) })
+        assertEquals(mapOf(first to "ENDED", second to "ACTIVE"), fixture.grantStatuses(license.id))
+    }
+
+    @Test
     fun `an expiring license ends every grant, invitations included, and tells the members who had access`() {
         val product = productWithSubusers()
         val license = fixture.license(product, holder, clock.instant().plus(Duration.ofDays(1)))

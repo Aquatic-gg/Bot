@@ -47,7 +47,6 @@ class WriteBody private constructor(private val fields: JsonObject) {
 
     companion object {
         const val REASON = "reason"
-        const val MAX_BYTES = 16 * 1024
         private const val MAX_REPORTED_FIELD = 64
 
         /** [allowed] excludes [REASON], which every body must carry. */

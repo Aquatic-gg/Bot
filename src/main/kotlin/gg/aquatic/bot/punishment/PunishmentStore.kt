@@ -26,6 +26,7 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -79,6 +80,14 @@ class PunishmentStore(
             .orderBy(PunishmentTable.id)
             .firstOrNull()
             ?.toPunishment()
+    }
+
+    /** Every punishment of [userId] that is active now, global and per product, oldest first; for the transaction the caller reads in. */
+    fun activeOf(tx: JdbcTransaction, userId: Long): List<Punishment> = tx.run {
+        PunishmentTable.selectAll()
+            .where { (PunishmentTable.userDiscordId eq userId) and active(clock.instant()) }
+            .orderBy(PunishmentTable.id)
+            .map { it.toPunishment() }
     }
 
     override suspend fun blocks(userId: Long, productId: Long?): Boolean = database.transaction {

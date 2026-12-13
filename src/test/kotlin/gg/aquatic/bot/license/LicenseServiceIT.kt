@@ -188,6 +188,22 @@ class LicenseServiceIT {
     }
 
     @Test
+    fun `staff cannot grant or extend their own license and nothing is written`() {
+        val product = fixture.product()
+        val own = Actor.Staff(holder)
+        val license = assertIs<LicenseResult.Granted>(grant(product, Duration.ofDays(10))).license
+        val entries = history(license.id).size
+
+        assertEquals(LicenseResult.SelfAction, runBlocking { service.extend(own, reason, product, holder, Duration.ofDays(5)) })
+        assertEquals(LicenseResult.SelfAction, runBlocking { service.grant(own, reason, product, holder, null) })
+        assertEquals(LicenseResult.SelfAction, runBlocking { service.grant(own, reason, fixture.product("tags"), holder, null) })
+
+        assertEquals(license.expiresAt, stored(license.id).expiresAt)
+        assertEquals(entries, history(license.id).size)
+        assertEquals(listOf(license.id), runBlocking { fixture.licenses.licensesOf(holder) }.map { it.id })
+    }
+
+    @Test
     fun `a revoked license cannot be extended`() {
         val product = fixture.product()
         grant(product, Duration.ofDays(3))
