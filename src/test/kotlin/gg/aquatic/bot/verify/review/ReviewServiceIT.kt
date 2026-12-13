@@ -1,0 +1,278 @@
+package gg.aquatic.bot.verify.review
+
+import gg.aquatic.bot.audit.AuditBurstLimit
+import gg.aquatic.bot.audit.AuditTable
+import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.expiry.ExpiryFixture
+import gg.aquatic.bot.license.LicenseCascade
+import gg.aquatic.bot.license.LicenseInactiveListener
+import gg.aquatic.bot.license.LicenseService
+import gg.aquatic.bot.license.LicenseSource
+import gg.aquatic.bot.license.LicenseSync
+import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.marketplace.LinkResult
+import gg.aquatic.bot.marketplace.MarketplacePurchase
+import gg.aquatic.bot.marketplace.PurchaseLinker
+import gg.aquatic.bot.marketplace.PurchaseLinks
+import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.product.Marketplace
+import gg.aquatic.bot.punishment.ChargebackHook
+import gg.aquatic.bot.punishment.PaymentRef
+import gg.aquatic.bot.punishment.PunishmentCascade
+import gg.aquatic.bot.punishment.PunishmentStore
+import gg.aquatic.bot.punishment.VerificationGuard
+import gg.aquatic.bot.verify.ClaimFlags
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.junit.jupiter.api.Tag
+import org.slf4j.LoggerFactory
+import java.time.Duration
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+@Tag("integration")
+class ReviewServiceIT {
+    private class RecordingChannel : ReviewChannel {
+        val posted = mutableListOf<ReviewCard>()
+        val flags = mutableListOf<ClaimFlag>()
+        val decided = mutableListOf<Pair<Long, String>>()
+        var failPost = false
+        private var nextId = 9000L
+
+        override suspend fun problems(): List<String> = emptyList()
+
+        override suspend fun postReview(card: ReviewCard): Long {
+            if (failPost) throw ReviewChannelUnavailable("down")
+            posted += card
+            return nextId++
+        }
+
+        override suspend fun postFlag(flag: ClaimFlag) {
+            flags += flag
+        }
+
+        override suspend fun markDecided(messageId: Long, text: String) {
+            decided += messageId to text
+        }
+    }
+
+    private val fixture = ExpiryFixture()
+    private val channel = RecordingChannel()
+    private val punishments = PunishmentStore(
+        fixture.database,
+        fixture.audited,
+        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms, LicenseInactiveListener { id, _, _ -> fixture.inactive += id }),
+        fixture.grants,
+        fixture.licenses,
+        fixture.policies,
+        fixture.clock,
+    )
+    private val links = PurchaseLinks(fixture.database)
+    private val reviews = ReviewStore(fixture.database)
+    private val cascade = LicenseCascade(
+        fixture.grants,
+        fixture.policies,
+        fixture.dms,
+        ReconcileTrigger { fixture.reconciled += it },
+        LicenseInactiveListener { id, _, _ -> fixture.inactive += id },
+        fixture.clock,
+    )
+    private val licenseService = LicenseService(fixture.audited, fixture.licenses, fixture.policies, cascade, fixture.clock)
+    private val flags = ClaimFlags(
+        fixture.audited,
+        channel,
+        fixture.clock,
+        AuditBurstLimit(fixture.clock, 100, "claim conflicts", LoggerFactory.getLogger(ReviewServiceIT::class.java)),
+    )
+    private val product = fixture.product()
+    private val names = mutableMapOf(product to "Crates")
+    private val service = ReviewService(
+        fixture.audited, reviews, links, licenseService, fixture.licenses, punishments, channel, flags, fixture.dms,
+        { names[it] }, fixture.clock,
+    )
+    private val linker = PurchaseLinker(
+        fixture.audited, VerificationGuard(punishments), fixture.licenses, LicenseSync(fixture.licenses, cascade), links, fixture.clock,
+        ReviewOtherClaims(reviews),
+    )
+    private val proof = Proof("proof.png", "image/png", 1000, "https://cdn.discordapp.com/attachments/1/2/proof.png")
+    private val reason = checkNotNull(Reason.parse("proof checked"))
+    private val staff = 111L
+    private val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
+
+    private fun submit(user: Long, product: Long = this.product, ref: String? = "42-7") =
+        runBlocking { service.submit(user, Marketplace.BUILTBYBIT, product, ref, "my note", proof) }
+
+    private fun approve(reviewId: Long, by: Long = staff, duration: Duration? = null, isStaff: Boolean = true) =
+        runBlocking { service.decide(by, isStaff, reviewId, true, reason, duration) }
+
+    private fun deny(reviewId: Long, by: Long = staff) = runBlocking { service.decide(by, true, reviewId, false, reason, null) }
+
+    private fun submitted(user: Long, ref: String? = "42-7") = assertIs<SubmitResult.Submitted>(submit(user, ref = ref)).reviewId
+
+    private fun status(reviewId: Long) = checkNotNull(runBlocking { reviews.find(reviewId) }).status
+
+    private fun auditRows(action: String): Int = runBlocking {
+        fixture.database.transaction { AuditTable.selectAll().where { AuditTable.action eq action }.count().toInt() }
+    }
+
+    private fun licensesOf(user: Long) = runBlocking { fixture.licenses.licensesOf(user) }
+
+    @Test
+    fun `a submission is stored pending, posted to staff with its message id and audited`() {
+        val id = submitted(1L)
+
+        assertEquals(ReviewStatus.PENDING, status(id))
+        assertEquals(listOf(id), channel.posted.map { it.reviewId })
+        assertEquals(9000L, runBlocking { reviews.find(id) }?.messageId)
+        assertEquals(1, auditRows("verify.review_submit"))
+        assertEquals(emptyList(), licensesOf(1L))
+    }
+
+    @Test
+    fun `an approval gives a license of the marketplace with the chosen expiry, closes the card and tells the member`() {
+        val id = submitted(1L)
+
+        val result = assertIs<DecideResult.Approved>(approve(id, duration = Duration.ofDays(30)))
+
+        val license = licensesOf(1L).single()
+        assertEquals(result.licenseId, license.id)
+        assertEquals(LicenseSource.BUILTBYBIT, license.source)
+        assertEquals(fixture.clock.instant().plus(Duration.ofDays(30)), license.expiresAt)
+        assertEquals(ReviewStatus.APPROVED, status(id))
+        assertEquals(1, auditRows("verify.review_approve"))
+        assertEquals(1, channel.decided.size)
+        assertEquals(1, fixture.dms.to(1L).size)
+    }
+
+    @Test
+    fun `a denial gives nothing and the member is told the reason`() {
+        val id = submitted(1L)
+
+        assertEquals(DecideResult.Denied, deny(id))
+
+        assertEquals(emptyList(), licensesOf(1L))
+        assertEquals(ReviewStatus.DENIED, status(id))
+        assertTrue(fixture.dms.to(1L).single().contains("proof checked"))
+        assertEquals(1, auditRows("verify.review_deny"))
+    }
+
+    @Test
+    fun `a click by someone without the staff permission or on one's own review writes nothing`() {
+        val id = submitted(1L)
+
+        assertEquals(DecideResult.NotStaff, approve(id, by = 5L, isStaff = false))
+        assertEquals(DecideResult.SelfDecision, approve(id, by = 1L))
+
+        assertEquals(ReviewStatus.PENDING, status(id))
+        assertEquals(emptyList(), licensesOf(1L))
+        assertEquals(0, auditRows("verify.review_approve"))
+    }
+
+    @Test
+    fun `a decided review cannot be decided again`() {
+        val id = submitted(1L)
+        approve(id)
+
+        assertEquals(DecideResult.AlreadyDecided, deny(id))
+        assertEquals(DecideResult.AlreadyDecided, approve(id, by = 112L))
+        assertEquals(1, licensesOf(1L).size)
+    }
+
+    @Test
+    fun `a second pending review of the same product is refused and a fourth pending review is too many`() {
+        submitted(1L)
+        assertEquals(SubmitResult.AlreadyPending, submit(1L, ref = null))
+
+        val others = (1..3).map { fixture.product("p$it").also { id -> names[id] = "P$it" } }
+        assertIs<SubmitResult.Submitted>(submit(1L, others[0], null))
+        assertIs<SubmitResult.Submitted>(submit(1L, others[1], null))
+        assertEquals(SubmitResult.TooManyPending, submit(1L, others[2], null))
+        assertEquals(3, channel.posted.size)
+    }
+
+    @Test
+    fun `a card that cannot be posted discards the review and the member may submit again`() {
+        channel.failPost = true
+
+        assertEquals(SubmitResult.StaffUnreachable, submit(1L))
+
+        channel.failPost = false
+        val again = assertIs<SubmitResult.Submitted>(submit(1L))
+        assertEquals(ReviewStatus.PENDING, status(again.reviewId))
+        assertEquals(1, auditRows("verify.review_discard"))
+    }
+
+    @Test
+    fun `two staff members approving at once give exactly one license`() {
+        val id = submitted(1L)
+
+        val results = runBlocking {
+            listOf(111L, 112L).map { staffId -> async(Dispatchers.IO) { service.decide(staffId, true, id, true, reason, null) } }.awaitAll()
+        }
+
+        assertEquals(1, results.count { it is DecideResult.Approved })
+        assertEquals(1, results.count { it == DecideResult.AlreadyDecided })
+        assertEquals(1, licensesOf(1L).size)
+    }
+
+    @Test
+    fun `a payment approved by staff for one member is refused to another member claiming it through the marketplace`() {
+        approve(submitted(1L))
+
+        val purchase = MarketplacePurchase(payment, "7", product, null, PurchaseState.Active(null))
+
+        assertEquals(LinkResult.AlreadyClaimed, runBlocking { linker.link(2L, purchase) })
+        assertEquals(emptyList(), licensesOf(2L))
+    }
+
+    @Test
+    fun `a payment already linked to a member cannot be approved for a second member, even by a review that was pending before`() {
+        val pending = submitted(2L)
+        val purchase = MarketplacePurchase(payment, "7", product, null, PurchaseState.Active(null))
+        assertIs<LinkResult.Linked>(runBlocking { linker.link(1L, purchase) })
+
+        assertEquals(DecideResult.ClaimedByOther, approve(pending))
+
+        assertEquals(emptyList(), licensesOf(2L))
+        assertEquals(ReviewStatus.PENDING, status(pending))
+    }
+
+    @Test
+    fun `naming a payment another member holds is refused, flagged to staff once and audited once however often it is repeated`() {
+        val purchase = MarketplacePurchase(payment, "7", product, null, PurchaseState.Active(null))
+        assertIs<LinkResult.Linked>(runBlocking { linker.link(1L, purchase) })
+
+        assertEquals(SubmitResult.ClaimedByOther, submit(2L))
+        assertEquals(SubmitResult.ClaimedByOther, submit(2L))
+
+        assertEquals(1, channel.flags.size)
+        assertEquals(1, auditRows("verify.claim_conflict"))
+        assertEquals(0, channel.posted.size)
+        assertEquals(SubmitResult.AlreadyYours, submit(1L))
+    }
+
+    @Test
+    fun `an approval never writes a purchase row, because the poller would take that license back`() {
+        assertIs<DecideResult.Approved>(approve(submitted(1L)))
+
+        assertEquals(null, runBlocking { links.find(payment) })
+    }
+
+    @Test
+    fun `a blacklisted payment or member cannot submit, and a review pending before the blacklisting cannot be approved`() {
+        val pending = submitted(1L)
+        runBlocking { ChargebackHook(punishments).chargeback(payment, 9L) }
+
+        assertEquals(SubmitResult.Blacklisted, submit(2L))
+        assertEquals(SubmitResult.Blacklisted, submit(9L, ref = null))
+        assertEquals(DecideResult.Blacklisted, approve(pending))
+        assertEquals(emptyList(), licensesOf(1L))
+        assertEquals(ReviewStatus.PENDING, status(pending))
+    }
+}

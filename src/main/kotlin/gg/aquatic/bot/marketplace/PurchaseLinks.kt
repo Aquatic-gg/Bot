@@ -70,6 +70,13 @@ class PurchaseLinks(private val database: Database) {
         LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.singleOrNull()?.get(LicenseTable.holderDiscordId)
     }
 
+    /** [claimantOf] inside the caller's transaction, for a caller that already holds [lockPayment]. */
+    fun claimantIn(scope: AuditScope, payment: PaymentRef): Long? = scope.tx.run {
+        val licenseId = MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()
+            ?.get(MarketplacePurchaseTable.licenseId) ?: return@run null
+        LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.singleOrNull()?.get(LicenseTable.holderDiscordId)
+    }
+
     /**
      * Holds the claim on [payment] until the transaction ends, so two members claiming it at once take turns. A caller that
      * reads [claimantOf] and then links takes this first and reads again under it.
