@@ -7,9 +7,7 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.schedule.ScheduledJob
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.HttpTimeout
+import gg.aquatic.bot.stats.StatsStore
 import net.dv8tion.jda.api.entities.Guild
 import org.slf4j.LoggerFactory
 import java.time.Clock
@@ -17,7 +15,7 @@ import java.time.Clock
 /**
  * Every part of the ticket feature, built from its configuration so [gg.aquatic.bot.app.BotApplication] lists it once.
  * As a service it checks, once Discord is connected, that the bot may use the ticket channel; until that check passes
- * and whenever it fails, nobody can open a ticket and the reason is logged. On stop it releases the version lookups' client.
+ * and whenever it fails, nobody can open a ticket and the reason is logged. The version hint reads the stored [stats].
  */
 class TicketModule(
     private val config: TicketConfig,
@@ -27,8 +25,8 @@ class TicketModule(
     catalog: ProductCatalog,
     guild: () -> Guild?,
     gate: TicketGate,
+    stats: StatsStore,
     clock: Clock = Clock.systemUTC(),
-    private val client: HttpClient = versionClient(),
 ) : Service {
     override val name: String = "tickets"
 
@@ -42,7 +40,7 @@ class TicketModule(
     private val transcripts = TranscriptStore(database)
     private val service = TicketService(
         store, audited, discord, gateWhenReady(gate), catalog,
-        TranscriptWriter(transcripts, discord), config.supportRoleId, VersionLookup(client, clock),
+        TranscriptWriter(transcripts, discord), config.supportRoleId, VersionLookup(stats),
     )
 
     val interactions = TicketInteractions(service, guildId, config.channelId, config.supportRoleId)
@@ -58,24 +56,9 @@ class TicketModule(
         if (!ready) logger.error("Tickets stay closed: {}", problems.joinToString("; "))
     }
 
-    override suspend fun stop() {
-        client.close()
-    }
+    override suspend fun stop() = Unit
 
     private fun gateWhenReady(inner: TicketGate) = TicketGate { userId ->
         if (ready) inner.check(userId) else TicketGate.Decision.Denied("Tickets are not available right now. Please ask a staff member.")
-    }
-
-    private companion object {
-        const val CONNECT_TIMEOUT_MILLIS = 3_000L
-        const val REQUEST_TIMEOUT_MILLIS = 5_000L
-
-        fun versionClient() = HttpClient(CIO) {
-            followRedirects = false
-            install(HttpTimeout) {
-                connectTimeoutMillis = CONNECT_TIMEOUT_MILLIS
-                requestTimeoutMillis = REQUEST_TIMEOUT_MILLIS
-            }
-        }
     }
 }

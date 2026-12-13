@@ -80,6 +80,7 @@ object EnvConfig {
         val panel = PanelEnvConfig.load(env, guildId, problems)
         val tickets = TicketEnvConfig.load(env, problems)
         val api = ApiEnvConfig.load(env, problems, panelEnabled = panel != null)
+        val stats = StatsEnvConfig.load(env, problems)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
@@ -99,6 +100,7 @@ object EnvConfig {
             panel = panel,
             tickets = tickets,
             api = api,
+            stats = stats,
         )
     }
 

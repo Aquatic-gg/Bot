@@ -188,10 +188,9 @@ class TicketService(
     }
 
     private suspend fun postVersionHint(ticket: Ticket, product: Product, threadId: Long) {
-        val source = product.versionSource ?: return
         val lookup = versions ?: return
         try {
-            val latest = lookup.latest(source) ?: return
+            val latest = lookup.latest(product.id) ?: return
             discord.post(threadId, VersionHint.text(ticket.pluginVersion, latest))
         } catch (cancellation: CancellationException) {
             throw cancellation

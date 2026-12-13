@@ -27,6 +27,9 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `LOG_LEVEL` | no | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` (case-insensitive), default `INFO`; empty means the default, anything else stops the start |
 | `AUDIT_RETENTION_DAYS` | no | Days to keep audit entries, 30 to 3650; empty keeps them forever (the default), anything else stops the start |
 | `RECONCILE_INTERVAL_MINUTES` | no | Minutes between full role reconciliation passes, 5 to 1440, default `60`; anything else stops the start |
+| `STATS_REFRESH_MINUTES` | no | Minutes between refreshes of a product's marketplace and bStats numbers, 30 to 1440, default `60`; anything else stops the start (see Product stats) |
+| `GITHUB_API_TOKEN` | no | Token that lifts the GitHub rate limit for release lookups; printable ASCII, at most 256 characters; never logged |
+| `BUILTBYBIT_API_TOKEN` | no | BuiltByBit API token; without it BuiltByBit products are not refreshed (see Product stats); never logged |
 | `CUSTOMER_ROLE_ID` | no | Role every license holder gets besides the product role; empty means no customer role, otherwise a positive role id |
 | `PANEL_BASE_URL` | with the panel | Public origin of the staff panel, `https://panel.example` (no path); plain `http` only for `localhost` |
 | `DISCORD_CLIENT_ID` | with the panel | OAuth2 client id of the Discord application |
@@ -278,12 +281,24 @@ Flow:
 
 - A member presses **Open a ticket** and fills a form: the product, Minecraft version, server software, plugin version and an optional https log link. The ticket gets a private thread named `[P1]` or `[P2]` with its number and product. `[P1]` is a buyer: the person holds an active license of that product (a license shared with them counts once shared licenses are provided to the bot; none are yet); others, and holders whose license is expired or suspended, are `[P2]` (the opening message says when the license is inactive). The support role is mentioned once, in the opening message; text people type is never allowed to ping anyone.
 - A person has at most `TICKET_MAX_OPEN` tickets open at once. The limit holds when two forms arrive together.
-- The thread shows the reported plugin version next to the latest one when the product has a version source (`/product add ... version-source`). The source must answer an https request within 3 seconds with at most 16 KB; the result is a JSON object with `name` or `version`, or plain text whose first line is the version. A version is remembered for 30 minutes, a failure for 5. When it fails, the ticket simply has no hint.
+- The thread shows the reported plugin version next to the latest one when the stored product stats hold a version (see Product stats). The ticket makes no request of its own and never fetches a URL staff typed; a product with no stored version simply has no hint.
 - Staff claim and close with the buttons in the thread. Closing locks and archives the thread, stores the transcript and sends it to the opener as `ticket-<id>.txt` in a direct message with rating buttons 1 to 5. The opener can rate once; the buttons are removed after. A person whose direct messages are closed does not get the file; the transcript is kept and staff fetch it with `/ticket transcript id`.
 - After `TICKET_INACTIVITY_WARN_HOURS` without a message the thread gets a warning mentioning the opener; a message from anyone (not a bot) clears it. After `TICKET_INACTIVITY_CLOSE_HOURS` more hours without one the ticket is closed like a staff close, recorded in the audit log as the system actor `ticket-inactivity`. The license marker never decides this. A ticket whose thread was deleted is closed the same way, as `ticket-thread-gone`. A job runs every 10 minutes, finishes a transcript an interrupted close still owed (only for tickets closed more than 2 minutes ago) and removes tickets that never received a thread.
 - `/ticket stats [days]` (1 to 365, default 30, private): tickets opened and closed, the median and 90th percentile time to the first staff reply, and per staff member how many tickets they claimed and closed.
 
 Data: a ticket stores the reported versions and log link, the timestamps, the rating and the transcript text. People are kept as pseudonymous subject ids, never as a Discord id (see Audit: personal data), so erasing a person means clearing the Discord id in `subjects`; the transcript table is keyed by the same subject id and can be deleted by it. The transcript holds what everyone wrote in the thread, up to 2 MB, plus attachment links. With `TICKET_TRANSCRIPT_RETENTION_DAYS` set a daily job deletes transcripts older than that; the ticket row stays. Staff claims and closes are audited with the opener as the affected subject; reading a transcript with `/ticket transcript` is not.
+
+## Product stats
+
+A job refreshes, for every active product, the latest version, supported Minecraft versions, rating and review count from its marketplace, and the server and player counts from bStats. The numbers are stored in `product_stats`, so a restart loses nothing and the ticket version hint reads them.
+
+- **Sources.** The product's version source decides the marketplace: a SpigotMC resource URL (Spiget), a Modrinth project URL, a BuiltByBit resource URL or a GitHub repository or release URL. A product with no recognised version source falls back to its `github-repo`. The URL staff typed is only parsed for the id or slug; the bot requests fixed provider hosts, never the typed address. bStats uses the product's `bstats-id`.
+- **Last good value.** A failed refresh keeps the stored value, records the failure and logs one warning with the product and reason; numbers of a previous, different source are dropped. A failure is retried sooner than a success, and a `Retry-After` or rate-limit reset from a provider is honoured. A product change triggers a refresh shortly after it commits.
+- **Newest version.** A GitHub release newer than the marketplace listing is shown first, so a lagging marketplace does not hide a release.
+- **Ratings.** Modrinth has no ratings and GitHub none either; those fields stay empty for them.
+- **Requests.** One guarded client serves every provider: allowlisted hosts, public addresses only, no automatic redirects, a size cap and a timeout, and a descriptive `User-Agent`.
+
+**BuiltByBit is NOT_VERIFIED.** Its API documentation was not reachable when this was written, so the endpoints (`/v1/resources/{id}` and `.../versions/latest`), the `Authorization: Private <token>` header and the field names are unconfirmed against the live service. It is off unless `BUILTBYBIT_API_TOKEN` is set, and a response of an unexpected shape is recorded as a failed refresh rather than guessed at. Verify it against a real token before relying on it.
 
 ## Layout
 
@@ -301,6 +316,7 @@ src/main/kotlin/gg/aquatic/bot
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   ticket/            tickets: TicketService, TicketStore, TicketInteractions, TicketCommand, lifecycle jobs, VersionLookup
+  stats/             product stats: StatsRefresher, StatsStore, DisplayVersion, StatsModule; source/ (Spiget, Modrinth, GitHub, BuiltByBit, bStats), fetch/ (guarded fetcher)
   api/               public API: read/ (catalog routes, cache, ETags), hook/ (rebuild hook), OpenApiRoutes, ApiEndpoint
   faq/               FAQ: FaqEntry, FaqParser, FaqCatalog, FaqSearch, FaqText, FaqCommand
   http/              HttpServer, HttpRoutes, HealthRoutes

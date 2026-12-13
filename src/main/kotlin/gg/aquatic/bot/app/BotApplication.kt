@@ -54,6 +54,7 @@ import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
+import gg.aquatic.bot.stats.StatsModule
 import gg.aquatic.bot.subuser.SubuserButtons
 import gg.aquatic.bot.subuser.SubuserCommand
 import gg.aquatic.bot.subuser.SubuserGrantStore
@@ -155,18 +156,28 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
+    // The stored numbers of every product: the refresher fills them, the ticket hint reads them.
+    private val stats = StatsModule(
+        config.stats,
+        database,
+        productCatalog,
+        BotApplication::class.java.`package`?.implementationVersion ?: "dev",
+        clock,
+    )
+
     // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
     private val tickets: TicketModule? = config.tickets?.let {
-        TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll)
+        TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll, stats.store)
     }
 
-    // A committed product write drops the cached catalog first, then tells the website.
+    // A committed product write drops the cached catalog first, then tells the website and the stats refresher.
     private val productService = ProductService(
         AuditedTransactions(database),
         roleReconciler,
         ProductChangeListener {
             catalogCache.invalidate()
             rebuildHook?.changed()
+            stats.refresher.changed()
         },
     )
 
@@ -241,6 +252,7 @@ class BotApplication(private val config: BotConfig) {
         panel?.sweepJob,
         panelAuditTrail,
         rejectionAudit,
+        stats.job,
     ) + tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
@@ -251,6 +263,7 @@ class BotApplication(private val config: BotConfig) {
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
+        stats,
         tickets,
         roleReconciler,
         JobScheduler(jobs),

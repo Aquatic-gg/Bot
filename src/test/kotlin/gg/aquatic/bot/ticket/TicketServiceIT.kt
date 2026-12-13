@@ -4,12 +4,10 @@ import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.product.ProductCatalog
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
+import gg.aquatic.bot.stats.InMemoryStatsStore
+import gg.aquatic.bot.stats.MarketStats
+import gg.aquatic.bot.stats.ProductStats
+import gg.aquatic.bot.stats.StatsStore
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
@@ -37,7 +35,7 @@ class TicketServiceIT {
     private fun service(versions: VersionLookup? = null, gate: TicketGate = TicketGate.AllowAll) =
         TicketService(store, fixtures.audited, discord, gate, ProductCatalog(fixtures.database), writer, SUPPORT_ROLE, versions)
 
-    private fun lookup(respond: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) = VersionLookup(HttpClient(MockEngine(respond)))
+    private fun lookup(stats: StatsStore) = VersionLookup(stats)
 
     private fun form() = RawTicketForm(product.toString(), "1.21.4", "Paper", "4.2.0", null)
 
@@ -223,7 +221,9 @@ class TicketServiceIT {
 
     @Test
     fun `an outdated plugin version is pointed out in the thread without pinging anyone`() {
-        val service = service(versions = lookup { respond("""{"name":"4.3.1"}""") })
+        val stats = InMemoryStatsStore()
+        runBlocking { stats.saveMarket(product, MarketStats(sourceRef = "spiget:1", version = "4.3.1", fetchedAt = Instant.now())) }
+        val service = service(versions = lookup(stats))
 
         val ticket = open(service)
 
@@ -234,8 +234,11 @@ class TicketServiceIT {
     }
 
     @Test
-    fun `a version source that fails leaves the ticket open with no hint`() {
-        val service = service(versions = lookup { throw IOException("connection reset") })
+    fun `a stats store that fails leaves the ticket open with no hint`() {
+        val broken = object : StatsStore by InMemoryStatsStore() {
+            override suspend fun find(productId: Long): ProductStats = throw IOException("connection reset")
+        }
+        val service = service(versions = lookup(broken))
 
         val answer = runBlocking { service.open(opener, form()) }
 
