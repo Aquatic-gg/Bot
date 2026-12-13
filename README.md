@@ -4,7 +4,7 @@ The Aquatic community Discord bot: a Kotlin service (JDA, Ktor, PostgreSQL) that
 
 ## Quick start
 
-1. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`, `DISCORD_GUILD_ID` and `DATABASE_PASSWORD` (the other database values are set by `compose.yaml`).
+1. Copy `.env.example` to `.env` and fill in `DISCORD_TOKEN`, `DISCORD_GUILD_ID`, `DATABASE_PASSWORD` and `DATABASE_MIGRATION_PASSWORD`, two different values (the other database values are set by `compose.yaml`; see Database roles and upgrade).
 2. Invite the bot to your guild with the `bot` and `applications.commands` scopes.
 3. Run `docker compose up --build`.
 4. In the guild, `/health` (needs the Manage Server permission) answers privately with the gateway ping, readiness, uptime and version.
@@ -18,8 +18,10 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DISCORD_TOKEN` | yes | Bot token from the Discord developer portal |
 | `DISCORD_GUILD_ID` | yes | The community guild; commands are registered for it only |
 | `DATABASE_URL` | yes | `jdbc:postgresql://host:port/database`, without credentials and without `socketTimeout` in the URL (use `DATABASE_SOCKET_TIMEOUT_SECONDS`) |
-| `DATABASE_USER` | yes | Database user |
-| `DATABASE_PASSWORD` | yes | Database password |
+| `DATABASE_USER` | yes | Database user the bot serves as; with `DATABASE_MIGRATION_USER` set, a restricted role of 1 to 63 letters, digits and underscores that must already exist |
+| `DATABASE_PASSWORD` | yes | Password of `DATABASE_USER` |
+| `DATABASE_MIGRATION_USER` | no | Role that owns the schema and runs migrations; set together with `DATABASE_MIGRATION_PASSWORD` and different from `DATABASE_USER`. Unset: one role does both and the audit log is append-only against the bot only (a warning is logged) |
+| `DATABASE_MIGRATION_PASSWORD` | no | Password of `DATABASE_MIGRATION_USER`; both or neither |
 | `HTTP_HOST` | no | Bind address of the HTTP server, default `0.0.0.0` |
 | `HTTP_PORT` | no | HTTP port, default `8080` |
 | `DATABASE_POOL_SIZE` | no | Connection pool size 1 to 50, default `5` |
@@ -60,7 +62,7 @@ With tickets configured the bot also requests the `GUILD_MESSAGES` intent and a 
 
 Every staff-initiated or system change is recorded in the `audit_log` table in the same transaction as the change (`AuditedTransactions.write`); a write that records no entry is rolled back, except one that found nothing to change and says so. Staff with the Manage Server permission query it with `/audit product slug:` (archived products too), `/audit license id:` and `/audit user user:` (private answer, newest entries, oldest first, with the count of older ones not shown).
 
-- **Append-only**: a database trigger refuses `UPDATE` and `TRUNCATE`, and `DELETE` unless the session sets `bot.audit_purge` inside `audit_log_purge`; the application role must not set it anywhere else. The bot has no code path that changes or removes an entry. The database owner can still disable triggers, so the guarantee holds against the bot, not against the operator.
+- **Append-only**: a database trigger refuses `UPDATE` and `TRUNCATE`, and `DELETE` unless the session sets `bot.audit_purge` inside `audit_log_purge`; the application role must not set it anywhere else. The bot has no code path that changes or removes an entry. With `DATABASE_MIGRATION_USER` set (the compose default) the app role has no `DELETE`, `UPDATE`, `TRUNCATE` or `TRIGGER` on `audit_log`, owns nothing and cannot alter the triggers, and `audit_log_purge` is `SECURITY DEFINER`, so even a compromised bot cannot rewrite or drop entries; the owner role and the database superuser still can. Without it, the owner can still disable triggers and the guarantee holds against the bot code only.
 - **Retention**: with `AUDIT_RETENTION_DAYS` set, a daily job calls `audit_log_purge(days)`, the only way to delete entries; it removes whole entries older than the horizon and refuses less than 30 days. Unset, nothing is scheduled and entries are kept forever.
 - **Panel events**: login, denied login, logout, denied permission, rejected CSRF check, ended and revoked sessions and every panel action are entries with the actions `panel.*`, the target kind `ACCESS` (id 0) and the reason `<action> <outcome>`. The actor is the signed-in member, or the system source `panel` when nobody is signed in; the member is also the affected subject, so `/audit user` lists their sign-ins, and revoking a session makes the revoked member the affected subject. The snapshot holds the outcome, the path without query and a short reason code. The write is bounded to 2 seconds for the caller (see Staff panel); an event that missed it is in the log instead, and one whose write was only slow can end up in both.
 - **Personal data**: people appear as a pseudonymous subject id; the Discord id lives only in the `subjects` table, so erasing a person means clearing that one column and the history stays intact (the actor then shows as `erased`). Snapshots hold no Discord user id (product role and category ids are stored). The reason text is free text kept immutably: staff must not put personal data in it.
@@ -331,6 +333,18 @@ Panel events without a staff member (a refused or failed login at the callback) 
 ## Migrations
 
 Schema changes are SQL files in `src/main/resources/db/migration`, named `V<n>__<description>.sql` and applied at startup by [exposed-shift](https://github.com/MrLarkyy/exposed-shift). A merged migration is immutable (checksums are verified). The bot refuses to start against a database that holds a migration newer than the build.
+
+### Database roles and upgrade
+
+With `DATABASE_MIGRATION_USER` and `DATABASE_MIGRATION_PASSWORD` set, that role migrates and owns every table, then grants `DATABASE_USER` data access (select, insert, update, delete, sequences; no truncate, references or trigger; no delete or update on `audit_log`; nothing on the migration history tables) at each start, so tables added by later migrations are covered. The bot then serves as `DATABASE_USER` and refuses to start if that role is a superuser, owns tables, is a member of the owner role, or cannot append to `audit_log`; the message names the variable to fix. The role in `DATABASE_USER` must exist before the start.
+
+Upgrading an install that ran as one role:
+
+1. **Do nothing**: nothing changes, the bot keeps working as one role and logs a warning at each start.
+2. **Opt in without compose**: as the current owner, `CREATE ROLE bot_app LOGIN PASSWORD '...'`. Set `DATABASE_MIGRATION_USER` and `DATABASE_MIGRATION_PASSWORD` to the current owner's credentials and `DATABASE_USER` and `DATABASE_PASSWORD` to the new role, then restart. Grants are applied at the start; the owner stays the owner.
+3. **Compose with an existing volume** (the init scripts do not run again): put the old `DATABASE_PASSWORD` value into `DATABASE_MIGRATION_PASSWORD` and choose a new `DATABASE_PASSWORD`; run `docker compose up -d postgres`, then `docker compose exec postgres sh /docker-entrypoint-initdb.d/10-app-role.sh`, then `docker compose up -d`. A bot started before the role exists stops with a message naming `DATABASE_USER` and restarts until the role exists; no data changes.
+
+A fresh compose volume creates the `bot_app` role from `docker/postgres-init/10-app-role.sh` on first start. Migration `V11` makes `audit_log_purge` run with its owner's rights, which the retention job needs once the app role has no `DELETE`; an older build refuses a database that holds it.
 
 ## Tests
 

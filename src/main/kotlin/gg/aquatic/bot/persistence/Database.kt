@@ -36,7 +36,8 @@ class Database(private val config: BotConfig) : Service {
 
     /**
      * Opens the pool and migrates; any failure closes the pool again, because a failed start is never stopped.
-     * With a migration role the owner migrates and grants through a one-connection pool that is closed before the
+     * With a migration role the owner migrates and grants through a two-connection pool (the migration lock holds one,
+     * the migration itself needs another) that is closed before the
      * app pool opens, and the app role is checked to be restricted; without one a single role does both, as before.
      */
     override suspend fun start() {
@@ -71,7 +72,7 @@ class Database(private val config: BotConfig) : Service {
     }
 
     private fun migrateAsOwner() {
-        val pool = HikariDataSource(hikariConfig(config.migrationUser, config.migrationPassword, 1, "bot-db-migrate"))
+        val pool = HikariDataSource(hikariConfig(config.migrationUser, config.migrationPassword, 2, "bot-db-migrate"))
         var owner: ExposedDatabase? = null
         try {
             val connected = ExposedDatabase.connect(pool)

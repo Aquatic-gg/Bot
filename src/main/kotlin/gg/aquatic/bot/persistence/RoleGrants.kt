@@ -1,6 +1,7 @@
 package gg.aquatic.bot.persistence
 
 import gg.aquatic.bot.config.EnvConfig
+import org.jetbrains.exposed.v1.core.TextColumnType
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 
 /**
@@ -31,7 +32,11 @@ internal object RoleGrants {
             add("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA $inSchema TO $role")
             add("REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA $inSchema FROM $role")
             add("REVOKE UPDATE, DELETE ON $audit FROM $role")
-            for (table in HISTORY_TABLES) add("REVOKE ALL ON $inSchema.${quote(table)} FROM $role")
+            // The lock table exists only while a migration runs, so the revoke is conditional on the table being there.
+            for (table in HISTORY_TABLES) {
+                val qualified = "$inSchema.${quote(table)}"
+                add("DO \$\$ BEGIN IF to_regclass('${qualified.replace("'", "''")}') IS NOT NULL THEN REVOKE ALL ON $qualified FROM $role; END IF; END \$\$")
+            }
             add("REVOKE ALL ON FUNCTION $inSchema.$PURGE_FUNCTION FROM PUBLIC")
             add("GRANT EXECUTE ON FUNCTION $inSchema.$PURGE_FUNCTION TO $role")
         }
@@ -40,7 +45,7 @@ internal object RoleGrants {
     /** Runs as the owner. Idempotent: every statement can be repeated with the same result. */
     fun apply(tx: JdbcTransaction, appRole: String) {
         require(ROLE_NAME.matches(appRole)) { "${EnvConfig.DATABASE_USER} is not a plain role name" }
-        val exists = tx.exec("SELECT 1 FROM pg_roles WHERE rolname = '$appRole'") { it.next() } == true
+        val exists = tx.exec("SELECT 1 FROM pg_roles WHERE rolname = ?", listOf(TextColumnType() to appRole)) { it.next() } == true
         check(exists) { "The role named by ${EnvConfig.DATABASE_USER} does not exist; create it first (see the README, Database roles)" }
         val schema = tx.currentSchema()
         for (statement in grantStatements(schema, appRole)) tx.exec(statement)

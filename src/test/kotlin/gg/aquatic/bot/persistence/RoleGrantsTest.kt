@@ -24,6 +24,14 @@ class RoleGrantsTest {
     }
 
     @Test
+    fun `the history tables are revoked only where they exist`() {
+        val revokes = RoleGrants.grantStatements("public", "bot_app").filter { "schema_history" in it }
+
+        assertEquals(2, revokes.size)
+        assertTrue(revokes.all { "to_regclass(" in it && "REVOKE ALL ON" in it && "FROM \"bot_app\"" in it })
+    }
+
+    @Test
     fun `a role name that is not a plain identifier is refused`() {
         for (name in listOf("", "bot app", "bot\"", "bot;", "1bot")) {
             assertFailsWith<IllegalArgumentException>(name) { RoleGrants.grantStatements("public", name) }
