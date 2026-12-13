@@ -41,7 +41,7 @@ class PunishCommandTest {
     private val reply = mockk<ReplyCallbackAction>()
     private val hook = mockk<InteractionHook>()
     private val sent = slot<String>()
-    private val command = PunishCommand(store, catalog, moderation)
+    private val command = PunishCommand(PunishmentService(store, moderation), catalog)
 
     private fun asStaffInvoking(
         options: Map<String, OptionMapping>,

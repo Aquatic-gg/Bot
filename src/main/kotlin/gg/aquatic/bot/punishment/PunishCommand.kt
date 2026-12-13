@@ -6,11 +6,10 @@ import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.command.DurationInput
 import gg.aquatic.bot.command.SlashCommand
 import gg.aquatic.bot.command.StaffGate
-import gg.aquatic.bot.discord.MemberModeration
+import gg.aquatic.bot.discord.JdaPunishStandings
 import gg.aquatic.bot.discord.ModerationResult
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductCatalog
-import net.dv8tion.jda.api.Permission
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.commands.Command
 import net.dv8tion.jda.api.interactions.commands.OptionType
@@ -20,10 +19,9 @@ import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 
 /** Staff punishments of members. Always ephemeral; every punishment is audited with the invoking member and the typed reason. */
 class PunishCommand(
-    private val store: PunishmentStore,
+    private val service: PunishmentService,
     private val catalog: ProductCatalog,
-    private val moderation: MemberModeration,
-) : SlashCommand {
+): SlashCommand {
     override val data: SlashCommandData = StaffGate.restrict(
         Commands.slash("punish", "Warns, mutes, restricts or blacklists a member").addOptions(
             OptionData(OptionType.USER, "user", "The member", true),
@@ -53,20 +51,8 @@ class PunishCommand(
         val reason = Reason.parse(event.getOption("reason")?.asString.orEmpty()) ?: return "The reason must be 3 to 500 characters."
         val option = event.getOption("user")
         val user = option?.asUser ?: return "Pick a member."
-        if (user.isBot) return "Bots cannot be punished."
-        if (user.idLong == staff.discordUserId) return "You cannot punish yourself."
-        val member = option.asMember
-        if (member?.hasPermission(Permission.ADMINISTRATOR) == true) return "Members with the Administrator permission cannot be punished."
-        if (StaffGate.isStaff(member) && !invoker.hasPermission(Permission.ADMINISTRATOR)) return "Only an administrator can punish staff."
         val type = event.getOption("type")?.asString?.let { name -> PunishmentType.entries.firstOrNull { it.name == name } } ?: return "Unknown type."
         val duration = event.getOption(DURATION)?.asString?.let { DurationInput.parse(it) ?: return DURATION_PROBLEM }
-        if (type == PunishmentType.MUTE) {
-            if (duration == null) return "A mute needs a duration."
-            if (duration > MemberModeration.MAX_TIMEOUT) return "A mute lasts 28 days at most, the longest timeout Discord allows."
-            if (member == null) return "That member is not in the server, so they cannot be muted."
-            if (!invoker.canInteract(member)) return "You cannot mute a member whose highest role is not below yours."
-            if (event.guild?.selfMember?.canInteract(member) != true) return "The bot's highest role is not above that member's, so it cannot time them out."
-        }
         val payment = when (val parsed = payment(event, type)) {
             is Parsed.Bad -> return parsed.problem
             is Parsed.Ok -> parsed.value
@@ -75,24 +61,40 @@ class PunishCommand(
             catalog.admin(slug.trim()) ?: return "Unknown product."
         }
         val request = PunishmentRequest(user.idLong, type, product?.id, duration, payment)
-        return when (val result = store.create(staff, reason, request)) {
-            is PunishResult.Created -> created(result, request, event)
-            is PunishResult.AlreadyActive -> "<@${user.idLong}> already has this punishment active (#${result.punishmentId})."
-            is PunishResult.PaymentAdded -> "<@${user.idLong}> is already blacklisted (#${result.punishmentId}); the payment was added to it."
-            PunishResult.UnknownProduct -> "Unknown product."
-            else -> "Nothing was recorded."
+        val standing = JdaPunishStandings.of(invoker, option.asMember, user, event.guild?.selfMember)
+        val outcome = service.punish(staff, reason, request, standing)
+        return when (outcome) {
+            is PunishmentService.Outcome.Refused -> refusal(outcome.refusal)
+            is PunishmentService.Outcome.Stored -> when (val result = outcome.result) {
+                is PunishResult.Created -> created(result, request, outcome.discord)
+                is PunishResult.AlreadyActive -> "<@${user.idLong}> already has this punishment active (#${result.punishmentId})."
+                is PunishResult.PaymentAdded -> "<@${user.idLong}> is already blacklisted (#${result.punishmentId}); the payment was added to it."
+                PunishResult.UnknownProduct -> "Unknown product."
+                else -> "Nothing was recorded."
+            }
         }
     }
 
-    private suspend fun created(result: PunishResult.Created, request: PunishmentRequest, event: SlashCommandInteractionEvent): String {
+    private fun refusal(refusal: PunishRefusal): String = when (refusal) {
+        PunishRefusal.BOT -> "Bots cannot be punished."
+        PunishRefusal.SELF -> "You cannot punish yourself."
+        PunishRefusal.ADMINISTRATOR -> "Members with the Administrator permission cannot be punished."
+        PunishRefusal.STAFF_NEEDS_ADMIN -> "Only an administrator can punish staff."
+        PunishRefusal.MUTE_NEEDS_DURATION -> "A mute needs a duration."
+        PunishRefusal.MUTE_TOO_LONG -> "A mute lasts 28 days at most, the longest timeout Discord allows."
+        PunishRefusal.MUTE_NOT_IN_GUILD -> "That member is not in the server, so they cannot be muted."
+        PunishRefusal.MUTE_INVOKER_RANK -> "You cannot mute a member whose highest role is not below yours."
+        PunishRefusal.MUTE_BOT_RANK -> "The bot's highest role is not above that member's, so it cannot time them out."
+    }
+
+    private fun created(result: PunishResult.Created, request: PunishmentRequest, timeout: ModerationResult?): String {
         val head = "Recorded ${request.type.name} #${result.punishment.id} for <@${request.userId}>"
         val effect = when {
             request.type.withholdsAccess -> "; access to ${if (request.productId == null) "every product" else "that product"} is withheld from them and ${result.subusers} subuser(s)"
             else -> ""
         }
-        if (request.type != PunishmentType.MUTE) return "$head$effect."
-        val timeout = moderation.timeout(request.userId, checkNotNull(request.duration), "Staff mute, punishment #${result.punishment.id}")
         return when (timeout) {
+            null -> "$head$effect."
             ModerationResult.Applied -> "$head; the timeout is set."
             is ModerationResult.Denied -> "$head, but Discord refused the timeout: ${timeout.reason}. Set it by hand or pardon #${result.punishment.id}."
         }
