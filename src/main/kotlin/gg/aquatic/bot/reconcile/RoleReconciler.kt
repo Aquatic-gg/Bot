@@ -11,8 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import java.time.Instant
 
@@ -21,7 +24,8 @@ import java.time.Instant
  * nothing here is audited. State is read in one transaction; Discord is called only after it has closed. A member
  * who fails is logged and skipped, and when the state cannot be read nothing is changed at all.
  *
- * As a [ReconcileTrigger] it queues one member; [fullPass] queues everyone who holds a license or a managed role.
+ * As a [ReconcileTrigger] it queues one member; [fullPass] first finishes taking retired product roles from their
+ * holders, then queues everyone who holds a license or a managed role.
  */
 class RoleReconciler(
     private val database: Database,
@@ -39,6 +43,7 @@ class RoleReconciler(
     private val logger = LoggerFactory.getLogger(RoleReconciler::class.java)
     private val queue = ReconcileQueue(scope) { reconcile(it) }
     private val roleChanges = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+    private val moves = Mutex()
 
     override suspend fun start() {
         if (customerRoleId == null) logger.info("CUSTOMER_ROLE_ID is not set: license holders get their product role only")
@@ -46,7 +51,7 @@ class RoleReconciler(
     }
 
     override suspend fun stop() {
-        roleChanges.cancel()
+        roleChanges.coroutineContext.job.cancelAndJoin()
         queue.stop()
     }
 
@@ -57,6 +62,7 @@ class RoleReconciler(
     /** Queues every license holder, every user a license is shared with and every member holding a managed role. */
     suspend fun fullPass() {
         val state = loadState()
+        releaseRetired(state.retired)
         val users = LinkedHashSet(state.involvedUsers)
         val managed = DesiredRoles.managed(state, customerRoleId)
         if (managed.isNotEmpty()) {
@@ -73,8 +79,8 @@ class RoleReconciler(
     }
 
     /**
-     * The old role is no longer managed, so no pass would ever take it back: remove it from everyone who holds it
-     * (unless another product has taken it over), then queue the product's license holders for the new role.
+     * Queues the product's license holders for the new role and takes the old one from everyone who holds it. The old
+     * role stays recorded as retired until that has succeeded, so a failure or a stop leaves it to the next full pass.
      * Runs in the background so the command that changed the role is not held up by Discord's pacing.
      */
     override suspend fun roleChanged(productId: Long, oldRoleId: Long?) {
@@ -84,20 +90,42 @@ class RoleReconciler(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                logger.error("Could not move the role of product {} off role {}, the next full pass queues its license holders", productId, oldRoleId, failure)
+                logger.error("Could not move the role of product {} off role {}, the next full pass retries it", productId, oldRoleId, failure)
             }
         }
     }
 
     private suspend fun moveRole(productId: Long, oldRoleId: Long?) {
-        val state = loadState()
-        if (oldRoleId != null && oldRoleId !in DesiredRoles.managed(state, customerRoleId)) {
-            for (userId in gateway.membersWithAnyRole(setOf(oldRoleId))) {
-                apply(userId, oldRoleId, "remove") { gateway.remove(userId, oldRoleId, REASON) }
+        loadState().usersOf(productId).forEach { queue.enqueue(it) }
+        if (oldRoleId != null) moves.withLock { release(oldRoleId) }
+    }
+
+    /** Releases every retired role; one that fails is logged and stays retired. */
+    private suspend fun releaseRetired(retired: Set<Long>) {
+        for (roleId in retired) {
+            try {
+                moves.withLock { release(roleId) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                logger.error("Could not take retired role {} from its holders, the next full pass retries it", roleId, failure)
             }
         }
-        state.usersOf(productId).forEach { queue.enqueue(it) }
     }
+
+    /** Callers hold [moves]. Stops as soon as a product or the customer role has taken [roleId] over, then forgets it. */
+    private suspend fun release(roleId: Long) {
+        if (!isInUse(roleId)) {
+            for (userId in gateway.membersWithAnyRole(setOf(roleId))) {
+                if (isInUse(roleId)) break
+                apply(userId, roleId, "remove") { gateway.remove(userId, roleId, REASON) }
+            }
+        }
+        database.transaction { ProductQueries.forgetRetired(this, roleId) }
+    }
+
+    private suspend fun isInUse(roleId: Long): Boolean =
+        roleId == customerRoleId || database.transaction { ProductQueries.roleIds(this).containsValue(roleId) }
 
     /** Reconciles one member now; the queue calls it, tests may too. */
     suspend fun reconcile(userId: Long) {
@@ -141,7 +169,7 @@ class RoleReconciler(
         } else {
             licenses.relevantTo(this, userId, shared.filter { it.userId == userId }.map { it.licenseId })
         }
-        RoleState(ProductQueries.roleIds(this), relevant, shared, blocks.all())
+        RoleState(ProductQueries.roleIds(this), relevant, shared, blocks.all(), ProductQueries.retiredRoles(this))
     }
 
     private companion object {

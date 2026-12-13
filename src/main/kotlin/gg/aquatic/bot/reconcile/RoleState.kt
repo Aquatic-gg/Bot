@@ -9,6 +9,8 @@ class RoleState(
     val licenses: List<License>,
     grants: List<SubuserGrant> = emptyList(),
     blocks: List<AccessBlock> = emptyList(),
+    /** Roles no product has any more that members may still hold; managed until taken from everyone. */
+    val retired: Set<Long> = emptySet(),
 ) {
     private val licensesById: Map<Long, License> = licenses.associateBy { it.id }
     private val blocked: Set<AccessBlock> = blocks.toSet()

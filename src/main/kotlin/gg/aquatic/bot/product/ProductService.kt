@@ -17,6 +17,7 @@ import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
@@ -24,8 +25,9 @@ import org.postgresql.util.PSQLException
 
 /**
  * Every product write: it locks the product row, changes it and records who did what and why in the same transaction.
- * Input must come from [ProductRules]. A refused write changes and audits nothing. A changed role is passed to
- * [roleListener] once the write has committed.
+ * Input must come from [ProductRules]. A refused write changes and audits nothing. A role a product gives up is
+ * recorded as retired in the same transaction, so the bot still takes it from its holders if the follow-up is lost;
+ * the changed role is also passed to [roleListener] once the write has committed.
  */
 class ProductService(
     private val audited: AuditedTransactions,
@@ -44,6 +46,7 @@ class ProductService(
                     it[status] = ProductStatus.ACTIVE.name
                 }[ProductTable.id]
             }
+            input.discordRoleId?.let { ProductQueries.forgetRetired(this, it) }
             val created = ProductQueries.load(this, ProductTable.id eq id).single()
             scope.record(CREATE, target(id), after = Snapshot(created.fields()))
             created
@@ -74,6 +77,8 @@ class ProductService(
             scope.record(UPDATE, target(id), Snapshot(before.filterKeys { it in changed }), Snapshot(changed))
             if ("role" in changed) {
                 val oldRole = before["role"]?.toLong()
+                if (oldRole != null) RetiredRoleTable.insertIgnore { it[roleId] = oldRole }
+                after["role"]?.toLong()?.let { ProductQueries.forgetRetired(this, it) }
                 scope.afterCommit { roleListener.roleChanged(id, oldRole) }
             }
             ProductQueries.load(this, ProductTable.id eq id).single()

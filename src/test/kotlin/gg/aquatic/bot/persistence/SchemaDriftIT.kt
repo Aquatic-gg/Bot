@@ -5,6 +5,7 @@ import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.product.ProductListingTable
 import gg.aquatic.bot.product.ProductTable
+import gg.aquatic.bot.product.RetiredRoleTable
 import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
 import io.github.mrlarkyy.exposedshift.testing.SchemaDrift
 import org.junit.jupiter.api.Tag
@@ -13,7 +14,7 @@ import kotlin.test.assertTrue
 
 @Tag("integration")
 class SchemaDriftIT {
-    private val allTables = listOf(SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable)
+    private val allTables = listOf(SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable)
 
     @Test
     fun `migrations produce the schema the Exposed tables declare`() {

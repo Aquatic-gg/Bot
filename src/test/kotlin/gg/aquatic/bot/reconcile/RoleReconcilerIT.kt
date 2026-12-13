@@ -12,10 +12,12 @@ import gg.aquatic.bot.product.Change
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductInput
 import gg.aquatic.bot.product.ProductPatch
+import gg.aquatic.bot.product.ProductQueries
 import gg.aquatic.bot.product.ProductResult
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.Validation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -205,6 +207,76 @@ class RoleReconcilerIT {
         eventually { gateway.members.getValue(1L) == setOf(CUSTOMER_ROLE) && gateway.members.getValue(3L).isEmpty() }
 
         reconciler.stop()
+    }
+
+    private fun retired(): Set<Long> = runBlocking { database.transaction { ProductQueries.retiredRoles(this) } }
+
+    @Test
+    fun `a role move whose member search fails leaves the role retired and the next full pass finishes it`() = runBlocking {
+        license(crates, 1L)
+        val inner = FakeGuildRoleGateway(mapOf(1L to setOf(CRATES_ROLE, CUSTOMER_ROLE), 3L to setOf(CRATES_ROLE)))
+        val gateway = ScriptedGuildRoleGateway(inner).also { it.failingSearches = 1 }
+        val reconciler = reconciler(gateway)
+        service = ProductService(audited, reconciler)
+
+        changeRole("crates", NEW_ROLE)
+        eventually { gateway.failingSearches == 0 }
+
+        assertEquals(setOf(CRATES_ROLE), retired())
+        assertEquals(setOf(CRATES_ROLE), inner.members.getValue(3L))
+
+        reconciler.fullPass()
+
+        assertEquals(emptySet(), inner.members.getValue(3L))
+        assertEquals(emptySet(), retired())
+        reconciler.stop()
+    }
+
+    @Test
+    fun `a role move that never ran is finished by a full pass`() = runBlocking {
+        val gateway = FakeGuildRoleGateway(mapOf(3L to setOf(CRATES_ROLE, UNMANAGED)))
+        val reconciler = reconciler(gateway)
+
+        changeRole("crates", null)
+        assertEquals(setOf(CRATES_ROLE), retired())
+        reconciler.fullPass()
+
+        assertEquals(setOf(UNMANAGED), gateway.members.getValue(3L))
+        assertEquals(emptySet(), retired())
+        reconciler.stop()
+    }
+
+    @Test
+    fun `a role given up and taken back while its move runs is not taken from the members the move has not reached`() = runBlocking {
+        val inner = FakeGuildRoleGateway(mapOf(3L to setOf(CRATES_ROLE), 4L to setOf(CRATES_ROLE)))
+        val gateway = ScriptedGuildRoleGateway(inner).also { it.removalGate = CompletableDeferred() }
+        val reconciler = reconciler(gateway)
+        service = ProductService(audited, reconciler)
+
+        changeRole("crates", NEW_ROLE)
+        withTimeout(10_000) { gateway.removalHeld.await() }
+        changeRole("crates", CRATES_ROLE)
+        gateway.removalGate?.complete(Unit)
+        eventually { retired().isEmpty() }
+
+        assertEquals(1, inner.changes().count { it.startsWith("remove") && it.endsWith(" $CRATES_ROLE") })
+        assertEquals(1, inner.members.values.count { CRATES_ROLE in it })
+        reconciler.stop()
+    }
+
+    @Test
+    fun `stop waits for a role move in flight`() = runBlocking {
+        val inner = FakeGuildRoleGateway(mapOf(3L to setOf(CRATES_ROLE)))
+        val gateway = ScriptedGuildRoleGateway(inner).also { it.removalGate = CompletableDeferred() }
+        val reconciler = reconciler(gateway)
+        service = ProductService(audited, reconciler)
+
+        changeRole("crates", NEW_ROLE)
+        withTimeout(10_000) { gateway.removalHeld.await() }
+        reconciler.stop()
+
+        assertEquals(true, gateway.removalInterrupted)
+        assertEquals(setOf(CRATES_ROLE), retired())
     }
 
     @Test

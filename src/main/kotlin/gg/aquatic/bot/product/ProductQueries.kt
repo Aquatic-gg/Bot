@@ -2,8 +2,10 @@ package gg.aquatic.bot.product
 
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 
@@ -27,6 +29,15 @@ internal object ProductQueries {
     /** Role of every product, archived ones included; null for a product without a role. */
     fun roleIds(tx: JdbcTransaction): Map<Long, Long?> = tx.run {
         ProductTable.select(ProductTable.id, ProductTable.discordRoleId).associate { it[ProductTable.id] to it[ProductTable.discordRoleId] }
+    }
+
+    /** Roles products gave up that the bot still has to take from their holders. */
+    fun retiredRoles(tx: JdbcTransaction): Set<Long> = tx.run {
+        RetiredRoleTable.selectAll().mapTo(mutableSetOf()) { it[RetiredRoleTable.roleId] }
+    }
+
+    fun forgetRetired(tx: JdbcTransaction, roleId: Long) {
+        tx.run { RetiredRoleTable.deleteWhere { RetiredRoleTable.roleId eq roleId } }
     }
 
     fun ResultRow.toListing() = Listing(

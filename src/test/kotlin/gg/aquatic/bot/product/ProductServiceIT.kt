@@ -186,4 +186,39 @@ class ProductServiceIT {
             history(created.id).map { it.action.value },
         )
     }
+
+    private fun retired(): Set<Long> = runBlocking { database.transaction { ProductQueries.retiredRoles(this) } }
+
+    private fun setRole(slug: String, role: Long?) {
+        val patch = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(role))).value
+        ok(runBlocking { service.update(staff, reason, slug, patch) })
+    }
+
+    @Test
+    fun `a role a product gives up is retired in the same write, a role it takes again is not`() = runBlocking {
+        ok(service.create(staff, reason, input("crates", role = 9L)))
+
+        setRole("crates", 10L)
+        assertEquals(setOf(9L), retired())
+
+        setRole("crates", null)
+        assertEquals(setOf(9L, 10L), retired())
+
+        setRole("crates", 9L)
+        assertEquals(setOf(10L), retired())
+
+        ok(service.create(staff, reason, input("tags", role = 10L).copy(name = "Tags")))
+        assertEquals(emptySet(), retired())
+    }
+
+    @Test
+    fun `a refused role change retires nothing`() = runBlocking {
+        ok(service.create(staff, reason, input("crates", role = 9L)))
+        ok(service.create(staff, reason, input("tags", role = 10L).copy(name = "Tags")))
+
+        val patch = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(10L))).value
+        assertIs<ProductResult.Rejected>(service.update(staff, reason, "crates", patch))
+
+        assertEquals(emptySet(), retired())
+    }
 }

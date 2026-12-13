@@ -3,11 +3,12 @@ package gg.aquatic.bot.reconcile
 import java.time.Instant
 
 object DesiredRoles {
-    /** Every role the bot may add or remove: all product roles and the customer role. */
+    /** Every role the bot may add or remove: all product roles, the customer role and retired roles (never desired, so removed). */
     fun managed(state: RoleState, customerRoleId: Long?): Set<Long> =
         buildSet {
             state.products.values.forEach { role -> if (role != null) add(role) }
             if (customerRoleId != null) add(customerRoleId)
+            addAll(state.retired)
         }
 
     /**
