@@ -17,9 +17,10 @@ object ApiEnvConfig {
 
     /**
      * The two hook variables work as a group; a partly set group adds a problem naming the one that is missing.
-     * [staffConfigured] says whether the staff role mapping is set: the write API checks staff against it.
+     * The API checks staff against the role mapping: [staffConfigured] says it is readable, [staffMappingSet] that a
+     * mapping variable is set at all (an unreadable one has already reported its own problem).
      */
-    fun load(env: Map<String, String>, problems: MutableList<String>, staffConfigured: Boolean): ApiConfig {
+    fun load(env: Map<String, String>, problems: MutableList<String>, staffConfigured: Boolean, staffMappingSet: Boolean = staffConfigured): ApiConfig {
         fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
 
         // One setting for the panel login limit and the API limits; the panel group may already have reported an unreadable value.
@@ -29,7 +30,7 @@ object ApiEnvConfig {
         return ApiConfig(
             trustProxy,
             hook(value(REBUILD_HOOK_URL), value(REBUILD_HOOK_SECRET), problems),
-            serviceKeys(value(BOT_API_KEYS), staffConfigured, problems),
+            serviceKeys(value(BOT_API_KEYS), staffConfigured || staffMappingSet, problems),
         )
     }
 

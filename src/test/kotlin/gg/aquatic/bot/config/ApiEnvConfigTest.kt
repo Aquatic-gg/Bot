@@ -105,6 +105,16 @@ class ApiEnvConfigTest {
     }
 
     @Test
+    fun `an unreadable staff mapping is the only problem next to service keys`() {
+        for (name in listOf("STAFF_ROLE_PERMISSIONS", "PANEL_ROLE_PERMISSIONS")) {
+            val found = problems(keys + (name to "111:unknown.key"))
+
+            assertEquals(1, found.size, name)
+            assertTrue(found.single().startsWith("$name "), name)
+        }
+    }
+
+    @Test
     fun `service keys load with the staff mapping and no panel variables`() {
         val config = EnvConfig.load(base + keys + ("STAFF_ROLE_PERMISSIONS" to "111:products.manage"))
 

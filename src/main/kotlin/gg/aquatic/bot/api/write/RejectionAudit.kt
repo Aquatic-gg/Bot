@@ -13,8 +13,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Audits signed API calls that were refused before they changed anything. Unsigned calls cost the sender nothing, so at most
- * [LIMIT] entries are written a minute; the rest are counted and the count is logged. A failing audit never changes
+ * Audits API calls (write and read) that were refused before they changed or revealed anything. Unsigned calls cost the
+ * sender nothing, so at most [LIMIT] entries are written a minute for both kinds together; the rest are counted and
+ * the count is logged. A failing audit never changes
  * the answer the caller gets.
  */
 class RejectionAudit(private val trail: StaffAuditTrail, private val clock: Clock) : ScheduledJob {
@@ -22,7 +23,7 @@ class RejectionAudit(private val trail: StaffAuditTrail, private val clock: Cloc
     override val interval: Duration = 30.seconds
 
     private val logger = LoggerFactory.getLogger(RejectionAudit::class.java)
-    private val limit = AuditBurstLimit(clock, LIMIT, "refused write calls", logger)
+    private val limit = AuditBurstLimit(clock, LIMIT, "refused API calls", logger)
 
     /** A call whose signature, timestamp or key did not check out; the sender is unknown, so the entry has no staff actor. */
     suspend fun rejected(path: String, code: String) = record(StaffAuditAction.API_WRITE_REJECTED, null, path, code)
@@ -40,7 +41,7 @@ class RejectionAudit(private val trail: StaffAuditTrail, private val clock: Cloc
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            logger.warn("The audit entry of a refused write call ({}) could not be recorded", action.key, e)
+            logger.warn("The audit entry of a refused API call ({}) could not be recorded", action.key, e)
         }
     }
 

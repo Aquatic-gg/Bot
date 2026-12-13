@@ -73,7 +73,7 @@ class DatabaseStaffAuditTrailTest {
 
             assertEquals(22, written.size)
             val counts = appender.list.filter { "were not audited" in it.formattedMessage }.map { it.formattedMessage }
-            assertEquals(listOf("30 panel events anybody can cause were not audited in the last minute"), counts)
+            assertEquals(listOf("30 staff access events anybody can cause were not audited in the last minute"), counts)
         } finally {
             logger.detachAppender(appender)
             trail.stop()
@@ -97,9 +97,24 @@ class DatabaseStaffAuditTrailTest {
             assertEquals(21, written.size)
             assertEquals(1, written.count { it.action == StaffAuditAction.LOGIN })
             assertEquals(20, written.count { it.action == StaffAuditAction.LOGIN_DENIED })
-            assertTrue(appender.list.any { "More than 20 panel events anybody can cause in a minute" in it.formattedMessage })
+            assertTrue(appender.list.any { "More than 20 staff access events anybody can cause in a minute" in it.formattedMessage })
         } finally {
             logger.detachAppender(appender)
+            trail.stop()
+        }
+    }
+
+    @Test
+    fun `refused API calls have no actor but are not capped here, their own limit applies`() = runTest {
+        val written = mutableListOf<StaffAuditEvent>()
+        val trail = DatabaseStaffAuditTrail({ written += it }, fallback, 2.seconds, StandardTestDispatcher(testScheduler), MutableClock())
+        try {
+            listOf(StaffAuditAction.API_WRITE_REJECTED, StaffAuditAction.API_READ_REJECTED).forEach { action ->
+                val rejected = StaffAuditEvent.of(Instant.EPOCH, null, emptySet(), action, StaffAuditOutcome.DENIED, "/api/x", "bad_signature")
+                repeat(ANONYMOUS_CAP + 5) { trail.record(rejected) }
+                assertEquals(ANONYMOUS_CAP + 5, written.count { it.action == action })
+            }
+        } finally {
             trail.stop()
         }
     }
@@ -114,5 +129,9 @@ class DatabaseStaffAuditTrailTest {
         assertEquals(listOf(event), written)
         assertTrue(fallback.events.isEmpty())
         trail.stop()
+    }
+
+    private companion object {
+        const val ANONYMOUS_CAP = DatabaseStaffAuditTrail.ANONYMOUS_LIMIT
     }
 }

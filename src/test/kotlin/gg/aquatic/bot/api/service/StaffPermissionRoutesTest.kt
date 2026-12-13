@@ -35,10 +35,14 @@ class StaffPermissionRoutesTest {
     private var lookup: () -> MemberRoles = { MemberRoles.Member(setOf(MANAGER_ROLE, VIEWER_ROLE)) }
     private var askedAbout: Long? = null
 
-    private fun ApplicationTestBuilder.serve(perClient: Int = ApiRateGuard.WRITE_PER_CLIENT) {
+    private fun ApplicationTestBuilder.serve(
+        perClient: Int = ApiRateGuard.WRITE_PER_CLIENT,
+        total: Int = ApiRateGuard.WRITE_TOTAL,
+        replayCapacity: Int = 10_000,
+    ) {
         val routes = StaffPermissionRoutes(
             RequestSignature(ServiceKeys(mapOf("site" to secret)), clock),
-            ReplayGuard(clock),
+            ReplayGuard(clock, capacity = replayCapacity),
             StaffDirectory { userId ->
                 askedAbout = userId
                 lookup()
@@ -50,7 +54,7 @@ class StaffPermissionRoutesTest {
                 ),
             ),
             RejectionAudit(trail, clock),
-            ApiRateGuard(clock, trustProxy = false, perClient = perClient, total = ApiRateGuard.WRITE_TOTAL),
+            ApiRateGuard(clock, trustProxy = false, perClient = perClient, total = total),
         )
         application { routing { with(routes) { install() } } }
     }
@@ -180,6 +184,36 @@ class StaffPermissionRoutesTest {
         assertEquals(HttpStatusCode.TooManyRequests, second.status)
         assertNotNull(second.headers[HttpHeaders.RetryAfter])
         assertEquals(emptyList(), trail.events)
+    }
+
+    @Test
+    fun `a full replay memory is 503 unavailable and Discord is not asked`() = testApplication {
+        serve(replayCapacity = 1)
+
+        val first = call(timestamp = "1700000000")
+        askedAbout = null
+        val second = call(timestamp = "1700000001")
+
+        assertEquals(HttpStatusCode.OK, first.status)
+        assertEquals(HttpStatusCode.ServiceUnavailable, second.status)
+        assertEquals("""{"error":"unavailable"}""", second.bodyAsText())
+        assertEquals(emptyList(), trail.events)
+        assertNull(askedAbout)
+    }
+
+    @Test
+    fun `a signed call over the total limit is 429 with Retry-After and Discord is not asked`() = testApplication {
+        serve(total = 1)
+
+        val first = call(timestamp = "1700000000")
+        askedAbout = null
+        val second = call(timestamp = "1700000001")
+
+        assertEquals(HttpStatusCode.OK, first.status)
+        assertEquals(HttpStatusCode.TooManyRequests, second.status)
+        assertNotNull(second.headers[HttpHeaders.RetryAfter])
+        assertEquals(emptyList(), trail.events)
+        assertNull(askedAbout)
     }
 
     private companion object {

@@ -66,6 +66,20 @@ class PanelEnvConfigTest {
     }
 
     @Test
+    fun `an unreadable mapping does not hide the problems of the other panel variables`() {
+        val env = valid + mapOf(
+            "PANEL_ROLE_PERMISSIONS" to "111:unknown.key",
+            "PANEL_BASE_URL" to "ftp://panel.example",
+            "DISCORD_CLIENT_ID" to "abc",
+        )
+
+        val names = problems(env).map { it.substringBefore(' ') }
+
+        assertEquals(setOf("PANEL_ROLE_PERMISSIONS", "PANEL_BASE_URL", "DISCORD_CLIENT_ID"), names.toSet())
+        assertEquals(3, names.size)
+    }
+
+    @Test
     fun `the staff mapping alone leaves the panel disabled`() {
         val config = EnvConfig.load(base + ("STAFF_ROLE_PERMISSIONS" to "111:products.manage"))
 

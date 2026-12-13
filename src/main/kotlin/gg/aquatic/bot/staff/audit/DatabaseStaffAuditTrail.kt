@@ -26,7 +26,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Writes panel events into the audit log. The write runs in this service's own scope and the caller waits at most
+ * Writes staff access events (panel and API) into the audit log. The write runs in this service's own scope and the caller waits at most
  * [wait] for it: `Database.transaction` cannot be cut short from outside, so a stuck database must not hold a login or
  * logout. An event whose write failed or is still running after [wait] goes to [fallback] (a log line) and a warning.
  * A write that is merely slow can still land afterwards, so such an event may appear in both places.
@@ -34,8 +34,8 @@ import kotlin.time.Duration.Companion.seconds
  * Events that carry no staff member and every refused or failed login (also one of a signed-in non-staff Discord user,
  * who has an id but no staff role) are written at most [ANONYMOUS_LIMIT] a minute together, because anybody can cause
  * them and each row is permanent; the rest are counted and the count is logged by the periodic [run]. Events of a staff
- * member, such as sessions and revocations, are not capped. Refused write calls have their own limit in the rejection
- * audit and are not counted twice.
+ * member, such as sessions and revocations, are not capped. Refused API calls (write and read) have their own limit in
+ * the rejection audit and are not counted twice.
  */
 class DatabaseStaffAuditTrail internal constructor(
     private val persist: suspend (StaffAuditEvent) -> Unit,
@@ -51,7 +51,7 @@ class DatabaseStaffAuditTrail internal constructor(
     override val interval: Duration = 30.seconds
 
     private val logger = LoggerFactory.getLogger(DatabaseStaffAuditTrail::class.java)
-    private val anonymous = AuditBurstLimit(clock, ANONYMOUS_LIMIT, "panel events anybody can cause", logger)
+    private val anonymous = AuditBurstLimit(clock, ANONYMOUS_LIMIT, "staff access events anybody can cause", logger)
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + dispatcher)
 
@@ -71,12 +71,12 @@ class DatabaseStaffAuditTrail internal constructor(
         try {
             withTimeout(wait) { write.await() }
         } catch (timeout: TimeoutCancellationException) {
-            logger.warn("Panel audit write for {} did not finish within {}; logged instead", event.action.key, wait)
+            logger.warn("Staff audit write for {} did not finish within {}; logged instead", event.action.key, wait)
             fallback.record(event)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn("Panel audit write for {} failed; logged instead", event.action.key, failure)
+            logger.warn("Staff audit write for {} failed; logged instead", event.action.key, failure)
             fallback.record(event)
         }
     }

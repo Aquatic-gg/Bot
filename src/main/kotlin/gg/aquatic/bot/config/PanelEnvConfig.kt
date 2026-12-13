@@ -26,12 +26,6 @@ object PanelEnvConfig {
             missing.forEach { problems += "$it is required when the panel is configured" }
             return null
         }
-        if (staff == null) {
-            // A mapping that is set but unreadable has already reported its own problem.
-            val mappingSet = listOf(StaffEnvConfig.STAFF_ROLE_PERMISSIONS, StaffEnvConfig.PANEL_ROLE_PERMISSIONS).any { value(it) != null }
-            if (!mappingSet) problems += "${StaffEnvConfig.STAFF_ROLE_PERMISSIONS} is required when the panel is configured"
-            return null
-        }
 
         val before = problems.size
         val baseUrl = baseUrl(value(PANEL_BASE_URL).orEmpty(), problems)
@@ -43,6 +37,12 @@ object PanelEnvConfig {
         }
         val trustProxy = trustProxy(value(PANEL_TRUST_PROXY), problems)
 
+        if (staff == null) {
+            // A mapping that is set but unreadable has already reported its own problem.
+            val mappingSet = listOf(StaffEnvConfig.STAFF_ROLE_PERMISSIONS, StaffEnvConfig.PANEL_ROLE_PERMISSIONS).any { value(it) != null }
+            if (!mappingSet) problems += "${StaffEnvConfig.STAFF_ROLE_PERMISSIONS} is required when the panel is configured"
+            return null
+        }
         if (problems.size > before || baseUrl == null || clientId == null) return null
         return PanelConfig(baseUrl, clientId, secret, staff.rolePermissions, trustProxy)
     }

@@ -98,7 +98,9 @@ object EnvConfig {
         val staff = StaffEnvConfig.load(env, guildId, problems, warnings)
         val panel = PanelEnvConfig.load(env, staff, problems)
         val tickets = TicketEnvConfig.load(env, problems)
-        val api = ApiEnvConfig.load(env, problems, staffConfigured = staff != null)
+        val staffMappingSet = listOf(StaffEnvConfig.STAFF_ROLE_PERMISSIONS, StaffEnvConfig.PANEL_ROLE_PERMISSIONS)
+            .any { env[it]?.trim().orEmpty().isNotEmpty() }
+        val api = ApiEnvConfig.load(env, problems, staffConfigured = staff != null, staffMappingSet = staffMappingSet)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(

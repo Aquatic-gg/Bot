@@ -19,7 +19,10 @@ class PanelBoundaryTest {
     }
 
     private fun panelImports(file: Path): List<String> =
-        file.readLines().map { it.trim() }.filter { it.startsWith("import $PANEL_PACKAGE.") }
+        file.readLines().map { it.trim() }.filter { line ->
+            // A string literal such as a logger name is not a reference.
+            "$PANEL_PACKAGE." in line.replace(STRING_LITERAL, "") && !line.startsWith("package ")
+        }
 
     @Test
     fun `only the composition root imports from the panel package, and only Panel`() {
@@ -37,6 +40,7 @@ class PanelBoundaryTest {
 
     private companion object {
         const val PANEL_PACKAGE = "gg.aquatic.bot.panel"
+        val STRING_LITERAL = Regex("\"[^\"]*\"")
         const val ROOT = "gg/aquatic/bot/app/BotApplication.kt"
     }
 }

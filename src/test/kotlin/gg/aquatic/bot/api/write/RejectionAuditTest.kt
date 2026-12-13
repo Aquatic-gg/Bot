@@ -52,7 +52,7 @@ class RejectionAuditTest {
             audit.run()
 
             val counts = appender.list.filter { "were not audited" in it.formattedMessage }
-            assertEquals(listOf("30 refused write calls were not audited in the last minute"), counts.map { it.formattedMessage })
+            assertEquals(listOf("30 refused API calls were not audited in the last minute"), counts.map { it.formattedMessage })
         } finally {
             logger.detachAppender(appender)
         }
