@@ -41,6 +41,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `TICKET_INACTIVITY_WARN_HOURS` | no | Hours without a message before an open ticket is warned, 1 to 120, default `48` |
 | `TICKET_INACTIVITY_CLOSE_HOURS` | no | Hours after the warning, without a message, before the ticket is closed, 1 to 72, default `24`; warn plus close must be under 168 |
 | `TICKET_TRANSCRIPT_RETENTION_DAYS` | no | Days to keep stored transcripts, 30 to 3650; empty keeps them forever (the default) |
+| `SHOWCASE_CHANNEL_ID` | no | Text channel that holds one message per active product; positive channel id, different from `TICKET_CHANNEL_ID`; empty means no showcase (see Showcase) |
 | `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors and API clients apart for the login and API rate limits (one setting for both, also without the panel) |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
 | `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
@@ -300,6 +301,18 @@ A job refreshes, for every active product, the latest version, supported Minecra
 
 **BuiltByBit is NOT_VERIFIED.** Its API documentation was not reachable when this was written, so the endpoints (`/v1/resources/{id}` and `.../versions/latest`), the `Authorization: Private <token>` header and the field names are unconfirmed against the live service. It is off unless `BUILTBYBIT_API_TOKEN` is set, and a response of an unexpected shape is recorded as a failed refresh rather than guessed at. Verify it against a real token before relying on it.
 
+## Showcase
+
+With `SHOWCASE_CHANNEL_ID` set the bot keeps one message in that channel for every active product: an embed with the title, the latest version, the supported Minecraft versions, the rating and the server and player counts, and a link button for every buy link (SpigotMC, BuiltByBit, Polymart, with the price). The numbers come from the stored product stats.
+
+- **Silent.** Messages are sent and edited with notifications suppressed and with every mention type switched off, so nothing pings.
+- **When.** A daily job brings the channel in line, and a product change (a new product, a new price, a release) updates its message shortly after the change commits. A message whose card did not change is not touched.
+- **Recreated and closed.** A message deleted by hand is posted again at the next pass. When a product is archived or leaves the registry its message is deleted.
+- **Only its own.** The bot deletes only messages it posted itself that carry the footer `Aquatic showcase`; anything else in the channel, including its own unmarked messages, is left alone. The channel is not shared with the tickets: the two ids must differ, checked at start.
+- **Limits.** Writes are paced at 4 per 5 seconds; a card is cut to Discord's limits (title 256, field 1024, button label 80, link 512 characters, 5 buttons) and only `https` links become buttons.
+- **Permissions.** View Channel, Send Messages, Embed Links and Read Message History in the channel. A pass with a missing permission is skipped and logged, and the next pass tries again.
+- **Data.** Which message belongs to which product is stored in `showcase_messages` (migration `V14`), so a restart edits the same messages. Moving to another channel posts new messages there; the old ones are not deleted.
+
 ## Layout
 
 ```
@@ -317,6 +330,7 @@ src/main/kotlin/gg/aquatic/bot
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   ticket/            tickets: TicketService, TicketStore, TicketInteractions, TicketCommand, lifecycle jobs, VersionLookup
   stats/             product stats: StatsRefresher, StatsStore, DisplayVersion, StatsModule; source/ (Spiget, Modrinth, GitHub, BuiltByBit, bStats), fetch/ (guarded fetcher)
+  showcase/          showcase channel: ShowcaseService, ShowcaseRenderer, ShowcaseMessageStore, ShowcaseJob, JdaShowcaseChannel
   api/               public API: read/ (catalog routes, cache, ETags), hook/ (rebuild hook), OpenApiRoutes, ApiEndpoint
   faq/               FAQ: FaqEntry, FaqParser, FaqCatalog, FaqSearch, FaqText, FaqCommand
   http/              HttpServer, HttpRoutes, HealthRoutes
@@ -329,7 +343,7 @@ src/main/resources/faq            FAQ entries, one <id>.md each
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, panel audit trail, panel, rebuild hook, HTTP, Discord, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
+Services start in order (database, panel audit trail, panel, rebuild hook, HTTP, Discord, showcase, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
 
 Panel events without a staff member (a refused or failed login at the callback) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
 

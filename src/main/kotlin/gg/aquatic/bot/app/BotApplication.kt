@@ -54,6 +54,11 @@ import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
+import gg.aquatic.bot.showcase.DatabaseShowcaseMessageStore
+import gg.aquatic.bot.showcase.JdaShowcaseChannel
+import gg.aquatic.bot.showcase.ShowcaseJob
+import gg.aquatic.bot.showcase.ShowcaseRenderer
+import gg.aquatic.bot.showcase.ShowcaseService
 import gg.aquatic.bot.stats.StatsModule
 import gg.aquatic.bot.subuser.SubuserButtons
 import gg.aquatic.bot.subuser.SubuserCommand
@@ -165,12 +170,24 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
+    // Off unless SHOWCASE_CHANNEL_ID is set. The channel reaches Discord through a lambda: the service is built after it.
+    private val showcase: ShowcaseService? = config.showcase?.let {
+        ShowcaseService(
+            { productCatalog.adminList() },
+            stats.store,
+            DatabaseShowcaseMessageStore(database),
+            JdaShowcaseChannel(it.channelId) { discord.guild() },
+            ShowcaseRenderer(),
+            clock,
+        )
+    }
+
     // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll, stats.store)
     }
 
-    // A committed product write drops the cached catalog first, then tells the website and the stats refresher.
+    // A committed product write drops the cached catalog first, then tells the website, the stats refresher and the showcase.
     private val productService = ProductService(
         AuditedTransactions(database),
         roleReconciler,
@@ -178,6 +195,7 @@ class BotApplication(private val config: BotConfig) {
             catalogCache.invalidate()
             rebuildHook?.changed()
             stats.refresher.changed()
+            showcase?.changed()
         },
     )
 
@@ -253,6 +271,7 @@ class BotApplication(private val config: BotConfig) {
         panelAuditTrail,
         rejectionAudit,
         stats.job,
+        showcase?.let { ShowcaseJob(it) },
     ) + tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
@@ -264,6 +283,7 @@ class BotApplication(private val config: BotConfig) {
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
         stats,
+        showcase,
         tickets,
         roleReconciler,
         JobScheduler(jobs),
