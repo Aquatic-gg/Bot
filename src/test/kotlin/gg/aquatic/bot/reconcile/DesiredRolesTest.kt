@@ -3,6 +3,7 @@ package gg.aquatic.bot.reconcile
 import gg.aquatic.bot.license.License
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStatus
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,6 +16,9 @@ class DesiredRolesTest {
 
     // product 10 -> role 100, product 11 -> role 110, product 12 has no role, product 13 shares role 100
     private val products = mapOf(10L to 100L, 11L to 110L, 12L to null, 13L to 100L)
+
+    // product 10 gives its subusers role 101, product 11 has no subuser role
+    private val subuserRoleOf = mapOf(10L to 101L)
 
     private fun license(
         id: Long = 1,
@@ -31,7 +35,10 @@ class DesiredRolesTest {
         grants: List<SubuserGrant> = emptyList(),
         blocks: List<AccessBlock> = emptyList(),
         customerRole: Long? = customer,
-    ) = DesiredRoles.desired(user, RoleState(products, licenses, grants, blocks), now, customerRole)
+        at: Instant = now,
+        grace: Map<Long, Duration> = emptyMap(),
+        subuserRoles: Map<Long, Long> = subuserRoleOf,
+    ) = DesiredRoles.desired(user, RoleState(products, licenses, grants, blocks, grace = grace, subuserRoles = subuserRoles), at, customerRole)
 
     @Test
     fun `holder gets the product role and the customer role only while the license grants`() {
@@ -79,11 +86,42 @@ class DesiredRolesTest {
     }
 
     @Test
-    fun `subusers share the roles of a granting license`() {
+    fun `subusers get the subuser role of a granting license and never the product or customer role`() {
         val grants = listOf(SubuserGrant(licenseId = 1, userId = subuser))
-        assertEquals(setOf(100L, customer), desired(subuser, listOf(license()), grants))
+        assertEquals(setOf(101L), desired(subuser, listOf(license()), grants))
         assertEquals(emptySet(), desired(subuser, listOf(license(suspended = true)), grants))
         assertEquals(emptySet(), desired(subuser, listOf(license()), listOf(SubuserGrant(licenseId = 5, userId = subuser))))
+        assertEquals(emptySet(), desired(subuser, listOf(license(product = 11)), listOf(SubuserGrant(licenseId = 1, userId = subuser))), "no subuser role")
+        assertEquals(setOf(100L, customer), desired(holder, listOf(license()), grants), "the holder keeps the product role")
+    }
+
+    @Test
+    fun `an expired license keeps granting until its grace has passed, for the holder and the subusers`() {
+        val expiry = now
+        val licenses = listOf(license(expiresAt = expiry))
+        val grants = listOf(SubuserGrant(licenseId = 1, userId = subuser))
+        val grace = mapOf(10L to Duration.ofHours(2))
+        val rows = listOf(
+            "inside the grace" to (expiry.plus(Duration.ofHours(2)).minusSeconds(1) to true),
+            "grace over exactly" to (expiry.plus(Duration.ofHours(2)) to false),
+            "past the grace" to (expiry.plus(Duration.ofHours(3)) to false),
+        )
+        for ((name, row) in rows) {
+            val (at, granted) = row
+            assertEquals(if (granted) setOf(100L, customer) else emptySet(), desired(holder, licenses, at = at, grace = grace), "holder $name")
+            assertEquals(if (granted) setOf(101L) else emptySet(), desired(subuser, licenses, grants, at = at, grace = grace), "subuser $name")
+        }
+        assertEquals(emptySet(), desired(holder, licenses, at = expiry.plusSeconds(1)), "no grace configured")
+    }
+
+    @Test
+    fun `grace is the product's own and does not revive a revoked or suspended license`() {
+        val at = now.plusSeconds(60)
+        val grace = mapOf(10L to Duration.ofHours(1))
+        assertEquals(setOf(100L, customer), desired(holder, listOf(license(expiresAt = now)), at = at, grace = grace))
+        assertEquals(emptySet(), desired(holder, listOf(license(product = 11, expiresAt = now)), at = at, grace = grace), "other product")
+        assertEquals(emptySet(), desired(holder, listOf(license(expiresAt = now, status = LicenseStatus.REVOKED)), at = at, grace = grace))
+        assertEquals(emptySet(), desired(holder, listOf(license(expiresAt = now, suspended = true)), at = at, grace = grace))
     }
 
     @Test
@@ -95,10 +133,10 @@ class DesiredRolesTest {
             Triple("global block on the holder: subuser loses too", subuser, listOf(AccessBlock(holder, null))) to emptySet(),
             Triple("block on the holder for product 10: holder keeps product 11", holder, listOf(AccessBlock(holder, 10))) to setOf(110L, customer),
             Triple("block on the holder for product 10: subuser loses it", subuser, listOf(AccessBlock(holder, 10))) to emptySet(),
-            Triple("block on the holder for product 11: subuser keeps product 10", subuser, listOf(AccessBlock(holder, 11))) to setOf(100L, customer),
+            Triple("block on the holder for product 11: subuser keeps product 10", subuser, listOf(AccessBlock(holder, 11))) to setOf(101L),
             Triple("block on the subuser: holder keeps everything", holder, listOf(AccessBlock(subuser, null))) to setOf(100L, 110L, customer),
             Triple("block on the subuser: subuser loses", subuser, listOf(AccessBlock(subuser, null))) to emptySet(),
-            Triple("block on the subuser for another product: subuser keeps", subuser, listOf(AccessBlock(subuser, 11))) to setOf(100L, customer),
+            Triple("block on the subuser for another product: subuser keeps", subuser, listOf(AccessBlock(subuser, 11))) to setOf(101L),
             Triple("block on an unrelated user changes nothing", holder, listOf(AccessBlock(50, null))) to setOf(100L, 110L, customer),
         )
         for ((input, expected) in rows) {
@@ -108,10 +146,11 @@ class DesiredRolesTest {
     }
 
     @Test
-    fun `managed is every product role plus the customer role`() {
+    fun `managed is every product role plus the customer role and the subuser roles`() {
         val state = RoleState(products, emptyList())
         assertEquals(setOf(100L, 110L, customer), DesiredRoles.managed(state, customer))
         assertEquals(setOf(100L, 110L), DesiredRoles.managed(state, null))
+        assertEquals(setOf(100L, 110L, 101L, customer), DesiredRoles.managed(RoleState(products, emptyList(), subuserRoles = subuserRoleOf), customer))
     }
 
     @Test

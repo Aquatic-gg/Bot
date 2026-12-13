@@ -25,6 +25,7 @@ import gg.aquatic.bot.product.RoleGuard
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
+import gg.aquatic.bot.subuser.SubuserGrantStore
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
@@ -53,6 +54,8 @@ class BotApplication(private val config: BotConfig) {
     }
     private val routes: List<HttpRoutes> = listOfNotNull(HealthRoutes(healthCheck), panel?.routes)
 
+    private val clock: Clock = Clock.systemUTC()
+
     private val productCatalog = ProductCatalog(database)
 
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
@@ -62,6 +65,8 @@ class BotApplication(private val config: BotConfig) {
         LicenseStore(database),
         JdaGuildRoleGateway { discord.guild() },
         config.customerRoleId,
+        grants = SubuserGrantStore(clock),
+        now = clock::instant,
     )
 
     private val commands: CommandRegistry = CommandRegistry().apply {

@@ -3,6 +3,8 @@ package gg.aquatic.bot.reconcile
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.license.AccessPolicy
+import gg.aquatic.bot.license.AccessPolicyStore
 import gg.aquatic.bot.license.License
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStatus
@@ -17,11 +19,14 @@ import gg.aquatic.bot.product.ProductResult
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.Validation
+import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Tag
+import java.time.Clock
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -50,8 +55,8 @@ class RoleReconcilerIT {
         }
     }
 
-    private fun reconciler(gateway: GuildRoleGateway, grants: SubuserGrants = SubuserGrants.None): RoleReconciler =
-        RoleReconciler(database, store, gateway, CUSTOMER_ROLE, grants, limiter = RoleChangeLimiter(changes = 1_000))
+    private fun reconciler(gateway: GuildRoleGateway, grants: SubuserGrants = SubuserGrants.None, clock: Clock = Clock.systemUTC()): RoleReconciler =
+        RoleReconciler(database, store, gateway, CUSTOMER_ROLE, grants, limiter = RoleChangeLimiter(changes = 1_000), now = clock::instant)
             .also { runBlocking { it.start() } }
 
     private suspend fun eventually(condition: () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(10) }
@@ -348,6 +353,7 @@ class RoleReconcilerIT {
     @Test
     fun `reconciling a member reads only their own and shared licenses and still grants a shared one`() = runBlocking {
         val shared = license(crates, 1L)
+        policy(crates, AccessPolicy(subuserRoleId = SUBUSER_ROLE, subuserLimit = 1))
         repeat(20) { license(tags, 100L + it) }
         val gateway = FakeGuildRoleGateway(mapOf(9L to emptySet(), 100L to emptySet()))
         val reconciler = reconciler(gateway, SubuserGrants { listOf(SubuserGrant(shared.id, 9L)) })
@@ -355,14 +361,59 @@ class RoleReconcilerIT {
         reconciler.reconcile(9L)
         reconciler.reconcile(100L)
 
-        assertEquals(setOf(CRATES_ROLE, CUSTOMER_ROLE), gateway.members.getValue(9L))
+        assertEquals(setOf(SUBUSER_ROLE), gateway.members.getValue(9L))
         assertEquals(setOf(TAGS_ROLE, CUSTOMER_ROLE), gateway.members.getValue(100L))
+    }
+
+    @Test
+    fun `an expired license keeps its roles through the product's grace and loses them after it, holder and subuser alike`() = runBlocking {
+        val clock = MutableClock()
+        val expiry = clock.instant().plus(Duration.ofDays(1))
+        val granted = license(crates, 1L)
+        write { store.setExpiry(it, granted.id, expiry) }
+        policy(crates, AccessPolicy(graceHours = 2, subuserRoleId = SUBUSER_ROLE, subuserLimit = 1))
+        val gateway = FakeGuildRoleGateway(mapOf(1L to emptySet(), 9L to emptySet()))
+        val reconciler = reconciler(gateway, SubuserGrants { listOf(SubuserGrant(granted.id, 9L)) }, clock)
+
+        clock.advance(Duration.ofDays(1).plusHours(2).minusSeconds(1))
+        reconciler.reconcile(1L)
+        reconciler.reconcile(9L)
+        assertEquals(setOf(CRATES_ROLE, CUSTOMER_ROLE), gateway.members.getValue(1L))
+        assertEquals(setOf(SUBUSER_ROLE), gateway.members.getValue(9L))
+
+        clock.advance(Duration.ofSeconds(1))
+        reconciler.reconcile(1L)
+        reconciler.reconcile(9L)
+        assertEquals(emptySet(), gateway.members.getValue(1L))
+        assertEquals(emptySet(), gateway.members.getValue(9L))
+    }
+
+    @Test
+    fun `a subuser role no product gives any more is not in use and is taken from its holders once retired`() = runBlocking {
+        val shared = license(crates, 1L)
+        policy(crates, AccessPolicy(subuserRoleId = SUBUSER_ROLE, subuserLimit = 1))
+        val gateway = FakeGuildRoleGateway(mapOf(9L to setOf(SUBUSER_ROLE)))
+        val reconciler = reconciler(gateway, SubuserGrants { listOf(SubuserGrant(shared.id, 9L)) })
+
+        reconciler.reconcile(9L)
+        assertEquals(setOf(SUBUSER_ROLE), gateway.members.getValue(9L))
+
+        policy(crates, AccessPolicy(subuserRoleId = null, subuserLimit = 1))
+        reconciler.reconcile(9L)
+        assertEquals(emptySet(), gateway.members.getValue(9L))
+    }
+
+    private fun <T> write(block: (gg.aquatic.bot.audit.AuditScope) -> T): T = runBlocking { audited.write(staff, reason, block) }
+
+    private fun policy(productId: Long, policy: AccessPolicy) {
+        write { AccessPolicyStore().set(it, productId, policy) }
     }
 
     private companion object {
         const val NEW_ROLE = 300L
         const val CRATES_ROLE = 100L
         const val TAGS_ROLE = 200L
+        const val SUBUSER_ROLE = 150L
         const val CUSTOMER_ROLE = 900L
         const val UNMANAGED = 555L
     }
