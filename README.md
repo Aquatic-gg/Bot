@@ -179,7 +179,7 @@ Security model:
 - Responses carry a strict content security policy (no inline script or style), `nosniff`, `no-referrer`, `no-store`, and HSTS when the base URL is https. Error pages show only an incident id.
 - Login and callback are limited to 10 requests per minute per client each (an IPv6 client is one /64), and 300 per minute for both together: when the 300 are used up, every visitor gets a 429 until the minute ends.
 - Every login, denied login, logout, denied permission, rejected CSRF check, ended session and state-changing action goes through the `StaffAuditTrail` interface with the actor, roles, action, outcome and path, never a token. `DatabaseStaffAuditTrail` writes each into the audit log (see Audit); a login or logout waits at most 2 seconds for that write, and when it fails or takes longer the event is logged as one line instead, so an audit outage never blocks staff.
-- **Two staff definitions**: slash commands (`/audit`, `/product`, `/health`) use Discord's Manage Server permission, checked by `StaffGate`; the panel uses the guild roles in `STAFF_ROLE_PERMISSIONS`. They are not the same check, so map the same people in both: a member who can run `/product` is not thereby allowed into the panel, and the other way round.
+- **Two staff definitions**: slash commands (`/audit`, `/product`, `/health`, `/lookup`) use Discord's Manage Server permission, checked by `StaffGate`; the panel uses the guild roles in `STAFF_ROLE_PERMISSIONS`. They are not the same check, so map the same people in both: a member who can run `/product` is not thereby allowed into the panel, and the other way round.
 
 ## Public API
 
