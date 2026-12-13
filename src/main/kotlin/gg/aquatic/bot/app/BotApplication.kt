@@ -8,6 +8,8 @@ import gg.aquatic.bot.config.BotConfig
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.command.HealthCommand
 import gg.aquatic.bot.discord.DiscordService
+import gg.aquatic.bot.faq.FaqCatalog
+import gg.aquatic.bot.faq.FaqCommand
 import gg.aquatic.bot.health.HealthCheck
 import gg.aquatic.bot.health.HealthProbe
 import gg.aquatic.bot.http.HealthRoutes
@@ -88,6 +90,9 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
+    /** The bundled FAQ entries; the entry point for features that answer from them. */
+    val faq: FaqCatalog = FaqCatalog.fromClasspath()
+
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
     // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
     private val roleReconciler: RoleReconciler = RoleReconciler(
@@ -133,6 +138,7 @@ class BotApplication(private val config: BotConfig) {
         register(PardonCommand(punishments, memberModeration))
         register(SubuserCommand(subuserService, productCatalog))
         buttons.register(SubuserButtons(subuserService))
+        register(FaqCommand(faq, productCatalog::publicProducts))
         register(
             ProductCommand(
                 ProductService(AuditedTransactions(database), roleReconciler),

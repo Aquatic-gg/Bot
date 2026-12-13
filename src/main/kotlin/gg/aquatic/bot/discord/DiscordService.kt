@@ -17,6 +17,7 @@ import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.JDABuilder
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.events.guild.member.GuildMemberJoinEvent
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
@@ -77,6 +78,7 @@ class DiscordService(
         val manager = CoroutineEventManager(listenerScope)
         manager.listener<SlashCommandInteractionEvent> { registry.dispatch(it) }
         manager.listener<ButtonInteractionEvent> { registry.buttons.dispatch(it) }
+        manager.listener<CommandAutoCompleteInteractionEvent> { registry.complete(it) }
         manager.listener<GuildMemberJoinEvent> { event ->
             if (event.guild.idLong == guildId && !event.user.isBot) onMemberJoin(event.user.idLong)
         }

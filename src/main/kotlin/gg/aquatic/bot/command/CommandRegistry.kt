@@ -1,7 +1,9 @@
 package gg.aquatic.bot.command
 
 import kotlinx.coroutines.CancellationException
+import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
+import net.dv8tion.jda.api.interactions.commands.build.OptionData
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -36,6 +38,19 @@ class CommandRegistry {
             logger.error("Slash command /{} failed", event.name, failure)
             reply(event, "Something went wrong running that command.")
         }
+    }
+
+    /** Answers an autocomplete request with at most 25 choices; a failing handler answers with none, never a timeout. */
+    suspend fun complete(event: CommandAutoCompleteInteractionEvent) {
+        val choices = try {
+            commands[event.name]?.complete(event).orEmpty().take(OptionData.MAX_CHOICES)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            logger.error("Autocomplete for /{} failed", event.name, failure)
+            emptyList()
+        }
+        event.replyChoices(choices).queue()
     }
 
     private fun reply(event: SlashCommandInteractionEvent, message: String) {
