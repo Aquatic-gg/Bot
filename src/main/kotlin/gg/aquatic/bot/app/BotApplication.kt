@@ -1,5 +1,15 @@
 package gg.aquatic.bot.app
 
+import gg.aquatic.bot.api.ApiRateGuard
+import gg.aquatic.bot.api.OpenApiRoutes
+import gg.aquatic.bot.api.hook.KtorHookTransport
+import gg.aquatic.bot.api.write.AdminProductRoutes
+import gg.aquatic.bot.api.write.RejectionAudit
+import gg.aquatic.bot.api.write.ReplayGuard
+import gg.aquatic.bot.api.write.RequestSignature
+import gg.aquatic.bot.api.hook.RebuildHook
+import gg.aquatic.bot.api.read.CatalogCache
+import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditedTransactions
@@ -26,10 +36,13 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
+import gg.aquatic.bot.panel.audit.DatabasePanelAuditTrail
 import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
+import gg.aquatic.bot.panel.auth.RolePermissions
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductCommand
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.RoleGuard
@@ -67,15 +80,20 @@ class BotApplication(private val config: BotConfig) {
     // The health check and /health reach the Discord service through lambdas: it is built after them, from the registry they feed.
     private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
 
-    // Off unless the panel environment group is set. The audit trail is the one place to plug in a persistent writer.
+    // Panel events go to the audit log; the trail is a service so that it stops after the panel and finishes its writes.
+    private val panelAuditTrail: DatabasePanelAuditTrail? =
+        config.panel?.let { DatabasePanelAuditTrail(AuditedTransactions(database), LoggingPanelAuditTrail()) }
+
+    // Off unless the panel environment group is set.
     private val panel: Panel? = config.panel?.let {
-        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, LoggingPanelAuditTrail(), Clock.systemUTC())
+        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, checkNotNull(panelAuditTrail), Clock.systemUTC())
     }
-    private val routes: List<HttpRoutes> = listOfNotNull(HealthRoutes(healthCheck), panel?.routes)
 
     private val clock: Clock = Clock.systemUTC()
 
     private val productCatalog = ProductCatalog(database)
+    private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
+    private val rebuildHook = config.api.rebuildHook?.let { RebuildHook(it, KtorHookTransport(), Clock.systemUTC()) }
 
     private val subuserGrants = SubuserGrantStore(clock)
 
@@ -134,6 +152,41 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
+    // A committed product write drops the cached catalog first, then tells the website.
+    private val productService = ProductService(
+        AuditedTransactions(database),
+        roleReconciler,
+        ProductChangeListener {
+            catalogCache.invalidate()
+            rebuildHook?.changed()
+        },
+    )
+
+    private val rejectionAudit: RejectionAudit? = config.api.serviceKeys?.let { RejectionAudit(checkNotNull(panelAuditTrail), Clock.systemUTC()) }
+
+    // The signed write API exists only with BOT_API_KEYS, which the configuration allows only together with the panel.
+    private val adminProductRoutes: AdminProductRoutes? = config.api.serviceKeys?.let { keys ->
+        val clock = Clock.systemUTC()
+        AdminProductRoutes(
+            RequestSignature(keys, clock),
+            ReplayGuard(clock),
+            StaffDirectory { userId -> discord.memberRoles(userId) },
+            RolePermissions(checkNotNull(config.panel).rolePermissions),
+            productService,
+            checkNotNull(rejectionAudit),
+            ApiRateGuard(clock, config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
+        )
+    }
+
+    private val apiGuard = ApiRateGuard(Clock.systemUTC(), config.api.trustProxy, ApiRateGuard.READ_PER_CLIENT, ApiRateGuard.READ_TOTAL)
+    private val routes: List<HttpRoutes> = listOfNotNull(
+        HealthRoutes(healthCheck),
+        panel?.routes,
+        PublicProductRoutes(catalogCache, apiGuard),
+        OpenApiRoutes(apiGuard),
+        adminProductRoutes,
+    )
+
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
@@ -143,13 +196,7 @@ class BotApplication(private val config: BotConfig) {
         register(SubuserCommand(subuserService, productCatalog))
         buttons.register(SubuserButtons(subuserService))
         register(FaqCommand(faq, productCatalog::publicProducts))
-        register(
-            ProductCommand(
-                ProductService(AuditedTransactions(database), roleReconciler),
-                productCatalog,
-                RoleGuard(setOfNotNull(config.customerRoleId)),
-            ),
-        )
+        register(ProductCommand(productService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
     }
     private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
 
@@ -172,12 +219,16 @@ class BotApplication(private val config: BotConfig) {
             ),
         ),
         panel?.sweepJob,
+        panelAuditTrail,
+        rejectionAudit,
     )
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
         database,
+        panelAuditTrail,
         panel,
+        rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
         roleReconciler,
