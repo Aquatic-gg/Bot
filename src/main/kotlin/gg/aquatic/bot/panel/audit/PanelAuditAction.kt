@@ -10,4 +10,6 @@ enum class PanelAuditAction(val key: String) {
     ACTION("panel.action"),
     SESSION_REVOKED("panel.session_revoked"),
     SESSION_ENDED("panel.session_ended"),
+    API_WRITE_REJECTED("api.write_rejected"),
+    API_WRITE_DENIED("api.write_denied"),
 }

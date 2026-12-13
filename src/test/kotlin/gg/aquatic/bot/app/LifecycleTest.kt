@@ -1,16 +1,19 @@
 package gg.aquatic.bot.app
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.testTimeSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LifecycleTest {
     private val events = mutableListOf<String>()
 
@@ -89,6 +92,17 @@ class LifecycleTest {
 
         assertEquals(listOf("stop database"), events)
         assertEquals(4.seconds.inWholeMilliseconds, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `all stops together fit the stop budget even when every service hangs`() = runTest {
+        val services = (1..6).map { FakeService("s$it", stopTimeout = 4.seconds, onStop = { awaitCancellation() }) }
+        val lifecycle = Lifecycle(services, stopBudget = 9.seconds, timeSource = testTimeSource)
+
+        lifecycle.start()
+        lifecycle.stop()
+
+        assertEquals(9.seconds.inWholeMilliseconds, testScheduler.currentTime)
     }
 
     @Test
