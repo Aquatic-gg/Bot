@@ -42,7 +42,7 @@ class TicketMigrationIT {
         }
 
     @Test
-    fun `a database migrated to V5 keeps its rows through V6 and V8 and then accepts tickets`() {
+    fun `a database migrated to V5 keeps its rows through every later migration and then accepts tickets`() {
         val config = PostgresTestDatabase.freshConfig()
         val database = ExposedDatabase.connect(config.databaseUrl, user = config.databaseUser, password = config.databasePassword)
         val directory = Files.createTempDirectory("ticket-migration")
@@ -67,7 +67,7 @@ class TicketMigrationIT {
 
                 val upgraded = Migrations.migrate(database)
 
-                assertEquals(2, upgraded.applied.size)
+                assertEquals(BundledMigrations.count() - before.size, upgraded.applied.size)
                 assertEquals(1, count(connection, "subjects"))
                 assertEquals(1, count(connection, "products"))
                 assertEquals(1, count(connection, "licenses"))
