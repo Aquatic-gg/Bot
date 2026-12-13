@@ -91,6 +91,23 @@ class BuiltByBitClientTest {
     }
 
     @Test
+    fun `purchases are read with the transaction in the query, and a transaction that could alter the query is never sent`() {
+        val url = "https://api.builtbybit.com/v2/resources/creator/purchases?resource_ids%5B%5D=42&buyer_ids%5B%5D=7&external_tids%5B%5D=TX-1&page=1&per_page=100"
+        val fetcher = FakeFetcher().answerJson(
+            url,
+            """{"data":{"purchases":[{"purchase_id":9,"content_id":42,"buyer_id":7,"external_tid":"TX-1"}],"stats":{"max_page":1}}}""",
+        )
+        val client = BuiltByBitClient(fetcher, token)
+
+        val result = runBlocking { client.purchases(listOf(42L), listOf(7L), listOf("TX-1")) }
+
+        assertEquals(listOf(BuiltByBitPurchase(9, 42, 7, "TX-1")), assertIs<ProviderResult.Ok<List<BuiltByBitPurchase>>>(result).value)
+        assertIs<ProviderResult.Failed>(runBlocking { client.purchases(listOf(42L), listOf(7L), listOf("a&buyer_ids[]=8")) })
+        assertIs<ProviderResult.Failed>(runBlocking { client.purchases(listOf(42L), listOf(7L), listOf("x".repeat(65))) })
+        assertEquals(1, fetcher.requests.size)
+    }
+
+    @Test
     fun `a query that names nobody is not sent, since it would list every buyer`() {
         val fetcher = FakeFetcher()
 

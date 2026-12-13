@@ -1,0 +1,274 @@
+package gg.aquatic.bot.marketplace
+
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.expiry.ExpiryFixture
+import gg.aquatic.bot.license.License
+import gg.aquatic.bot.license.LicenseCascade
+import gg.aquatic.bot.license.LicenseInactiveListener
+import gg.aquatic.bot.license.LicenseStatus
+import gg.aquatic.bot.license.LicenseSync
+import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.product.Marketplace
+import gg.aquatic.bot.punishment.ChargebackHook
+import gg.aquatic.bot.punishment.PaymentRef
+import gg.aquatic.bot.punishment.PunishmentCascade
+import gg.aquatic.bot.punishment.PunishmentStore
+import gg.aquatic.bot.punishment.VerificationGuard
+import gg.aquatic.bot.punishment.VerificationVerdict
+import io.mockk.coEvery
+import io.mockk.spyk
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Tag
+import java.time.Duration
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+@Tag("integration")
+class PurchasePollerIT {
+    private val fixture = ExpiryFixture()
+    private val clock = fixture.clock
+    private val mk = Marketplace.BUILTBYBIT
+    private val store = PunishmentStore(
+        fixture.database,
+        fixture.audited,
+        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms, LicenseInactiveListener { id, _, _ -> fixture.inactive += id }),
+        fixture.grants,
+        fixture.licenses,
+        fixture.policies,
+        clock,
+    )
+    private val guard = VerificationGuard(store)
+    private val links = PurchaseLinks(fixture.database)
+    private val linker = PurchaseLinker(fixture.audited, guard, fixture.licenses, links, clock)
+    private val sync = LicenseSync(
+        fixture.licenses,
+        LicenseCascade(
+            fixture.grants,
+            fixture.policies,
+            fixture.dms,
+            ReconcileTrigger { fixture.reconciled += it },
+            LicenseInactiveListener { id, _, _ -> fixture.inactive += id },
+            clock,
+        ),
+    )
+    private val product = fixture.product()
+    private val provider = ScriptedProvider()
+    private val hook = spyk(ChargebackHook(store))
+    private val start = clock.instant()
+    private val holder = 1000L
+    private val first = PaymentRef(mk, "42-7")
+    private val second = PaymentRef(mk, "42-8")
+
+    private fun poller(provider: MarketplaceProvider = this.provider) =
+        PurchasePoller(provider, fixture.database, fixture.audited, links, fixture.licenses, sync, hook)
+
+    private fun run(poller: PurchasePoller = poller()) = runBlocking { poller.runOnce(clock.instant()) }
+
+    private fun link(user: Long, payment: PaymentRef, expiresAt: Instant? = start.plus(Duration.ofDays(10))): License {
+        val buyer = payment.reference.substringAfter('-')
+        val purchase = MarketplacePurchase(payment, buyer, product, expiresAt, PurchaseState.Active(expiresAt))
+        return assertIs<LinkResult.Linked>(runBlocking { linker.link(user, purchase) }).license
+    }
+
+    private fun row(payment: PaymentRef) = checkNotNull(runBlocking { links.find(payment) })
+
+    private fun licenseOf(user: Long) = runBlocking { fixture.licenses.licensesOf(user) }.single()
+
+    private fun answers(state: PurchaseState) {
+        provider.answer = { tracked -> ProviderResult.Ok(tracked.associate { it.payment to state }) }
+    }
+
+    private fun blacklisted(payment: PaymentRef) =
+        runBlocking { guard.check(5555L, payment) } == VerificationVerdict.BlacklistedPayment
+
+    @Test
+    fun `a renewal moves the expiry on and an earlier report never shortens the license`() {
+        val license = link(holder, first)
+        answers(PurchaseState.Active(start.plus(Duration.ofDays(40))))
+        run()
+        assertEquals(start.plus(Duration.ofDays(40)), licenseOf(holder).expiresAt)
+
+        answers(PurchaseState.Active(start.plus(Duration.ofDays(20))))
+        run()
+
+        assertEquals(start.plus(Duration.ofDays(40)), licenseOf(holder).expiresAt)
+        assertEquals(license.id, row(first).licenseId)
+        assertEquals(0, row(first).misses)
+    }
+
+    @Test
+    fun `a purchase missing once ends nothing, and is refunded only by a second miss half an hour later`() {
+        val license = link(holder, first)
+        fixture.subuser(license.id, 2000L)
+        answers(PurchaseState.Absent)
+
+        run()
+        assertEquals(1, row(first).misses)
+        assertEquals(LicenseStatus.ACTIVE, licenseOf(holder).status)
+
+        clock.advance(Duration.ofMinutes(31))
+        run()
+
+        assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
+        assertEquals(LicenseStatus.REFUNDED, licenseOf(holder).status)
+        assertEquals(mapOf(2000L to "ENDED"), fixture.grantStatuses(license.id))
+        assertNotNull(row(first).blacklistedAt)
+        assertEquals(true, blacklisted(first))
+        assertEquals(VerificationVerdict.BlacklistedUser, runBlocking { guard.check(holder, second) })
+    }
+
+    @Test
+    fun `two misses five minutes apart are not a refund`() {
+        link(holder, first)
+        answers(PurchaseState.Absent)
+
+        run()
+        clock.advance(Duration.ofMinutes(5))
+        run()
+
+        assertEquals(PurchaseLinkStatus.ACTIVE, row(first).status)
+        assertEquals(2, row(first).misses)
+        assertEquals(LicenseStatus.ACTIVE, licenseOf(holder).status)
+    }
+
+    @Test
+    fun `a temporary license missing after its end date expired and is not blacklisted`() {
+        link(holder, first)
+        clock.advance(Duration.ofDays(11))
+        answers(PurchaseState.Absent)
+
+        run()
+
+        assertEquals(PurchaseLinkStatus.EXPIRED, row(first).status)
+        assertNull(row(first).blacklistedAt)
+        assertEquals(false, blacklisted(first))
+        assertEquals(LicenseStatus.ACTIVE, licenseOf(holder).status)
+    }
+
+    @Test
+    fun `a purchase the marketplace says was disputed is refunded at once`() {
+        link(holder, first)
+        answers(PurchaseState.Ended(EndedKind.DISPUTED))
+
+        run()
+
+        assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
+        assertEquals(true, blacklisted(first))
+    }
+
+    @Test
+    fun `a failed call changes nothing and the next run asks about the same purchases`() {
+        link(holder, first)
+        provider.answer = { ProviderResult.Failed("http 500") }
+        run()
+        assertEquals(PollState(0L, null), runBlocking { links.pollState(mk) })
+        assertEquals(0, row(first).misses)
+
+        answers(PurchaseState.Active(null))
+        run()
+
+        assertEquals(listOf(listOf(row(first).id), listOf(row(first).id)), provider.calls)
+        assertNotNull(row(first).lastSeenAt)
+    }
+
+    @Test
+    fun `a rate limit pauses across a restart and polling resumes at the stored cursor`() {
+        link(holder, first)
+        link(holder + 1, second)
+        val small = ScriptedProvider(maxBatch = 1)
+        var asked = 0
+        small.answer = { tracked ->
+            if (++asked == 2) ProviderResult.RateLimited(Duration.ofMinutes(2)) else ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Active(null) })
+        }
+        run(poller(small))
+        val stored = runBlocking { links.pollState(mk) }
+        assertEquals(row(first).id, stored.cursorId)
+        assertEquals(clock.instant().plus(Duration.ofMinutes(2)), stored.pausedUntil)
+
+        clock.advance(Duration.ofMinutes(1))
+        run(poller(small))
+        assertEquals(2, small.calls.size)
+
+        clock.advance(Duration.ofMinutes(2))
+        small.answer = { tracked -> ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Active(null) }) }
+        run(poller(small))
+        assertEquals(listOf(row(first).id), small.calls[0])
+        assertEquals(listOf(row(second).id), small.calls[2])
+    }
+
+    @Test
+    fun `a chargeback that fails leaves the purchase refunded and the next run blacklists it without asking the provider`() {
+        link(holder, first)
+        answers(PurchaseState.Ended(EndedKind.REFUNDED))
+        var down = true
+        coEvery { hook.chargeback(any(), any()) } coAnswers { if (down) error("punishments down") else callOriginal() }
+
+        run()
+        assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
+        assertNull(row(first).blacklistedAt)
+
+        down = false
+        run()
+
+        assertNotNull(row(first).blacklistedAt)
+        assertEquals(true, blacklisted(first))
+        assertEquals(1, provider.calls.size)
+    }
+
+    @Test
+    fun `a batch whose cursor another poller moved meanwhile is dropped and counts no miss`() {
+        link(holder, first)
+        provider.answer = {
+            runBlocking {
+                fixture.audited.write(Actor.System("other-instance"), checkNotNull(Reason.parse("moved"))) { scope ->
+                    scope.noChange()
+                    links.lockPollState(scope, mk)
+                    links.setCursor(scope, mk, 99L)
+                }
+            }
+            ProviderResult.Ok(emptyMap())
+        }
+
+        run()
+
+        assertEquals(0, row(first).misses)
+        assertEquals(99L, runBlocking { links.pollState(mk) }.cursorId)
+    }
+
+    @Test
+    fun `a refund of a license staff suspended blacklists the payment and leaves the license alone`() {
+        val license = link(holder, first)
+        runBlocking {
+            fixture.audited.write(Actor.Staff(111L), checkNotNull(Reason.parse("suspended"))) { fixture.licenses.setStaffSuspended(it, license.id, true) }
+        }
+        answers(PurchaseState.Absent)
+
+        run()
+        clock.advance(Duration.ofMinutes(31))
+        run()
+
+        assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
+        assertEquals(true, blacklisted(first))
+        assertEquals(LicenseStatus.ACTIVE, licenseOf(holder).status)
+        assertEquals(true, licenseOf(holder).staffSuspended)
+    }
+
+    private class ScriptedProvider(override val maxBatch: Int = 50) : MarketplaceProvider {
+        override val marketplace = Marketplace.BUILTBYBIT
+        val calls = mutableListOf<List<Long>>()
+        var answer: (List<TrackedPurchase>) -> ProviderResult<Map<PaymentRef, PurchaseState>> = { ProviderResult.Failed("unscripted") }
+
+        override suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>> =
+            error("the poller never looks a claim up")
+
+        override suspend fun refresh(tracked: List<TrackedPurchase>): ProviderResult<Map<PaymentRef, PurchaseState>> {
+            calls += tracked.map { it.id }
+            return answer(tracked)
+        }
+    }
+}

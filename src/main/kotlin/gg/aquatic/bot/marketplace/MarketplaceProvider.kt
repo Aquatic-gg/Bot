@@ -13,6 +13,9 @@ interface MarketplaceProvider {
     /** The most purchases [refresh] takes in one call. */
     val maxBatch: Int
 
+    /** The fields `/verify` shows for this marketplace; one proof field unless the provider needs a second factor. */
+    val prompt: ClaimPrompt get() = ClaimPrompt("Proof", ClaimPrompt.MAX_FIELD)
+
     /** The purchases [claim] proves among the [listings] of this marketplace. */
     suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>>
 
