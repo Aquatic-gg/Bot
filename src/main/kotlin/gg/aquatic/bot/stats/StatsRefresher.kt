@@ -4,6 +4,7 @@ import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductStatus
+import gg.aquatic.bot.stats.fetch.HostThrottle
 import gg.aquatic.bot.stats.source.ServerStatsSource
 import gg.aquatic.bot.stats.source.SourceRef
 import gg.aquatic.bot.stats.source.SourceRefs
@@ -134,7 +135,7 @@ class StatsRefresher(
             }
             is SourceResult.Failed -> {
                 store.saveMarket(product.id, stored.failed(ref, result.reason, clock.instant()))
-                result.retryAfter?.let { blockedUntil[key] = clock.instant().plus(it.toJavaDuration()) }
+                result.retryAfter?.let { blockedUntil[key] = clock.instant().plus(it.coerceAtMost(HostThrottle.MAX_PAUSE).toJavaDuration()) }
                 logger.warn("Stats {} for {} failed: {}", "market", product.slug, result.reason)
             }
         }
@@ -158,7 +159,7 @@ class StatsRefresher(
             }
             is SourceResult.Failed -> {
                 store.saveServers(product.id, stored.failed(pluginId, result.reason, clock.instant()))
-                result.retryAfter?.let { blockedUntil[key] = clock.instant().plus(it.toJavaDuration()) }
+                result.retryAfter?.let { blockedUntil[key] = clock.instant().plus(it.coerceAtMost(HostThrottle.MAX_PAUSE).toJavaDuration()) }
                 logger.warn("Stats {} for {} failed: {}", "servers", product.slug, result.reason)
             }
         }

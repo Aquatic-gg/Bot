@@ -29,7 +29,7 @@ class ProductCommand(
                 text("reason", "Why, recorded in the audit log"),
                 OptionData(OptionType.ROLE, ROLE, "Role given to license holders"),
                 OptionData(OptionType.CHANNEL, CATEGORY, "Ticket category").setChannelTypes(ChannelType.CATEGORY),
-                OptionData(OptionType.STRING, VERSION_SOURCE, "https URL the latest version is read from"),
+                OptionData(OptionType.STRING, VERSION_SOURCE, "SpigotMC, BuiltByBit, Modrinth or GitHub page or API URL the stats are read from"),
                 OptionData(OptionType.STRING, SUPPORTED_VERSIONS, "Supported game versions, such as 1.20-1.21.x"),
                 bstatsId("bStats plugin id the server and player numbers are read from"),
                 OptionData(OptionType.STRING, GITHUB_REPO, "GitHub repository whose releases are announced, owner/name"),

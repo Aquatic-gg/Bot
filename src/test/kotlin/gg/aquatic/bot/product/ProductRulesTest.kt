@@ -8,6 +8,15 @@ class ProductRulesTest {
     private fun accepted(validation: Validation<*>) = validation is Validation.Valid
 
     @Test
+    fun `a ping role equal to the product role is refused when both are given`() {
+        assertEquals(false, accepted(ProductRules.input("crates", "Crates", 5L, null, null, null, pingRoleId = 5L)))
+        assertEquals(true, accepted(ProductRules.input("crates", "Crates", 5L, null, null, null, pingRoleId = 6L)))
+        assertEquals(false, accepted(ProductRules.patch(discordRoleId = Change.To(5L), pingRoleId = Change.To(5L))))
+        assertEquals(true, accepted(ProductRules.patch(discordRoleId = Change.To(5L), pingRoleId = Change.To(6L))))
+        assertEquals(true, accepted(ProductRules.patch(discordRoleId = Change.To(5L), pingRoleId = Change.To(null))))
+    }
+
+    @Test
     fun `slug table`() {
         val cases = mapOf(
             "ab" to true,
@@ -151,6 +160,8 @@ class ProductRulesTest {
             "https://github.com/Aquatic-gg/Bot" to "aquatic-gg/bot",
             "https://github.com/aquatic-gg/bot/" to "aquatic-gg/bot",
             "https://www.github.com/a/b" to "a/b",
+            "https://github.com/Aquatic-gg/Crates.git" to "aquatic-gg/crates",
+            "aquatic-gg/crates.git" to "aquatic-gg/crates",
         )
         valid.forEach { (raw, expected) ->
             assertEquals(expected, assertIs<Validation.Valid<String>>(ProductRules.githubRepo(raw), raw).value)

@@ -17,6 +17,12 @@ class SourceRefsTest {
         "https://github.com/aquatic-gg/crates/releases/latest" to SourceRef.GitHub("aquatic-gg", "crates"),
         "https://github.com/aquatic-gg/my.plugin" to SourceRef.GitHub("aquatic-gg", "my.plugin"),
         "  https://github.com/aquatic-gg/crates/  " to SourceRef.GitHub("aquatic-gg", "crates"),
+        "https://api.spiget.org/v2/resources/12345/versions/latest" to SourceRef.Spiget(12345),
+        "https://api.spiget.org/v2/resources/12345" to SourceRef.Spiget(12345),
+        "https://api.builtbybit.com/v1/resources/98765" to SourceRef.BuiltByBit(98765),
+        "https://api.modrinth.com/v2/project/aquatic-crates/version" to SourceRef.Modrinth("aquatic-crates"),
+        "https://api.github.com/repos/aquatic-gg/crates" to SourceRef.GitHub("aquatic-gg", "crates"),
+        "https://api.github.com/repos/aquatic-gg/crates/releases/latest" to SourceRef.GitHub("aquatic-gg", "crates"),
     )
 
     private val refused = listOf(
@@ -39,7 +45,11 @@ class SourceRefsTest {
         "https://github.com/aquatic-gg/crates/issues/5",
         "https://github.com/aquatic-gg/..",
         "https://github.com/aquatic-gg/.git",
-        "https://api.github.com/repos/aquatic-gg/crates",
+        "https://api.github.com/users/aquatic-gg",
+        "https://api.spiget.org/v2/authors/12345",
+        "https://api.spiget.org/v2/resources/12345/../x",
+        "https://api.modrinth.com/v2/user/someone",
+        "https://api.builtbybit.com/v1/members/12345",
         "https://127.0.0.1/resources/12345",
         "not a url",
         "",

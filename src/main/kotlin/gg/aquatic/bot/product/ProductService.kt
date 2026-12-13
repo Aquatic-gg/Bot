@@ -200,8 +200,12 @@ class ProductService(
             if (written.pingRoleId != null && "role ${written.pingRoleId} " in inUse) reject(ProductError.PingRoleTaken(written.pingRoleId))
             if (written.discordRoleId != null) reject(ProductError.RoleTaken(written.discordRoleId))
         }
-        if (failure.sqlState != UNIQUE_VIOLATION) throw failure
         val constraint = (failure.cause as? PSQLException)?.serverErrorMessage?.constraint
+        // An edit that sets only one of the pair equal to the stored other one gets past the rules and the triggers.
+        if (failure.sqlState == CHECK_VIOLATION && constraint == PING_ROLE_DISTINCT && written.pingRoleId != null) {
+            reject(ProductError.PingRoleTaken(written.pingRoleId))
+        }
+        if (failure.sqlState != UNIQUE_VIOLATION) throw failure
         reject(
             when {
                 constraint == ProductTable.ROLE_INDEX && written.discordRoleId != null -> ProductError.RoleTaken(written.discordRoleId)
@@ -268,6 +272,8 @@ class ProductService(
 
     private companion object {
         const val UNIQUE_VIOLATION = "23505"
+        const val CHECK_VIOLATION = "23514"
+        const val PING_ROLE_DISTINCT = "products_ping_role_distinct"
         const val ROLE_IN_USE = "role_in_use"
         val CREATE = AuditAction("product.create")
         val UPDATE = AuditAction("product.update")

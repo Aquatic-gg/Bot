@@ -214,6 +214,15 @@ class GuardedFetcherTest {
     }
 
     @Test
+    fun `a retry-after beyond an hour is reported capped at an hour`() {
+        val fetcher = fetcher { respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "999999999")) }
+
+        val result = runBlocking { fetcher.fetch(request("https://$api/v1")) }
+
+        assertEquals(FetchResult.Status(429, 3600.seconds), result)
+    }
+
+    @Test
     fun `a spent quota pauses the host until its reset, whatever the status`() {
         val reset = (now / 1000) + 300
         val fetcher = fetcher {

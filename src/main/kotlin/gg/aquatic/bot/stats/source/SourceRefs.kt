@@ -5,8 +5,8 @@ import java.net.URISyntaxException
 import java.util.Locale
 
 /**
- * Reads a staff-typed version source into a [SourceRef] when it is the page of a known marketplace, and into nothing
- * otherwise. The URL is never fetched; only the id or name taken from it is used, to build the provider's API address.
+ * Reads a staff-typed version source into a [SourceRef] when it is the page or the API address of a known marketplace,
+ * and into nothing otherwise. The URL is never fetched; only the id or name taken from it is used, to build the provider's API address.
  */
 object SourceRefs {
     private const val HTTPS = "https"
@@ -17,6 +17,15 @@ object SourceRefs {
     private val RESOURCE = Regex("/resources/(?:[A-Za-z0-9_-]{1,100}\\.)?([0-9]{1,9})$TAIL")
     private val MODRINTH = Regex("/(?:plugin|mod|datapack|modpack|resourcepack|shader)/([A-Za-z0-9_-]{1,64})$TAIL")
     private val GITHUB = Regex("/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9_][A-Za-z0-9._-]{0,99})(?:/releases(?:/latest)?)?/?")
+
+    // The API addresses products were given under the earlier "any https source" contract; only the id is taken from them.
+    private val SPIGET_PATH = Regex("/v2/resources/([1-9][0-9]{0,8})$TAIL")
+    private val BUILTBYBIT_PATH = Regex("/v1/resources/([1-9][0-9]{0,8})$TAIL")
+    private val MODRINTH_PATH = Regex("/v2/project/([A-Za-z0-9_-]{1,64})$TAIL")
+    private const val SPIGET_API = "api.spiget.org"
+    private const val BUILTBYBIT_API = "api.builtbybit.com"
+    private const val MODRINTH_API = "api.modrinth.com"
+    private const val GITHUB_API = "api.github.com"
 
     private val SPIGOT_HOSTS = setOf("spigotmc.org", "www.spigotmc.org")
     private val BUILTBYBIT_HOSTS = setOf("builtbybit.com", "www.builtbybit.com")
@@ -38,6 +47,10 @@ object SourceRefs {
             in BUILTBYBIT_HOSTS -> resourceId(path)?.let(SourceRef::BuiltByBit)
             in MODRINTH_HOSTS -> MODRINTH.matchEntire(path)?.let { SourceRef.Modrinth(it.groupValues[1]) }
             in GITHUB_HOSTS -> github(path)
+            SPIGET_API -> SPIGET_PATH.matchEntire(path)?.let { SourceRef.Spiget(it.groupValues[1].toLong()) }
+            BUILTBYBIT_API -> BUILTBYBIT_PATH.matchEntire(path)?.let { SourceRef.BuiltByBit(it.groupValues[1].toLong()) }
+            MODRINTH_API -> MODRINTH_PATH.matchEntire(path)?.let { SourceRef.Modrinth(it.groupValues[1]) }
+            GITHUB_API -> path.removePrefix("/repos").takeIf { it != path }?.let(::github)
             else -> null
         }
     }

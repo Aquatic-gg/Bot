@@ -13,7 +13,9 @@ object ProductRules {
     const val MAX_BSTATS_ID = 9_999_999
     const val MAX_GITHUB_REPO = 100
 
-    private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")
+    private const val SAME_ROLES = "The ping role must differ from the product role."
+
+    private val SLUG =Regex("[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")
     private val SUPPORTED_VERSIONS = Regex("[0-9][0-9.x ,+-]{0,${MAX_SUPPORTED_VERSIONS - 1}}")
     private val GITHUB_REPO = Regex("([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})")
     private val PRICE =Regex("[0-9]{1,5}(\\.[0-9]{1,2})?")
@@ -48,7 +50,7 @@ object ProductRules {
 
     /** Accepts `owner/name` or the repository's github.com address; the result is lower-case, as GitHub ignores case. */
     fun githubRepo(raw: String): Validation<String> {
-        val repo = raw.trim().removePrefix("https://github.com/").removePrefix("https://www.github.com/").removeSuffix("/")
+        val repo = raw.trim().removePrefix("https://github.com/").removePrefix("https://www.github.com/").removeSuffix("/").removeSuffix(".git")
         val match = GITHUB_REPO.matchEntire(repo)
         val valid = match != null && repo.length <= MAX_GITHUB_REPO && match.groupValues[2] != "." && match.groupValues[2] != ".."
         return if (valid) Validation.Valid(repo.lowercase()) else {
@@ -83,6 +85,7 @@ object ProductRules {
         val bstats = bstatsPluginId?.let { bstatsId(it).valueOr { invalid -> return invalid } }
         val repo = githubRepo?.let { githubRepo(it).valueOr { invalid -> return invalid } }
         val ping = pingRoleId?.let { snowflake(it, "ping role").valueOr { invalid -> return invalid } }
+        if (ping != null && ping == role) return Validation.Invalid(SAME_ROLES)
         return Validation.Valid(ProductInput(checkedSlug, checkedName, role, category, source, versions, bstats, repo, ping))
     }
 
@@ -106,6 +109,8 @@ object ProductRules {
         val bstats = checked(bstatsPluginId, ::bstatsId).valueOr { return it }
         val repo = checked(githubRepo, ::githubRepo).valueOr { return it }
         val ping = checked(pingRoleId) { snowflake(it, "ping role") }.valueOr { return it }
+        val newRole = (role as? Change.To)?.value
+        if (newRole != null && newRole == (ping as? Change.To)?.value) return Validation.Invalid(SAME_ROLES)
         return Validation.Valid(ProductPatch(slug, checkedName, role, category, source, versions, bstats, repo, ping))
     }
 

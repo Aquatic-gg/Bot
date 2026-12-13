@@ -88,7 +88,7 @@ class GuardedFetcher(
     private suspend fun exchange(uri: URI, host: String, headers: Map<String, String>, maxBytes: Int): Exchange =
         client.prepareGet(uri.toString()) {
             header(HttpHeaders.UserAgent, userAgent)
-            header(HttpHeaders.Accept, "application/json")
+            if (headers.keys.none { it.equals(HttpHeaders.Accept, ignoreCase = true) }) header(HttpHeaders.Accept, "application/json")
             headers.forEach { (name, value) -> header(name, value) }
         }.execute { response ->
             val status = response.status.value
@@ -129,8 +129,9 @@ class GuardedFetcher(
                 ?.let { reset -> (reset - now.epochSecond).coerceAtLeast(0).seconds }
             else -> null
         }
-        wait?.let { throttle.pauseFor(host, it) }
-        return wait
+        val capped = wait?.coerceAtMost(HostThrottle.MAX_PAUSE)
+        capped?.let { throttle.pauseFor(host, it) }
+        return capped
     }
 
     private fun parse(url: String): URI? = try {
