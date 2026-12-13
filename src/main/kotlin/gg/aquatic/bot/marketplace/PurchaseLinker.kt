@@ -1,14 +1,12 @@
 package gg.aquatic.bot.marketplace
 
 import gg.aquatic.bot.audit.Actor
-import gg.aquatic.bot.audit.AuditScope
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict
-import org.jetbrains.exposed.v1.core.VarCharColumnType
 import java.time.Clock
 
 /**
@@ -31,7 +29,7 @@ class PurchaseLinker(
         if (expiresAt != null && !expiresAt.isAfter(clock.instant())) return LinkResult.Expired
         val source = LicenseSource.valueOf(purchase.payment.marketplace.name)
         return audited.write(ACTOR, REASON) { scope ->
-            serialise(scope, "marketplace_purchase:${purchase.payment.marketplace.name}:${purchase.payment.reference}")
+            links.lockPayment(scope, purchase.payment)
             val existing = links.lockByPayment(scope, purchase.payment)
             if (existing != null) {
                 scope.noChange()
@@ -43,10 +41,6 @@ class PurchaseLinker(
             check(stored is PurchaseInsert.Inserted) { "A payment held under its own lock was claimed by another transaction" }
             LinkResult.Linked(license)
         }
-    }
-
-    private fun serialise(scope: AuditScope, key: String) {
-        scope.tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(160) to key)) { it.next() }
     }
 
     private companion object {

@@ -1,11 +1,13 @@
 package gg.aquatic.bot.marketplace
 
 import gg.aquatic.bot.audit.AuditScope
+import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
@@ -57,6 +59,22 @@ class PurchaseLinks(private val database: Database) {
     /** The row [id] locked until the transaction ends, or null when it is gone. */
     fun lockRow(scope: AuditScope, id: Long): PurchaseRecord? = scope.tx.run {
         MarketplacePurchaseTable.selectAll().where { MarketplacePurchaseTable.id eq id }.forUpdate().singleOrNull()?.toRecord()
+    }
+
+    /** The Discord id of the member whose license [payment] gave, or null when the payment is not linked; read without locking. */
+    suspend fun claimantOf(payment: PaymentRef): Long? = database.transaction {
+        val licenseId = MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()
+            ?.get(MarketplacePurchaseTable.licenseId) ?: return@transaction null
+        LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.singleOrNull()?.get(LicenseTable.holderDiscordId)
+    }
+
+    /**
+     * Holds the claim on [payment] until the transaction ends, so two members claiming it at once take turns. A caller that
+     * reads [claimantOf] and then links takes this first and reads again under it.
+     */
+    fun lockPayment(scope: AuditScope, payment: PaymentRef) {
+        val key = "marketplace_purchase:${payment.marketplace.name}:${payment.reference}"
+        scope.tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(PAYMENT_KEY_LENGTH) to key)) { it.next() }
     }
 
     /** The purchase of [payment] locked until the transaction ends, or null when none is stored. */
@@ -195,6 +213,7 @@ class PurchaseLinks(private val database: Database) {
 
     private companion object {
         const val MAX_MISSES = 10
+        const val PAYMENT_KEY_LENGTH = 160
         val VERIFYING = listOf(PurchaseLinkStatus.ACTIVE.name, PurchaseLinkStatus.EXPIRED.name)
     }
 }

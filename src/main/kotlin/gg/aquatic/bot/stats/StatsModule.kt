@@ -29,7 +29,8 @@ class StatsModule(
     override val name = "stats"
 
     private val client = GuardedHttpClient.create()
-    private val fetcher = GuardedFetcher(client, "AquaticBot/$version (+https://github.com/Aquatic-gg/Bot)")
+    /** The one guarded fetcher, shared so that its per-host pacing covers every caller of a marketplace host. */
+    val fetcher = GuardedFetcher(client, "AquaticBot/$version (+https://github.com/Aquatic-gg/Bot)")
 
     val store: StatsStore = DatabaseStatsStore(database)
     val refresher = StatsRefresher(

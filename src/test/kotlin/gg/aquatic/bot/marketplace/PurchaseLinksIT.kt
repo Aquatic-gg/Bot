@@ -6,6 +6,7 @@ import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.junit.jupiter.api.Tag
 import java.time.Instant
 import kotlin.test.Test
@@ -13,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Tag("integration")
@@ -102,6 +104,36 @@ class PurchaseLinksIT {
         runBlocking { fixture.audited.write(system, reason) { scope -> links.markBlacklisted(scope, record.id, Instant.parse("2026-01-01T00:00:00Z")).also { scope.noChange() } } }
 
         assertEquals(emptyList(), runBlocking { links.pendingBlacklist(Marketplace.BUILTBYBIT, 20) })
+    }
+
+    @Test
+    fun `the claimant of a payment is the holder of its license, and nobody for a payment not linked`() {
+        link("100-7", holder = 1234L)
+
+        assertEquals(1234L, runBlocking { links.claimantOf(payment("100-7")) })
+        assertNull(runBlocking { links.claimantOf(payment("100-8")) })
+    }
+
+    @Test
+    fun `a locked payment keeps another transaction from locking the same payment, and not another one`() {
+        fun tryLock(reference: String): Boolean = runBlocking {
+            fixture.database.transaction {
+                val key = "marketplace_purchase:BUILTBYBIT:$reference"
+                var got = false
+                exec("SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(160) to key)) { got = it.next() && it.getBoolean(1) }
+                got
+            }
+        }
+
+        runBlocking {
+            fixture.audited.write(system, reason) { scope ->
+                links.lockPayment(scope, payment("100-7"))
+                scope.noChange()
+                assertFalse(tryLock("100-7"))
+                assertTrue(tryLock("100-8"))
+            }
+        }
+        assertTrue(tryLock("100-7"))
     }
 
     @Test
