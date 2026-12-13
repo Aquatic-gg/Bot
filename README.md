@@ -33,10 +33,10 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DISCORD_CLIENT_SECRET` | with the panel | OAuth2 client secret of the Discord application |
 | `PANEL_ROLE_PERMISSIONS` | with the panel | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys below |
 | `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors apart for the login rate limit |
-
 | `HTTP_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; used only to tell clients apart for the public API rate limit |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
 | `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
+| `BOT_API_KEYS` | for the write API | Service keys of the signed write API, `id:secret;id:secret`: id 1 to 32 characters of `a-z`, `0-9` and `-`, secret in base64url of at least 32 bytes, at most 5 keys; needs the panel variables; never logged (see Write API) |
 
 `REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable.
 
@@ -85,7 +85,7 @@ Discord roles are a projection of the licenses: a member holds a product role ex
 A server-rendered web panel under `/panel` for staff, off unless the panel variables are set. Staff sign in with Discord; what they may do follows their guild roles.
 
 1. In the Discord developer portal create (or reuse) an application and add the redirect URI `<PANEL_BASE_URL>/panel/auth/callback`. Put its client id and secret into `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. The login asks for the `identify` scope only and does not send `prompt`, so Discord's default consent applies: staff see the authorise screen at every sign-in.
-2. Set `PANEL_ROLE_PERMISSIONS`, for example `111111111111111111:dashboard.view;222222222222222222:*`. Permission keys: `dashboard.view` (the dashboard) and `sessions.manage` (list and end panel sessions). A member holding no listed role cannot sign in; the bot learns roles by asking Discord, which needs the Server Members Intent enabled in the developer portal (see above).
+2. Set `PANEL_ROLE_PERMISSIONS`, for example `111111111111111111:dashboard.view;222222222222222222:*`. Permission keys: `dashboard.view` (the dashboard) and `sessions.manage` (list and end panel sessions) and `products.manage` (change products through the signed write API, see Write API). A member holding no listed role cannot sign in; the bot learns roles by asking Discord, which needs the Server Members Intent enabled in the developer portal (see above).
 3. Terminate TLS at a reverse proxy and point it at `HTTP_PORT`. Session cookies are `Secure`, so the panel needs https (except on `localhost`). Behind a proxy set `PANEL_TRUST_PROXY=true`: without it every visitor is keyed as the proxy's address and shares one login rate limit (the bot logs a warning at start when the base URL is https and the setting is off). The setting trusts exactly one proxy hop, the last `X-Forwarded-For` entry, so the proxy must overwrite or append to that header, and `HTTP_PORT` must be reachable from the proxy only (`HTTP_HOST` defaults to `0.0.0.0`; bind it to the proxy's network or firewall the port), otherwise a client could send the header itself. IPv6 clients are limited per /64. `PANEL_BASE_URL` is lowercased and its default port (443 for https, 80 for http) dropped, so it matches the `Origin` browsers send.
 
 Security model:
@@ -118,6 +118,81 @@ With `REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` set, the bot POSTs to the URL 
 - **Request**: `POST` with `Content-Type: application/json`, body exactly `{"event":"registry.changed"}`, headers `X-Bot-Timestamp` (unix seconds) and `X-Bot-Signature` (lower-case hex HMAC-SHA256 over the text `<timestamp>\n<body>`, the key being the UTF-8 bytes of the secret).
 - **Receiver**: recompute the signature over the raw body, compare in constant time, and refuse a timestamp more than a minute from its clock. The body carries no data; refetch the API.
 - **Delivery**: a burst of writes is one POST (the bot waits 2 seconds after the first change); a change during a send triggers one more. 5 second timeout, up to 3 attempts with 1 s then 5 s backoff on a timeout, a connection failure, `429` or `5xx`; other statuses, redirects included, are not retried and redirects are not followed. A change that is still waiting at shutdown is dropped, so the website refreshes through its own cache expiry. Logs name the host and a status or exception class only, never the URL, secret or signature.
+
+### Write API
+
+Signed registry writes for the website's admin tooling, off unless `BOT_API_KEYS` is set, which needs the panel variables (the staff member a call acts for is checked against `PANEL_ROLE_PERMISSIONS`). The role and ticket category of a product are not writable here, they stay with `/product`. Machine-readable description: `GET /api/v1/openapi.json`.
+
+| Route | Body fields (besides `reason`) |
+| --- | --- |
+| `POST /api/v1/admin/products` | `slug`, `name` required; `versionSource`, `supportedVersions` optional (`null` or missing means none) |
+| `PATCH /api/v1/admin/products/{slug}` | `slug` (rename), `name`, `versionSource`, `supportedVersions`, all optional: a missing field keeps the value, `null` clears `versionSource` and `supportedVersions`, a string sets it; `slug` and `name` cannot be `null` |
+| `POST /api/v1/admin/products/{slug}/archive` | none |
+| `PUT /api/v1/admin/products/{slug}/listings/{marketplace}` | `url`, `amountMinor` (integer, 0 to 1000000), `currency` (`USD` or `EUR`), all required |
+| `DELETE /api/v1/admin/products/{slug}/listings/{marketplace}` | none |
+
+`{marketplace}` is `builtbybit`, `spigotmc` or `polymart` (case-insensitive); a listing URL must be `https` on that marketplace's host. A success answers `200` with the product in the shape of the public API and `Cache-Control: no-store`; the catalog cache is dropped and the rebuild hook fires as for a `/product` change.
+
+Body: a JSON object of at most 16 KiB. Every body carries `reason`, 3 to 500 characters (it goes into the audit log). A field the route does not know, a wrong type or a value the product rules refuse answers `400 invalid_field` with the field name; a body that is not a JSON object, or not valid UTF-8, answers `400 bad_request`. Slug, name, URL and version rules are the ones of `/product`.
+
+Headers, all required:
+
+- `X-Bot-Key`: the id of a key from `BOT_API_KEYS`.
+- `X-Bot-Actor`: the Discord user id (digits) of the staff member the call acts for. The bot re-checks in Discord on every call that this member holds a role with `products.manage` in `PANEL_ROLE_PERMISSIONS` (`*` grants it); the audit log records them as the actor.
+- `X-Bot-Timestamp`: unix seconds, at most 60 seconds from the bot's clock in either direction.
+- `X-Bot-Signature`: lower-case hex HMAC-SHA256 of the text below.
+
+Signing recipe. The text is six lines joined by `\n`, with no trailing newline:
+
+```
+v1
+<timestamp>
+<METHOD>
+<path>
+<actor>
+<lower-case hex SHA-256 of the exact body bytes>
+```
+
+The HMAC key is the secret's bytes after base64url decoding (not the text). `<path>` is the request path exactly as sent on the wire, percent-encoding and all, without the query string; `<METHOD>` is upper case; an empty body hashes the empty string. The bot compares in constant time and remembers every accepted signature for 120 seconds (at most 10000), so a captured call cannot be replayed within the 60 second skew; resend with a fresh timestamp and body instead. When the replay memory is full, calls answer `503 unavailable` until entries expire. Sign the bytes you send: any re-serialisation changes the hash.
+
+Worked example with a placeholder secret (the 32 ASCII bytes `0123456789abcdef0123456789abcdef`, base64url `MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY`, never use it): `BOT_API_KEYS=website:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY`, calling `POST /api/v1/admin/products/aqua-crates/archive` with the body `{"reason":"Retired in favour of v2"}` (no newline), timestamp `1767225600`, actor `123456789012345678`. The body hash is `c68d71cb02c360e6557545b1a2d4bf4a8723be31f484a12bd671ab129dd14b36`, so the signed text is
+
+```
+v1
+1767225600
+POST
+/api/v1/admin/products/aqua-crates/archive
+123456789012345678
+c68d71cb02c360e6557545b1a2d4bf4a8723be31f484a12bd671ab129dd14b36
+```
+
+and `X-Bot-Signature` is `7023097bf7671f1bc0f8c62b9d5f43c0309d55d4806c6a37868fdd3b229ad96c`. Check it with openssl, the text in `signed.txt` and the secret's bytes as hex: `openssl dgst -sha256 -mac HMAC -macopt hexkey:<hex of the secret bytes> signed.txt`.
+
+Errors are `{"error":"<code>"}` (plus `"field"` for `invalid_field`):
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `bad_request` | The body is not a JSON object |
+| 400 | `invalid_field` | Unknown field, wrong type or refused value; `field` names it |
+| 401 | `unauthenticated` | Unknown key, bad or stale timestamp, bad actor, bad signature or replayed call; the reason is only in the audit log |
+| 403 | `forbidden` | The actor is not in the guild, or has no role with `products.manage` |
+| 404 | `not_found` | Unknown or archived product |
+| 404 | `listing_missing` | No listing for that marketplace to remove |
+| 409 | `slug_taken` | Another product has the slug |
+| 409 | `slug_locked` | The product has licenses, so its slug can no longer change |
+| 409 | `already_archived` | The product is archived |
+| 409 | `nothing_to_change` | The call would change nothing |
+| 413 | `payload_too_large` | Body over 16 KiB |
+| 429 | `rate_limited` | Over 30 calls a minute per client or 300 in total; `Retry-After: 60` |
+| 500 | `internal` | Unexpected failure, logged with the actor |
+| 503 | `discord_unavailable` | The actor's roles could not be read from Discord |
+| 503 | `unavailable` | The replay memory is full |
+
+The rate limit counts every call, signed or not, before any check; behind a reverse proxy set `HTTP_TRUST_PROXY=true`.
+
+Rejection audit: a call refused for its signature, key, timestamp, actor or a replay writes an `api.write_rejected` entry (no actor, the path and a short reason code such as `bad_signature`, `stale_timestamp`, `replay`); a correctly signed call for a member without the permission writes `api.write_denied` with that member as actor (`not_staff` or `missing_permission`). Unsigned calls cost the sender nothing, so at most 20 entries are written a minute and the rest are counted and logged. Accepted writes are audited like `/product` changes, with the reason. Neither the secret nor the signature is ever logged or stored.
+
+Key rotation, without a gap: add the new key to `BOT_API_KEYS` next to the old (`old:...;new:...`) and restart the bot; switch the website to the new id and secret; when no call uses the old id any more, remove it and restart. Generate a secret with `openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n'`. A key leaked is rotated the same way, minus the waiting.
 
 ## Layout
 
