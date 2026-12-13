@@ -17,10 +17,10 @@ object ApiEnvConfig {
 
     /**
      * The two hook variables work as a group; a partly set group adds a problem naming the one that is missing.
-     * The API checks staff against the role mapping: [staffConfigured] says it is readable, [staffMappingSet] that a
-     * mapping variable is set at all (an unreadable one has already reported its own problem).
+     * The API checks staff against the role mapping: [staffMappingSet] says a mapping variable is set (an unreadable
+     * one has already reported its own problem).
      */
-    fun load(env: Map<String, String>, problems: MutableList<String>, staffConfigured: Boolean, staffMappingSet: Boolean = staffConfigured): ApiConfig {
+    fun load(env: Map<String, String>, problems: MutableList<String>, staffMappingSet: Boolean): ApiConfig {
         fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
 
         // One setting for the panel login limit and the API limits; the panel group may already have reported an unreadable value.
@@ -30,15 +30,15 @@ object ApiEnvConfig {
         return ApiConfig(
             trustProxy,
             hook(value(REBUILD_HOOK_URL), value(REBUILD_HOOK_SECRET), problems),
-            serviceKeys(value(BOT_API_KEYS), staffConfigured || staffMappingSet, problems),
+            serviceKeys(value(BOT_API_KEYS), staffMappingSet, problems),
         )
     }
 
     /** `id:secret;id:secret`, the secret in base64url. A problem names the entry by position, never by content. */
-    private fun serviceKeys(raw: String?, staffConfigured: Boolean, problems: MutableList<String>): ServiceKeys? {
+    private fun serviceKeys(raw: String?, staffMappingSet: Boolean, problems: MutableList<String>): ServiceKeys? {
         if (raw == null) return null
         val before = problems.size
-        if (!staffConfigured) problems += "$BOT_API_KEYS requires ${StaffEnvConfig.STAFF_ROLE_PERMISSIONS}: writers are checked against its roles"
+        if (!staffMappingSet) problems += "$BOT_API_KEYS requires ${StaffEnvConfig.STAFF_ROLE_PERMISSIONS}: writers are checked against its roles"
         val entries = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         if (entries.isEmpty()) problems += "$BOT_API_KEYS lists no key"
         if (entries.size > MAX_KEYS) problems += "$BOT_API_KEYS must not list more than $MAX_KEYS keys"

@@ -1,6 +1,10 @@
-package gg.aquatic.bot.api.service
+package gg.aquatic.bot.app
 
 import gg.aquatic.bot.api.ApiRateGuard
+import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.service.ReplayGuard
+import gg.aquatic.bot.api.service.RequestSignature
+import gg.aquatic.bot.api.service.StaffPermissionRoutes
 import gg.aquatic.bot.api.write.AdminProductRoutes
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.http.HttpRoutes

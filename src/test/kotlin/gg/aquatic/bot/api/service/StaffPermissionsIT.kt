@@ -1,5 +1,6 @@
 package gg.aquatic.bot.api.service
 
+import gg.aquatic.bot.app.ServiceRoutes
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.config.EnvConfig
 import gg.aquatic.bot.persistence.PostgresTestDatabase

@@ -30,6 +30,14 @@ class StaffEnvConfigTest {
     }
 
     @Test
+    fun `the mapping counts as set for either name, readable or not, and not for a blank value`() {
+        assertTrue(StaffEnvConfig.isSet(mapOf("STAFF_ROLE_PERMISSIONS" to "nonsense")))
+        assertTrue(StaffEnvConfig.isSet(mapOf("PANEL_ROLE_PERMISSIONS" to "111:dashboard.view")))
+        assertFalse(StaffEnvConfig.isSet(mapOf("STAFF_ROLE_PERMISSIONS" to "  ")))
+        assertFalse(StaffEnvConfig.isSet(emptyMap()))
+    }
+
+    @Test
     fun `the new variable alone loads without a warning`() {
         val loaded = load("STAFF_ROLE_PERMISSIONS" to "111:dashboard.view,licenses.read")
 

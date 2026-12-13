@@ -4,7 +4,6 @@ import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.OpenApiRoutes
 import gg.aquatic.bot.api.hook.KtorHookTransport
 import gg.aquatic.bot.api.service.RejectionAudit
-import gg.aquatic.bot.api.service.ServiceRoutes
 import gg.aquatic.bot.api.hook.RebuildHook
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes

@@ -98,9 +98,7 @@ object EnvConfig {
         val staff = StaffEnvConfig.load(env, guildId, problems, warnings)
         val panel = PanelEnvConfig.load(env, staff, problems)
         val tickets = TicketEnvConfig.load(env, problems)
-        val staffMappingSet = listOf(StaffEnvConfig.STAFF_ROLE_PERMISSIONS, StaffEnvConfig.PANEL_ROLE_PERMISSIONS)
-            .any { env[it]?.trim().orEmpty().isNotEmpty() }
-        val api = ApiEnvConfig.load(env, problems, staffConfigured = staff != null, staffMappingSet = staffMappingSet)
+        val api = ApiEnvConfig.load(env, problems, StaffEnvConfig.isSet(env))
         val stats = StatsEnvConfig.load(env, problems)
         val showcase = ShowcaseEnvConfig.load(env, problems, tickets?.channelId)
         val release = ReleaseEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId)

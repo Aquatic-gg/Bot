@@ -19,7 +19,7 @@ import kotlin.time.Duration.Companion.seconds
  * the answer the caller gets.
  */
 class RejectionAudit(private val trail: StaffAuditTrail, private val clock: Clock) : ScheduledJob {
-    override val name = "write-rejection-audit"
+    override val name = "api-rejection-audit"
     override val interval: Duration = 30.seconds
 
     private val logger = LoggerFactory.getLogger(RejectionAudit::class.java)

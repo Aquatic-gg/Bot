@@ -9,6 +9,10 @@ object StaffEnvConfig {
     private const val WILDCARD = "*"
     private const val MAX_ROLES = 50
 
+    /** True when either mapping variable is set, readable or not: an unreadable one has already reported its own problem. */
+    fun isSet(env: Map<String, String>): Boolean =
+        listOf(STAFF_ROLE_PERMISSIONS, PANEL_ROLE_PERMISSIONS).any { env[it]?.trim().orEmpty().isNotEmpty() }
+
     /**
      * Returns null when neither variable is set. [PANEL_ROLE_PERMISSIONS] is the deprecated name of the same mapping:
      * read when it is the only one set, ignored when both are.
