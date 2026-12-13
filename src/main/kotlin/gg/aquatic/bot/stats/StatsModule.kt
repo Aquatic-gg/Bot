@@ -2,17 +2,21 @@ package gg.aquatic.bot.stats
 
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.config.StatsConfig
-import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.stats.fetch.GuardedFetcher
 import gg.aquatic.bot.stats.fetch.GuardedHttpClient
+import gg.aquatic.bot.stats.fetch.HostResolver
+import gg.aquatic.bot.stats.fetch.HostThrottle
+import gg.aquatic.bot.stats.fetch.SystemHostResolver
 import gg.aquatic.bot.stats.source.BStatsSource
 import gg.aquatic.bot.stats.source.BuiltByBitSource
 import gg.aquatic.bot.stats.source.GitHubSource
 import gg.aquatic.bot.stats.source.ModrinthSource
 import gg.aquatic.bot.stats.source.SpigetSource
+import io.ktor.client.HttpClient
 import java.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -25,16 +29,21 @@ class StatsModule(
     database: Database,
     catalog: ProductCatalog,
     version: String,
+    retryAfterOf: (host: String, asked: Duration) -> Duration,
     clock: Clock = Clock.systemUTC(),
+    private val client: HttpClient = GuardedHttpClient.create(),
+    resolver: HostResolver = SystemHostResolver,
+    throttle: HostThrottle = HostThrottle(),
 ) : Service {
     override val name = "stats"
 
-    private val client = GuardedHttpClient.create()
-    /** The one guarded fetcher, shared so that its per-host pacing covers every caller of a marketplace host. */
+    /** The one guarded fetcher, shared so that its per-host pacing covers every caller of a marketplace host; [retryAfterOf] reads the `Retry-After` of the hosts whose unit differs. */
     val fetcher = GuardedFetcher(
         client,
         "AquaticBot/$version (+https://github.com/Aquatic-gg/Bot)",
-        retryAfterOf = BuiltByBitClient.Companion::retryAfterOf,
+        resolver,
+        throttle,
+        retryAfterOf = retryAfterOf,
     )
 
     val store: StatsStore = DatabaseStatsStore(database)

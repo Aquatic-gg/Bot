@@ -38,6 +38,7 @@ import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.lookup.LookupCommand
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.MarketplaceModule
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.staff.audit.DatabaseStaffAuditTrail
 import gg.aquatic.bot.staff.audit.LoggingStaffAuditTrail
 import gg.aquatic.bot.staff.RolePermissions
@@ -182,6 +183,7 @@ class BotApplication(private val config: BotConfig) {
         database,
         productCatalog,
         BotApplication::class.java.`package`?.implementationVersion ?: "dev",
+        BuiltByBitClient.Companion::retryAfterOf,
         clock,
     )
 

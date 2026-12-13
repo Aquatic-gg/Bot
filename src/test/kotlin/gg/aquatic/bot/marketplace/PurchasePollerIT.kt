@@ -85,6 +85,12 @@ class PurchasePollerIT {
         provider.answer = { tracked -> ProviderResult.Ok(tracked.associate { it.payment to state }) }
     }
 
+    private fun leavesOut(missing: PaymentRef) {
+        provider.answer = { tracked ->
+            ProviderResult.Ok(tracked.associate { it.payment to if (it.payment == missing) PurchaseState.Absent else PurchaseState.Active(null) })
+        }
+    }
+
     private fun blacklisted(payment: PaymentRef) =
         runBlocking { guard.check(5555L, payment) } == VerificationVerdict.BlacklistedPayment
 
@@ -106,8 +112,9 @@ class PurchasePollerIT {
     @Test
     fun `a purchase missing once ends nothing, and is refunded only by a second miss half an hour later`() {
         val license = link(holder, first)
+        link(holder + 1, second)
         fixture.subuser(license.id, 2000L)
-        answers(PurchaseState.Absent)
+        leavesOut(first)
 
         run()
         assertEquals(1, row(first).misses)
@@ -127,7 +134,8 @@ class PurchasePollerIT {
     @Test
     fun `two misses five minutes apart are not a refund`() {
         link(holder, first)
-        answers(PurchaseState.Absent)
+        link(holder + 1, second)
+        leavesOut(first)
 
         run()
         clock.advance(Duration.ofMinutes(5))
@@ -247,7 +255,8 @@ class PurchasePollerIT {
         runBlocking {
             fixture.audited.write(Actor.Staff(111L), checkNotNull(Reason.parse("suspended"))) { fixture.licenses.setStaffSuspended(it, license.id, true) }
         }
-        answers(PurchaseState.Absent)
+        link(holder + 1, second)
+        leavesOut(first)
 
         run()
         clock.advance(Duration.ofMinutes(31))
@@ -333,6 +342,59 @@ class PurchasePollerIT {
         assertEquals(0, row(first).misses)
         assertEquals(0, row(second).misses)
         assertEquals(false, blacklisted(first))
+    }
+
+    @Test
+    fun `a single tracked purchase the answer does not list counts no miss, there is nothing to tell it from a wrong token`() {
+        link(holder, first)
+        answers(PurchaseState.Absent)
+
+        run()
+        clock.advance(Duration.ofMinutes(31))
+        run()
+
+        assertEquals(PurchaseLinkStatus.ACTIVE, row(first).status)
+        assertEquals(0, row(first).misses)
+        assertEquals(false, blacklisted(first))
+    }
+
+    @Test
+    fun `a trailing batch of one purchase under a wrong token counts no miss, the neighbouring purchase is asked with it`() {
+        val third = PaymentRef(mk, "42-9")
+        link(holder, first)
+        link(holder + 1, second)
+        link(holder + 2, third)
+        val small = ScriptedProvider(maxBatch = 2)
+        small.answer = { tracked -> ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Absent }) }
+        val poller = poller(small)
+
+        run(poller)
+        clock.advance(Duration.ofMinutes(31))
+        run(poller)
+
+        assertEquals(setOf(row(second).id, row(third).id), small.calls.first { row(third).id in it }.toSet())
+        listOf(first, second, third).forEach {
+            assertEquals(PurchaseLinkStatus.ACTIVE, row(it).status)
+            assertEquals(0, row(it).misses)
+        }
+        assertEquals(false, blacklisted(third))
+    }
+
+    @Test
+    fun `a trailing batch of one purchase the answer leaves out while its neighbour is listed still counts the miss`() {
+        val third = PaymentRef(mk, "42-9")
+        link(holder, first)
+        link(holder + 1, second)
+        link(holder + 2, third)
+        val small = ScriptedProvider(maxBatch = 2)
+        small.answer = { tracked ->
+            ProviderResult.Ok(tracked.associate { it.payment to if (it.payment == third) PurchaseState.Absent else PurchaseState.Active(null) })
+        }
+
+        run(poller(small))
+
+        assertEquals(1, row(third).misses)
+        assertEquals(0, row(second).misses)
     }
 
     @Test

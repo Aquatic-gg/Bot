@@ -37,6 +37,8 @@ class PurchaseLinker(
         val source = LicenseSource.valueOf(purchase.payment.marketplace.name)
         return audited.write(ACTOR, REASON) { scope ->
             links.lockPayment(scope, purchase.payment)
+            // The poller's commit locks the poll state, then the row, then the license; a claim of a stored purchase takes them in that order too.
+            if (links.peekStatus(scope, purchase.payment) != null) links.lockPollState(scope, purchase.payment.marketplace)
             val existing = links.lockByPayment(scope, purchase.payment)
             if (existing != null) {
                 scope.noChange()

@@ -25,7 +25,9 @@ import java.time.Instant
  * A marketplace without a refund signal reports a refund only as a purchase that is gone. That is acted on after two
  * complete answers at least [CONFIRM_AFTER] apart that did not list it, while the end the marketplace last reported has not
  * passed; a temporary purchase that went missing after that end simply expired, whatever staff extended the license to.
- * A renewal never shortens a license. An answer that lists none of the purchases of a batch counts no miss.
+ * A renewal never shortens a license. An answer that lists none of the purchases of a batch counts no miss; a batch of one is
+ * asked together with the neighbouring active purchase, and a lone active purchase has no one to be told apart from a wrong
+ * token by, so it counts no miss until another is tracked (its end date still expires it).
  * A batch the provider cannot read is halved until the unreadable purchase stands alone and is skipped.
  */
 class PurchasePoller(
@@ -52,13 +54,15 @@ class PurchasePoller(
         var size = provider.maxBatch
         var unreadable = 0
         var advanced = 0
+        var canaryOff = false
         while (advanced < MAX_BATCHES_PER_RUN) {
             val batch = links.batchAfter(marketplace, cursor, size)
             if (batch.isEmpty()) {
                 if (cursor != 0L) restart(cursor)
                 return
             }
-            val states = when (val answer = provider.refresh(batch.map { it.tracked() })) {
+            val canary = if (batch.size == 1 && !canaryOff && provider.maxBatch > 1) links.canaryFor(marketplace, batch.single().id) else null
+            val states = when (val answer = provider.refresh((if (canary == null) batch else batch + canary).map { it.tracked() })) {
                 is ProviderResult.Ok -> answer.value
                 is ProviderResult.RateLimited -> {
                     pause(now, answer.wait)
@@ -73,9 +77,14 @@ class PurchasePoller(
                         size = (batch.size + 1) / 2
                         continue
                     }
+                    if (canary != null) {
+                        canaryOff = true
+                        continue
+                    }
                     if (!skip(batch.single(), cursor)) return
                     cursor = batch.single().id
                     size = provider.maxBatch
+                    canaryOff = false
                     advanced++
                     continue
                 }
@@ -84,9 +93,10 @@ class PurchasePoller(
                     return
                 }
             }
-            val refunds = commit(batch, states, cursor, now) ?: return
+            val refunds = commit(batch, canary, states, cursor, now) ?: return
             refunds.forEach { blacklist(it.id, it.payment, it.holder, now) }
             cursor = batch.last().id
+            canaryOff = false
             advanced++
         }
     }
@@ -157,6 +167,7 @@ class PurchasePoller(
     /** The refunds this batch confirmed, or null when another poller moved the cursor first and the batch was dropped. */
     private suspend fun commit(
         batch: List<PurchaseRecord>,
+        canary: PurchaseRecord?,
         states: Map<PaymentRef, PurchaseState>,
         cursor: Long,
         now: Instant,
@@ -164,8 +175,10 @@ class PurchasePoller(
         scope.noChange()
         if (links.lockPollState(scope, marketplace).cursorId != cursor) return@write null
         val refunds = ArrayList<Refund>()
-        // An answer that lists none of several purchases is more likely a wrong token or an empty page than that all of them were refunded.
-        val listsNone = batch.size > 1 && batch.all { (states[it.payment] ?: PurchaseState.Absent) == PurchaseState.Absent }
+        // An answer that lists none of several purchases is more likely a wrong token or an empty page than that all of them were refunded;
+        // a one-row batch has the canary to say so, and with none the answer cannot be told from one.
+        val asked = if (canary == null) batch else batch + canary
+        val listsNone = asked.size < 2 || asked.all { (states[it.payment] ?: PurchaseState.Absent) == PurchaseState.Absent }
         var withheld = 0
         for (listed in batch) {
             val row = links.lockRow(scope, listed.id)?.takeIf { it.status == PurchaseLinkStatus.ACTIVE } ?: continue
@@ -183,7 +196,7 @@ class PurchasePoller(
             }
         }
         if (withheld > 0) {
-            logger.error("{} answered a batch of {} purchases without listing any, no miss is counted; check the token and the account it belongs to", marketplace, batch.size)
+            logger.error("{} answered about {} purchases without listing any, no miss is counted; check the token and the account it belongs to", marketplace, asked.size)
         }
         links.setCursor(scope, marketplace, batch.last().id)
         refunds

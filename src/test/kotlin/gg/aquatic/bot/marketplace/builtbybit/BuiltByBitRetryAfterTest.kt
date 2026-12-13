@@ -1,5 +1,9 @@
 package gg.aquatic.bot.marketplace.builtbybit
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.marketplace.ProviderResult
 import gg.aquatic.bot.stats.fetch.GuardedFetcher
 import gg.aquatic.bot.stats.fetch.HostResolver
@@ -11,11 +15,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
+import org.slf4j.LoggerFactory
 import java.net.InetAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import java.time.Duration as JavaDuration
@@ -47,6 +53,25 @@ class BuiltByBitRetryAfterTest {
 
         assertEquals(ProviderResult.RateLimited(JavaDuration.ofSeconds(5)), result)
         assertEquals(5.seconds, assertNotNull(throttle.pausedFor("api.builtbybit.com")))
+    }
+
+    @Test
+    fun `the pause the rule changed is logged once with what the host asked and what was applied`() {
+        val logger = LoggerFactory.getLogger(GuardedFetcher::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        val before = logger.level
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            runBlocking { client("5000").licenses(listOf(42L), listOf(7L)) }
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = before
+        }
+
+        val lines = appender.list.map { it.formattedMessage }.filter { "paused for" in it }
+        assertEquals(1, lines.size)
+        assertTrue("1h 23m 20s" in lines.single() && lines.single().endsWith("paused for 5s"), lines.single())
     }
 
     @Test

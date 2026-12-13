@@ -22,9 +22,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 @Tag("integration")
 class PurchaseLinkerIT {
@@ -119,6 +123,43 @@ class PurchaseLinkerIT {
         assertEquals(PurchaseLinkStatus.ACTIVE, row.status)
         assertEquals(renewed, row.lastExpiresAt)
         assertEquals(1, licensesOf(1L).size)
+    }
+
+    @Test
+    fun `a claim of a stored purchase waits for the poll state before it locks the row, like the poller's commit`() {
+        assertIs<LinkResult.Linked>(link(1L))
+        runBlocking {
+            fixture.audited.write(Actor.System("test"), checkNotNull(Reason.parse("ended"))) { scope ->
+                scope.noChange()
+                links.setStatus(scope, checkNotNull(links.lockByPayment(scope, payment)).id, PurchaseLinkStatus.EXPIRED)
+            }
+        }
+        fixture.clock.advance(Duration.ofDays(31))
+        val renewed = fixture.clock.instant().plus(Duration.ofDays(30))
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val poller = thread {
+            runBlocking {
+                fixture.audited.write(Actor.System("test"), checkNotNull(Reason.parse("polling"))) { scope ->
+                    scope.noChange()
+                    links.lockPollState(scope, Marketplace.BUILTBYBIT)
+                    holding.countDown()
+                    release.await(30, TimeUnit.SECONDS)
+                }
+            }
+        }
+        assertTrue(holding.await(30, TimeUnit.SECONDS))
+        var result: LinkResult? = null
+        val claim = thread { result = link(1L, purchase(PurchaseState.Active(renewed))) }
+
+        claim.join(1_500)
+        val waited = claim.isAlive
+        release.countDown()
+        claim.join(30_000)
+        poller.join(30_000)
+
+        assertTrue(waited, "the claim must wait for the poll state held by a poller commit")
+        assertIs<LinkResult.Linked>(result)
     }
 
     @Test

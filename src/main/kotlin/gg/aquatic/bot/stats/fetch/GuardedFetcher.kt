@@ -125,7 +125,8 @@ class GuardedFetcher(
      */
     private fun observe(host: String, status: Int, response: HttpResponse): Duration? {
         val now = Instant.ofEpochMilli(nowMillis())
-        val asked = RetryAfter.parse(response.headers[HttpHeaders.RetryAfter], now)?.let { retryAfterOf(host, it) }
+        val rawAsked = RetryAfter.parse(response.headers[HttpHeaders.RetryAfter], now)
+        val asked = rawAsked?.let { retryAfterOf(host, it) }
         val wait = when {
             status == HTTP_TOO_MANY_REQUESTS -> asked ?: DEFAULT_RATE_LIMIT_PAUSE
             status == HTTP_UNAVAILABLE -> asked
@@ -135,6 +136,7 @@ class GuardedFetcher(
         }
         val capped = wait?.coerceAtMost(HostThrottle.MAX_PAUSE)
         capped?.let { throttle.pauseFor(host, it) }
+        if (capped != null) logger.debug("{} answered {} with a wait of {}, paused for {}", host, status, rawAsked ?: "none", capped)
         return capped
     }
 
