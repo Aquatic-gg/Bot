@@ -10,8 +10,9 @@ import net.dv8tion.jda.api.entities.MessageEmbed
 import net.dv8tion.jda.api.utils.TimeFormat
 import java.time.Instant
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LookupEmbedTest {
@@ -41,7 +42,8 @@ class LookupEmbedTest {
     )
 
     private fun MessageEmbed.value(namePrefix: String): String =
-        assertNotNull(fields.firstOrNull { it.name!!.startsWith(namePrefix) }, "field $namePrefix").value!!
+        checkNotNull(fields.firstOrNull { checkNotNull(it.name).startsWith(namePrefix) }) { "field $namePrefix" }.value
+            .let { checkNotNull(it) { "value of $namePrefix" } }
 
     @Test
     fun `a license shows its expiry and one without expiry says never`() {
@@ -49,17 +51,17 @@ class LookupEmbedTest {
 
         val lines = embed.value("Licenses").lines()
 
-        assertTrue(lines[0].contains(TimeFormat.DATE_SHORT.format(expiry)), lines[0])
-        assertTrue(lines[1].contains("never expires"), lines[1])
+        assertContains(lines[0], TimeFormat.DATE_SHORT.format(expiry), message = lines[0])
+        assertContains(lines[1], "never expires", message = lines[1])
     }
 
     @Test
     fun `grants given and received both appear with the other member`() {
         val embed = LookupEmbed.of(profile(shared = listOf(grant(1, 222)), received = listOf(grant(2, 333))))
 
-        assertTrue(embed.value("Subusers on their licenses").contains("<@222>"))
-        assertTrue(embed.value("Subuser of").contains("<@333>"))
-        assertTrue(!embed.value("Subusers on their licenses").contains("<@333>"))
+        assertContains(embed.value("Subusers on their licenses"), "<@222>")
+        assertContains(embed.value("Subuser of"), "<@333>")
+        assertFalse(embed.value("Subusers on their licenses").contains("<@333>"))
     }
 
     @Test
@@ -68,9 +70,9 @@ class LookupEmbedTest {
 
         val lines = embed.value("Active punishments").lines()
 
-        assertTrue(lines[0].contains("all products"), lines[0])
-        assertTrue(lines[0].contains("permanent"), lines[0])
-        assertTrue(lines[1].contains("`crates`"), lines[1])
+        assertContains(lines[0], "all products", message = lines[0])
+        assertContains(lines[0], "permanent", message = lines[0])
+        assertContains(lines[1], "`crates`", message = lines[1])
     }
 
     @Test
@@ -79,8 +81,8 @@ class LookupEmbedTest {
 
         val lines = embed.value("Recent tickets").lines()
 
-        assertTrue(lines[0].contains("<#555>"), lines[0])
-        assertTrue(lines[1].contains("no thread"), lines[1])
+        assertContains(lines[0], "<#555>", message = lines[0])
+        assertContains(lines[1], "no thread", message = lines[1])
     }
 
     @Test
@@ -90,8 +92,8 @@ class LookupEmbedTest {
 
         val line = embed.value("Licenses")
 
-        assertTrue(line.contains("#9"), line)
-        assertTrue(!line.contains("Evil"), line)
+        assertContains(line, "#9", message = line)
+        assertFalse(line.contains("Evil"), line)
     }
 
     @Test
@@ -106,25 +108,50 @@ class LookupEmbedTest {
             ),
         )
 
-        assertTrue(embed.length <= MessageEmbed.EMBED_MAX_LENGTH_BOT, "embed length ${embed.length}")
-        assertTrue(embed.fields.all { it.value!!.length <= MessageEmbed.VALUE_MAX_LENGTH })
-        assertSection(embed, "Licenses", total = 60)
-        assertSection(embed, "Subusers on their licenses", total = 50)
-        assertSection(embed, "Subuser of", total = 50)
-        assertSection(embed, "Active punishments", total = 40)
-        assertSection(embed, "Recent tickets", total = 10)
+        assertWithinLimits(embed)
+        assertCutWithRemainder(embed, "Licenses", total = 60)
+        assertCutWithRemainder(embed, "Subusers on their licenses", total = 50)
+        assertCutWithRemainder(embed, "Subuser of", total = 50)
+        assertCutWithRemainder(embed, "Active punishments", total = 40)
+        assertEveryLineShown(embed, "Recent tickets", total = 10)
     }
 
-    private fun assertSection(embed: MessageEmbed, namePrefix: String, total: Int) {
-        val lines = embed.value(namePrefix).lines()
-        val shown = lines.count { it.startsWith("#") }
-        val more = lines.lastOrNull { it.startsWith("… and ") }
-        if (shown == total) {
-            assertEquals(null, more, namePrefix)
-        } else {
-            assertTrue(shown < total, namePrefix)
-            assertEquals("… and ${total - shown} more", more, namePrefix)
+    @Test
+    fun `the audit id list stops at 300 characters and counts the licenses it left out`() {
+        val embed = LookupEmbed.of(profile(licenses = (1L..200).map { held(it) }))
+
+        val audit = embed.value("Audit")
+        val ids = audit.lines().first { it.startsWith("`/audit license`") }.substringAfter("with id: ")
+        val shownIds = ids.substringBefore(", … and ").split(", ")
+
+        assertEquals(77, shownIds.size, ids)
+        assertEquals("1", shownIds.first())
+        assertEquals(shownIds.indices.map { (it + 1).toString() }, shownIds, "ids are the leading licenses in order")
+        assertEquals(", … and ${200 - shownIds.size} more", ids.removePrefix(shownIds.joinToString(", ")), ids)
+        assertTrue(shownIds.joinToString(", ").length <= 300, ids)
+        assertWithinLimits(embed)
+    }
+
+    private fun assertWithinLimits(embed: MessageEmbed) {
+        assertTrue(embed.length <= MessageEmbed.EMBED_MAX_LENGTH_BOT, "embed length ${embed.length}")
+        embed.fields.forEach { field ->
+            assertTrue(checkNotNull(field.value).length <= MessageEmbed.VALUE_MAX_LENGTH, "field ${field.name}")
         }
+    }
+
+    private fun assertEveryLineShown(embed: MessageEmbed, namePrefix: String, total: Int) {
+        val lines = embed.value(namePrefix).lines()
+        assertEquals(total, lines.size, namePrefix)
+        assertTrue(lines.all { it.startsWith("#") }, namePrefix)
+        assertTrue(lines.none { it.startsWith("… and ") }, namePrefix)
+    }
+
+    private fun assertCutWithRemainder(embed: MessageEmbed, namePrefix: String, total: Int) {
+        val lines = embed.value(namePrefix).lines()
+        val shown = lines.dropLast(1)
+        assertTrue(shown.isNotEmpty() && shown.size < total, "$namePrefix shows ${shown.size} of $total")
+        assertTrue(shown.all { it.startsWith("#") }, namePrefix)
+        assertEquals("… and ${total - shown.size} more", lines.last(), namePrefix)
     }
 
     @Test
@@ -142,9 +169,9 @@ class LookupEmbedTest {
 
         val audit = embed.value("Audit")
 
-        assertTrue(audit.contains("/audit user"), audit)
-        assertTrue(audit.contains("<@111>"), audit)
-        assertTrue(audit.contains("/audit license"), audit)
-        assertTrue(audit.contains("41, 42"), audit)
+        assertContains(audit, "/audit user", message = audit)
+        assertContains(audit, "<@111>", message = audit)
+        assertContains(audit, "/audit license", message = audit)
+        assertContains(audit, "41, 42", message = audit)
     }
 }

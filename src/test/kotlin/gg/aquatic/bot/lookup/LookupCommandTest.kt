@@ -3,11 +3,11 @@ package gg.aquatic.bot.lookup
 import gg.aquatic.bot.audit.Actor
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
-import io.mockk.verifyOrder
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.Permission
 import net.dv8tion.jda.api.entities.Member
@@ -73,11 +73,11 @@ class LookupCommandTest {
 
         command.execute(event)
 
-        verifyOrder {
+        coVerifyOrder {
             event.deferReply(true)
+            lookup.profile(Actor.Staff(STAFF_ID), setOf(ROLE_ID), TARGET_ID, "/lookup user")
             hook.sendMessageEmbeds(any<MessageEmbed>(), *anyVararg())
         }
-        coVerify(exactly = 1) { lookup.profile(Actor.Staff(STAFF_ID), setOf(ROLE_ID), TARGET_ID, "/lookup user") }
     }
 
     @Test
