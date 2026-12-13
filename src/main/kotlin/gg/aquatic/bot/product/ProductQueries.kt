@@ -2,12 +2,14 @@ package gg.aquatic.bot.product
 
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import java.time.OffsetDateTime
 
 /** Reads products with their listings; shared by the catalog and by the service, which returns what it wrote. */
 internal object ProductQueries {
@@ -36,8 +38,20 @@ internal object ProductQueries {
         RetiredRoleTable.selectAll().mapTo(mutableSetOf()) { it[RetiredRoleTable.roleId] }
     }
 
+    /** When [roleId] was retired, null when it is not; tells one retirement of a role from a later one. */
+    fun retiredAt(tx: JdbcTransaction, roleId: Long): OffsetDateTime? = tx.run {
+        RetiredRoleTable.select(RetiredRoleTable.retiredAt).where { RetiredRoleTable.roleId eq roleId }
+            .singleOrNull()?.get(RetiredRoleTable.retiredAt)
+    }
+
+    /** Forgets [roleId] whichever retirement it is in; for a product taking the role again. */
     fun forgetRetired(tx: JdbcTransaction, roleId: Long) {
         tx.run { RetiredRoleTable.deleteWhere { RetiredRoleTable.roleId eq roleId } }
+    }
+
+    /** Forgets [roleId] only if it is still the retirement of [retiredAt], never one made after it. */
+    fun forgetRetirement(tx: JdbcTransaction, roleId: Long, retiredAt: OffsetDateTime) {
+        tx.run { RetiredRoleTable.deleteWhere { (RetiredRoleTable.roleId eq roleId) and (RetiredRoleTable.retiredAt eq retiredAt) } }
     }
 
     fun ResultRow.toListing() = Listing(

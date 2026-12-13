@@ -287,6 +287,25 @@ class RoleReconcilerIT {
     }
 
     @Test
+    fun `a role move does not forget a later retirement of the same role made while it ran`() = runBlocking {
+        val inner = FakeGuildRoleGateway(mapOf(3L to setOf(CRATES_ROLE), 4L to setOf(CRATES_ROLE)))
+        val gateway = ScriptedGuildRoleGateway(inner).also { it.removalGate = CompletableDeferred() }
+        val reconciler = reconciler(gateway)
+        service = ProductService(audited, reconciler)
+
+        changeRole("crates", NEW_ROLE)
+        withTimeout(10_000) { gateway.removalHeld.await() }
+        changeRole("crates", CRATES_ROLE)
+        changeRole("crates", NEW_ROLE)
+        gateway.failingSearches = 1
+        gateway.removalGate?.complete(Unit)
+        eventually { gateway.failingSearches == 0 }
+
+        assertEquals(setOf(CRATES_ROLE), retired())
+        reconciler.stop()
+    }
+
+    @Test
     fun `stop waits for a role move in flight`() = runBlocking {
         val inner = FakeGuildRoleGateway(mapOf(3L to setOf(CRATES_ROLE)))
         val gateway = ScriptedGuildRoleGateway(inner).also { it.removalGate = CompletableDeferred() }

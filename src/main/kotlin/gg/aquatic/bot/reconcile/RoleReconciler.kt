@@ -115,9 +115,15 @@ class RoleReconciler(
 
     /**
      * Callers hold [moves]. Stops as soon as a product or the customer role has taken [roleId] over. Forgets the role
-     * only when no holder kept it, so a removal Discord refused or failed leaves it retired for the next full pass.
+     * only when no holder kept it, so a removal Discord refused or failed leaves it retired for the next full pass, and
+     * forgets only the retirement it started on, never a later one made while it ran.
      */
     private suspend fun release(roleId: Long) {
+        val retiredAt = database.transaction { ProductQueries.retiredAt(this, roleId) }
+        if (retiredAt == null) {
+            logger.debug("Role {} is no longer retired, nothing to release", roleId)
+            return
+        }
         var kept = 0
         if (!isInUse(roleId)) {
             for (userId in gateway.membersWithAnyRole(setOf(roleId))) {
@@ -130,7 +136,7 @@ class RoleReconciler(
             logger.warn("Retired role {} stays retired: {} member(s) still hold it, the next full pass retries", roleId, kept)
             return
         }
-        database.transaction { ProductQueries.forgetRetired(this, roleId) }
+        database.transaction { ProductQueries.forgetRetirement(this, roleId, retiredAt) }
     }
 
     private suspend fun isInUse(roleId: Long): Boolean =
