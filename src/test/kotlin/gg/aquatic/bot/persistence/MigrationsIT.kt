@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.testcontainers.postgresql.PostgreSQLContainer
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -40,8 +41,14 @@ class MigrationsIT {
         val first = Migrations.migrate(database)
         val second = Migrations.migrate(database)
 
-        assertEquals(6, first.applied.size)
+        assertEquals(bundledMigrationCount(), first.applied.size)
         assertTrue(second.applied.isEmpty(), "second run applied ${second.applied}")
+    }
+
+    private fun bundledMigrationCount(): Int {
+        val directory = checkNotNull(javaClass.classLoader.getResource(Migrations.LOCATION)) { "no ${Migrations.LOCATION} on the classpath" }
+        val files = checkNotNull(File(directory.toURI()).list()) { "${Migrations.LOCATION} is not a directory" }
+        return files.count { Regex("""V\d+__.+\.sql""").matches(it) }
     }
 
     @Test
