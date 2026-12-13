@@ -18,6 +18,7 @@ import gg.aquatic.bot.product.ProductRoleListener
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.Validation
+import gg.aquatic.bot.subuser.SubuserEndKind
 import gg.aquatic.bot.subuser.SubuserGrantStore
 import gg.aquatic.bot.subuser.SubuserGrantTable
 import gg.aquatic.bot.subuser.SubuserStatus
@@ -28,6 +29,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import java.sql.Connection
+import java.time.ZoneOffset
 import java.sql.DriverManager
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -101,6 +103,12 @@ internal class ExpiryFixture {
                 it[SubuserGrantTable.licenseId] = licenseId
                 it[subuserDiscordId] = user
                 it[SubuserGrantTable.status] = status.name
+                val now = clock.instant().atOffset(ZoneOffset.UTC)
+                if (status != SubuserStatus.PENDING) it[acceptedAt] = now
+                if (status == SubuserStatus.ENDED) {
+                    it[endedAt] = now
+                    it[endKind] = SubuserEndKind.LICENSE_ENDED.name
+                }
             }
         }
     }

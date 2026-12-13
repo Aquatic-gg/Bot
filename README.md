@@ -141,7 +141,7 @@ Marketplace integrations report through `LicenseSync.apply` inside their own aud
 A member who holds a license can share a product with other members (staff turn it on per product with `/license policy`: a subuser role and a limit above zero). A subuser gets the product's **subuser role** and nothing else: never the product role or the customer role. Any member can use `/subuser`; what they may do comes from the licenses they hold, checked again on every call. Answers are private.
 
 - `/subuser add user product`: the caller must hold a license of the product that gives access (a subuser does not, so subusers cannot chain). The invited member must be in the server, not a bot, not a holder of the product, not blacklisted, and not already invited or a subuser; the places taken (active grants and open invitations) must be below the product's limit. The bot sends them a private message with **Accept** and **Decline** buttons; a member whose DMs are closed cannot be reached, so the invitation ends and the holder is told; when Discord only fails to answer in time, the message may still arrive, so the invitation stays open (the holder is told, and can withdraw it with `/subuser remove`). An invitation gives no access until accepted and is void after 7 days.
-- `/subuser remove user product`: ends a grant or withdraws an invitation. Removing a member who had access counts against the **swap quota** (3 removals per 30 days by default, set with `/license policy`); grants that end because the license ends, and invitations never accepted, do not count. Staff can remove a subuser through the signed API (see Licenses and users): that removal ignores the holder's quota, does not use it up, ends the grant as removed, is audited under the staff member and sends the subuser the same private message.
+- `/subuser remove user product`: ends a grant or withdraws an invitation. Removing a member who had access counts against the **swap quota** (3 removals per 30 days by default, set with `/license policy`); grants that end because the license ends, and invitations never accepted, do not count. Staff can remove a subuser through the signed API (see Licenses and users): that removal is not refused for the holder's quota, but it ends the grant as removed and so counts toward the holder's later swap window; it is audited under the staff member and the subuser gets the private message "Your shared access to ... was removed by staff."
 - `/subuser list`: who the caller shares with and who shares with them (open grants and live invitations only).
 
 Accepting is one write under the license row lock: the clicker must be the invited member (the custom id is never trusted), the invitation still pending and younger than 7 days, the license still giving access (grace included), the limit holding and the member not blacklisted. Every grant ends with its license: expiry, revocation and refund end active grants and open invitations, tell the members who had access, and reconcile their roles. Suspension and blacklist of the holder only withhold the roles, which return when it lapses.
@@ -286,10 +286,17 @@ Key rotation, without a gap: add the new key to `BOT_API_KEYS` next to the old (
 
 Signed like the write routes (same headers, recipe, replay memory and error shapes); the permission is checked in Discord for the `X-Bot-Actor` on every call. Reads need `licenses.read`, writes `licenses.manage`; the one does not include the other (`*` grants both). Every id in a path is digits, 1 to 19 characters, above zero; `{slug}` is a product slug. Writes carry the `reason` of the other write routes and refuse unknown fields. The routes have their own budget of 30 calls a minute per client and 300 in total, per route class.
 
+Reads carry no body (sign the empty body):
+
+| Route | Permission |
+| --- | --- |
+| `GET /api/v1/admin/users/{userId}` | `licenses.read` |
+| `GET /api/v1/admin/licenses/{licenseId}` | `licenses.read` |
+
+Writes:
+
 | Route | Permission | Body fields (besides `reason`) |
 | --- | --- | --- |
-| `GET /api/v1/admin/users/{userId}` | `licenses.read` | none (sign the empty body) |
-| `GET /api/v1/admin/licenses/{licenseId}` | `licenses.read` | none (sign the empty body) |
 | `POST /api/v1/admin/users/{userId}/licenses/{slug}` | `licenses.manage` | `duration` optional: `1h` to `3650d`, for example `30d`; missing means no expiry |
 | `POST /api/v1/admin/users/{userId}/licenses/{slug}/revoke` | `licenses.manage` | none |
 | `POST /api/v1/admin/users/{userId}/licenses/{slug}/extend` | `licenses.manage` | `duration` required, same range, added to the current expiry |
@@ -301,7 +308,7 @@ Signed like the write routes (same headers, recipe, replay memory and error shap
 - **Revoke** revokes and suspends the member's licenses of the product and ends the grants on them: `{"licensesRevoked":n,"subusersEnded":n}`; `409 nothing_to_revoke` when there is none. **Extend** answers `{"licenseId":"...","expiresAt":"..."}`; `404 no_license` without an active license, `409 no_expiry` when it never expires, `403 self_action` on the staff member's own license.
 - **Remove subuser** answers `{"hadAccess":true}` (`false` for an invitation withdrawn); `404 not_subuser` when that member is no subuser of the license, `403 self_action` for the staff member's own license. See Subusers for the quota.
 
-Audit: every write is recorded like its Discord command with the staff member as actor and the given reason (`license.create`, `license.revoke`, `license.set_expiry`, `subuser.end`). Every lookup writes a `staff.user_lookup` or `staff.license_view` access entry (a failing audit does not refuse the answer, it is logged), and a read refused for the permission writes `api.read_denied`. Answers carry `Cache-Control: no-store`.
+Audit: every write is recorded like its Discord command with the staff member as actor and the given reason (`license.create`, `license.revoke`, `license.set_expiry`, `subuser.end`). Every lookup writes a `staff.user_lookup` or `staff.license_view` access entry (a failing audit does not refuse the answer, it is logged), and a read refused for the permission writes `api.read_denied`, and a read refused for its signature, key, timestamp, actor or a replay writes `api.read_rejected`. Answers carry `Cache-Control: no-store`.
 
 ## Tickets
 

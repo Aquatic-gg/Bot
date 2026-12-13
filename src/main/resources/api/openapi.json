@@ -729,7 +729,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Forbidden": {
-        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read or licenses.manage), is not on the server, or self_action: staff may not grant or extend their own license",
+        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read or licenses.manage), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotFoundWrite": {
@@ -860,11 +860,13 @@
           },
           "source": {
             "type": "string",
-            "description": "Where the license came from, for example MANUAL"
+            "enum": ["MANUAL", "BUILTBYBIT", "SPIGOTMC", "POLYMART"],
+            "description": "Where the license came from"
           },
           "status": {
             "type": "string",
-            "description": "ACTIVE, EXPIRED or REVOKED"
+            "enum": ["ACTIVE", "REVOKED", "REFUNDED"],
+            "description": "The license status; an expired license stays ACTIVE and is told apart by expiresAt and granting"
           },
           "staffSuspended": {
             "type": "boolean"
@@ -897,11 +899,13 @@
           },
           "source": {
             "type": "string",
-            "description": "Where the license came from, for example MANUAL"
+            "enum": ["MANUAL", "BUILTBYBIT", "SPIGOTMC", "POLYMART"],
+            "description": "Where the license came from"
           },
           "status": {
             "type": "string",
-            "description": "ACTIVE, EXPIRED or REVOKED"
+            "enum": ["ACTIVE", "REVOKED", "REFUNDED"],
+            "description": "The license status; an expired license stays ACTIVE and is told apart by expiresAt and granting"
           },
           "staffSuspended": {
             "type": "boolean"
@@ -940,7 +944,8 @@
           },
           "status": {
             "type": "string",
-            "description": "PENDING or ACTIVE"
+            "enum": ["PENDING", "ACTIVE"],
+            "description": "The open grant status"
           },
           "since": {
             "type": "string",
@@ -966,7 +971,7 @@
             "type": "string"
           },
           "product": {
-            "$ref": "#/components/schemas/LicenseProduct",
+            "allOf": [{ "$ref": "#/components/schemas/LicenseProduct" }],
             "nullable": true
           },
           "createdAt": {
