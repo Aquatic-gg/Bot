@@ -160,7 +160,7 @@ class JdaTicketDiscord(
 
     private fun escape(text: String): String = MarkdownSanitizer.escape(text)
 
-    private companion object {
+    internal companion object {
         const val MAX_THREAD_NAME = 100
         const val MAX_ARCHIVE_SCAN = 2000
         const val MIN_RATING = 1
@@ -169,6 +169,7 @@ class JdaTicketDiscord(
             Permission.VIEW_CHANNEL,
             Permission.CREATE_PRIVATE_THREADS,
             Permission.MESSAGE_SEND_IN_THREADS,
+            Permission.MESSAGE_HISTORY,
             Permission.MANAGE_THREADS,
         )
     }

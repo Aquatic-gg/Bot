@@ -25,7 +25,7 @@ class TicketLifecycleJob(
     private val logger = LoggerFactory.getLogger(TicketLifecycleJob::class.java)
 
     override suspend fun run() {
-        each("close", store.dueForClose(closeHours)) { service.closeIdle(it) }
+        each("close", store.dueForClose(closeHours)) { service.closeIdle(it, closeHours) }
         each("warn", store.dueForWarning(warnHours)) { service.warnIdle(it, closeHours) }
         each("transcript", store.pendingTranscripts(TRANSCRIPT_GRACE)) { service.finishOwedTranscript(it) }
         val dropped = store.discardStalePending(PENDING_AGE)

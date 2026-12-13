@@ -10,6 +10,7 @@ class FakeTicketDiscord : TicketDiscord {
     var openerAdded = true
     var dmResult = DmResult.Delivered
     var createFailure: Exception? = null
+    var openingFailure: Exception? = null
     var history = ThreadHistory(emptyList(), truncated = false)
     val existing = mutableSetOf<Long>()
 
@@ -38,6 +39,7 @@ class FakeTicketDiscord : TicketDiscord {
     }
 
     override suspend fun postOpening(threadId: Long, message: OpeningMessage) {
+        openingFailure?.let { throw it }
         openings += threadId to message
     }
 

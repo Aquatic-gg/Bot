@@ -63,7 +63,49 @@ class TicketLifecycleIT {
         val warning = warnings().single()
         assertEquals(ticket.threadId, warning.threadId)
         assertEquals(opener, warning.pingUserId)
+        assertTrue(warning.text.startsWith("<@$opener> "), "the opener is mentioned in the text, not only allowed to be: ${warning.text}")
         assertEquals(clock.instant(), fresh(ticket).warnedAt)
+    }
+
+    @Test
+    fun `a reply between choosing the ticket and warning it stops the warning`() {
+        val ticket = open()
+        pass(hours = 48)
+        val chosen = runBlocking { store.dueForWarning(48) }.single()
+        assertTrue(runBlocking { service.onMessage(assertNotNull(ticket.threadId), authorIsStaff = false) })
+
+        runBlocking { service.warnIdle(chosen, 24) }
+
+        assertTrue(warnings().isEmpty())
+        assertNull(fresh(ticket).warnedAt)
+    }
+
+    @Test
+    fun `a staff close between choosing the ticket and warning it posts nothing in the closed thread`() {
+        val ticket = open()
+        pass(hours = 48)
+        val chosen = runBlocking { store.dueForWarning(48) }.single()
+        runBlocking { service.close(111L, true, ticket.id) }
+
+        runBlocking { service.warnIdle(chosen, 24) }
+
+        assertTrue(warnings().isEmpty())
+        assertNull(fresh(ticket).warnedAt)
+    }
+
+    @Test
+    fun `a reply between choosing the ticket and closing it keeps it open`() {
+        val ticket = open()
+        pass(hours = 48)
+        run()
+        pass(hours = 24)
+        val chosen = runBlocking { store.dueForClose(24) }.single()
+        assertTrue(runBlocking { service.onMessage(assertNotNull(ticket.threadId), authorIsStaff = false) })
+
+        runBlocking { service.closeIdle(chosen, 24) }
+
+        assertEquals(TicketStatus.OPEN, fresh(ticket).status)
+        assertTrue(discord.archived.isEmpty())
     }
 
     @Test

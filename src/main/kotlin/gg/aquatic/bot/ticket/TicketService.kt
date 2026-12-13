@@ -78,15 +78,14 @@ class TicketService(
         )
         try {
             discord.postOpening(created.threadId, opening)
-            if (!created.openerAdded) {
-                discord.post(created.threadId, "Discord would not add the opener to this thread; staff can invite them from here.")
-            }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
             logger.error("Could not post the opening message of ticket {} in thread {}", live.id, created.threadId, failure)
-            return "Your ticket #${live.id} is open in <#${created.threadId}>, but its details could not be posted. Staff will see it once they look at the thread."
+            abandon(live, created.threadId)
+            return "The ticket could not be opened right now. Please try again in a moment."
         }
+        if (!created.openerAdded) announce(live, created.threadId, "Discord would not add the opener to this thread; staff can invite them from here.")
         postVersionHint(live, product, created.threadId)
         val joined = if (created.openerAdded) "" else " Discord did not let the bot add you to it, so staff will invite you."
         return "Your ticket #${live.id} is open: <#${created.threadId}>.$joined"
@@ -131,34 +130,55 @@ class TicketService(
     /** A message in a ticket thread counts as activity; answers whether the thread belongs to an open ticket. */
     suspend fun onMessage(threadId: Long, authorIsStaff: Boolean): Boolean = store.touch(threadId, authorIsStaff)
 
-    /** Posts the inactivity warning in an idle ticket's thread and marks it warned; a ticket whose thread is gone is closed instead. */
+    /**
+     * Marks an idle ticket warned and posts the warning, mentioning the opener, in its thread; nothing is posted when a
+     * message or a close came after the job chose the ticket. A ticket whose thread is gone is closed instead.
+     */
     suspend fun warnIdle(ticket: Ticket, closeHours: Int) {
         val thread = ticket.threadId ?: return
         if (!discord.exists(thread)) {
             closeBySystem(ticket, CloseKind.THREAD_GONE)
             return
         }
-        discord.post(thread, "This ticket has had no reply for a while. It closes automatically in about $closeHours hours unless someone writes here.", ticket.openerDiscordId)
-        store.warn(ticket.id)
+        if (!store.warn(ticket.id, seenActivity = ticket.lastActivityAt)) return
+        val mention = ticket.openerDiscordId?.let { "<@$it> " }.orEmpty()
+        try {
+            discord.post(thread, "${mention}This ticket has had no reply for a while. It closes automatically in about $closeHours hours unless someone writes here.", ticket.openerDiscordId)
+        } catch (failure: Exception) {
+            store.unwarn(ticket.id, ticket.lastActivityAt)
+            throw failure
+        }
     }
 
-    /** Closes a warned ticket nobody has written in since. Whether the ticket's license is active plays no part. */
-    suspend fun closeIdle(ticket: Ticket) {
+    /** Closes a warned ticket nobody has written in since, [closeHours] after its warning. Whether the ticket's license is active plays no part. */
+    suspend fun closeIdle(ticket: Ticket, closeHours: Int) {
         val thread = ticket.threadId ?: return
-        closeBySystem(ticket, if (discord.exists(thread)) CloseKind.INACTIVITY else CloseKind.THREAD_GONE)
+        closeBySystem(ticket, if (discord.exists(thread)) CloseKind.INACTIVITY else CloseKind.THREAD_GONE, closeHours)
     }
 
     /** Delivers the transcript a close left owed; does nothing when another caller is finishing it or it is done. */
     suspend fun finishOwedTranscript(ticket: Ticket) = transcripts.finish(ticket)
 
-    private suspend fun closeBySystem(ticket: Ticket, kind: CloseKind) {
+    private suspend fun closeBySystem(ticket: Ticket, kind: CloseKind, closeHours: Int? = null) {
         val inactivity = kind == CloseKind.INACTIVITY
         val actor = Actor.System(if (inactivity) "ticket-inactivity" else "ticket-thread-gone")
         val reason = if (inactivity) INACTIVITY_REASON else GONE_REASON
-        val change = audited.write(actor, reason) { store.close(it, ticket.id, null, kind) }
+        val change = audited.write(actor, reason) { store.close(it, ticket.id, null, kind, closeHours.takeIf { inactivity }) }
         if (change !is TicketChange.Changed) return
         if (inactivity) change.ticket.threadId?.let { announce(change.ticket, it, "This ticket was closed because nobody wrote in it for a while.") }
         finishTranscript(change.ticket)
+    }
+
+    /** A ticket nobody was told about cannot be worked: the row goes and the thread is archived, both best effort. */
+    private suspend fun abandon(ticket: Ticket, threadId: Long) {
+        store.abandon(ticket.id)
+        try {
+            discord.lockAndArchive(threadId)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            logger.warn("Could not archive thread {} of the abandoned ticket {}", threadId, ticket.id, failure)
+        }
     }
 
     private suspend fun postVersionHint(ticket: Ticket, product: Product, threadId: Long) {

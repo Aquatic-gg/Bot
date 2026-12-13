@@ -10,6 +10,7 @@ import gg.aquatic.bot.audit.Subjects
 import gg.aquatic.bot.config.TicketConfig
 import gg.aquatic.bot.persistence.Database
 import org.jetbrains.exposed.v1.core.JoinType
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
@@ -115,14 +116,20 @@ class TicketStore(
         TicketChange.Changed(checkNotNull(load(ticketId)) { "Ticket $ticketId vanished inside its own transaction" })
     }
 
-    /** [closedByDiscordId] is the staff member who closed it, null when the bot did. The transcript is owed from here on. */
-    fun close(scope: AuditScope, ticketId: Long, closedByDiscordId: Long?, kind: CloseKind): TicketChange = scope.tx.run {
+    /**
+     * [closedByDiscordId] is the staff member who closed it, null when the bot did. The transcript is owed from here on.
+     * With [inactiveCloseHours] the close is for inactivity and holds only while the locked row still carries a warning
+     * at least that old, so a message that arrived after the job chose the ticket keeps it open.
+     */
+    fun close(scope: AuditScope, ticketId: Long, closedByDiscordId: Long?, kind: CloseKind, inactiveCloseHours: Int? = null): TicketChange = scope.tx.run {
         val current = lock(ticketId)
         if (current == null) {
             scope.noChange()
             return@run TicketChange.Missing
         }
-        if (current.status != TicketStatus.OPEN) {
+        val warnedBefore = inactiveCloseHours?.let { clock.instant().minus(Duration.ofHours(it.toLong())) }
+        val answered = warnedBefore != null && current.warnedAt?.let { it <= warnedBefore } != true
+        if (current.status != TicketStatus.OPEN || answered) {
             scope.noChange()
             return@run TicketChange.Unchanged(current)
         }
@@ -160,11 +167,29 @@ class TicketStore(
         touched > 0
     }
 
-    /** Marks the inactivity warning as sent; false when the ticket is not OPEN or was already warned. */
-    suspend fun warn(ticketId: Long, at: Instant = clock.instant()): Boolean = database.transaction {
+    /**
+     * Marks the inactivity warning as sent; false when the ticket is not OPEN, was already warned, or, when
+     * [seenActivity] is given, has had activity since that moment. The caller posts the warning only on true.
+     */
+    suspend fun warn(ticketId: Long, seenActivity: Instant? = null, at: Instant = clock.instant()): Boolean = database.transaction {
+        val unchanged = seenActivity?.let { TicketTable.lastActivityAt eq it.utc() } ?: Op.TRUE
         TicketTable.update({
-            (TicketTable.id eq ticketId) and (TicketTable.status eq TicketStatus.OPEN.name) and TicketTable.warnedAt.isNull()
+            (TicketTable.id eq ticketId) and (TicketTable.status eq TicketStatus.OPEN.name) and TicketTable.warnedAt.isNull() and unchanged
         }) { it[warnedAt] = at.utc() } > 0
+    }
+
+    /** Takes back a warning whose message could not be posted, so the ticket is not closed on a warning nobody saw. */
+    suspend fun unwarn(ticketId: Long, seenActivity: Instant): Boolean = database.transaction {
+        TicketTable.update({
+            (TicketTable.id eq ticketId) and TicketTable.warnedAt.isNotNull() and (TicketTable.lastActivityAt eq seenActivity.utc())
+        }) { it[warnedAt] = null } > 0
+    }
+
+    /** Removes a ticket whose opening message could not be posted; one a staff member already claimed or closed stays. */
+    suspend fun abandon(ticketId: Long): Boolean = database.transaction {
+        TicketTable.deleteWhere {
+            (id eq ticketId) and (status eq TicketStatus.OPEN.name) and claimedBySubject.isNull()
+        } > 0
     }
 
     /** Stores the opener's rating once; the ticket must be CLOSED and [raterDiscordId] its opener. */
@@ -188,7 +213,7 @@ class TicketStore(
             .orderBy(TicketTable.lastActivityAt, SortOrder.ASC).limit(BATCH).map { it.toTicket() }
     }
 
-    /** OPEN tickets warned at least [closeHours] ago whose opener has not written since. */
+    /** OPEN tickets warned at least [closeHours] ago; any message from a person in the thread clears the warning, so none came since. */
     suspend fun dueForClose(closeHours: Int): List<Ticket> = database.transaction {
         val warnedBefore = clock.instant().minus(Duration.ofHours(closeHours.toLong())).utc()
         selectTickets()

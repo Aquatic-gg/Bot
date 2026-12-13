@@ -87,6 +87,18 @@ class TicketServiceIT {
     }
 
     @Test
+    fun `an opening message that cannot be posted discards the ticket and archives its thread`() {
+        discord.openingFailure = IllegalStateException("missing access")
+
+        val answer = runBlocking { service().open(opener, form()) }
+
+        assertContains(answer, "could not be opened")
+        assertEquals(0L, rows())
+        assertEquals(discord.created.size, discord.archived.size)
+        assertEquals(1, discord.archived.size)
+    }
+
+    @Test
     fun `an invalid form leaves no ticket row`() {
         val answer = runBlocking { service().open(opener, form().copy(logLink = "http://example.com/log")) }
 

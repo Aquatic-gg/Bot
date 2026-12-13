@@ -2,7 +2,12 @@ package gg.aquatic.bot.ticket
 
 import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.command.StaffGate
+import gg.aquatic.bot.product.Product
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import net.dv8tion.jda.api.components.Component
 import net.dv8tion.jda.api.entities.Member
@@ -24,6 +29,7 @@ class TicketInteractions(
     private val guildId: Long,
     private val channelId: Long,
     private val supportRoleId: Long,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val logger = LoggerFactory.getLogger(TicketInteractions::class.java)
 
@@ -64,8 +70,22 @@ class TicketInteractions(
         service.onMessage(thread.idLong, isStaff(event.member))
     }
 
+    /** The lookup runs on its own coroutine: a blocked database call cannot be interrupted, so only the wait for it can end at the deadline. */
+    private suspend fun loadProducts(): List<Product>? {
+        val lookup = CoroutineScope(dispatcher).async { service.products() }
+        return try {
+            withTimeoutOrNull(MODAL_LOOKUP) { lookup.await() }.also { if (it == null) lookup.cancel() }
+        } catch (cancellation: CancellationException) {
+            lookup.cancel()
+            throw cancellation
+        } catch (failure: Exception) {
+            logger.warn("The products for the ticket form could not be read", failure)
+            null
+        }
+    }
+
     private suspend fun openModal(event: ButtonInteractionEvent) {
-        val products = withTimeoutOrNull(MODAL_LOOKUP) { service.products() }
+        val products = loadProducts()
         val modal = products?.let { TicketModal.build(TicketCustomId.open(), it) }
         if (modal == null) {
             val text = if (products == null) "Tickets are slow to answer right now. Please try again." else "No product can be reported at the moment."

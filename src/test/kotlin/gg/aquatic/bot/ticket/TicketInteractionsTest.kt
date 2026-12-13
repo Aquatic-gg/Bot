@@ -5,6 +5,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Message
@@ -13,7 +14,10 @@ import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
 import net.dv8tion.jda.api.interactions.InteractionHook
 import net.dv8tion.jda.api.requests.restaction.WebhookMessageEditAction
 import net.dv8tion.jda.api.requests.restaction.interactions.ReplyCallbackAction
+import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -84,6 +88,26 @@ class TicketInteractionsTest {
         interactions.onButton(event)
 
         verify(exactly = 1) { hook.editOriginal("Something went wrong. Please try again.") }
+    }
+
+    @Test
+    @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `a product lookup that never answers is cut at two seconds and the click gets a private answer`() = runTest {
+        val release = CountDownLatch(1)
+        val event = click(TicketCustomId.open())
+        every { event.reply("Tickets are slow to answer right now. Please try again.") } returns replyAction()
+        coEvery { service.products() } coAnswers {
+            release.await(30, TimeUnit.SECONDS)
+            emptyList()
+        }
+        try {
+            TicketInteractions(service, GUILD, CHANNEL, ROLE, Dispatchers.IO).onButton(event)
+
+            verify(exactly = 1) { event.reply("Tickets are slow to answer right now. Please try again.") }
+            assertEquals(2_000L, testScheduler.currentTime)
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test
