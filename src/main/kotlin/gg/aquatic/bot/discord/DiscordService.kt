@@ -21,6 +21,7 @@ import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
+import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
 import net.dv8tion.jda.api.hooks.IEventManager
@@ -83,6 +84,7 @@ class DiscordService(
         val manager = CoroutineEventManager(listenerScope)
         manager.listener<SlashCommandInteractionEvent> { registry.dispatch(it) }
         manager.listener<ButtonInteractionEvent> { registry.buttons.dispatch(it) }
+        manager.listener<StringSelectInteractionEvent> { registry.selects.dispatch(it) }
         manager.listener<CommandAutoCompleteInteractionEvent> { registry.complete(it) }
         manager.listener<ModalInteractionEvent> { onModal(it) }
         manager.listener<MessageReceivedEvent> { onGuildMessage(it) }

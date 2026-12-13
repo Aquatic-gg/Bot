@@ -1,0 +1,45 @@
+package gg.aquatic.bot.release
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class ReleaseTextTest {
+    @Test
+    fun `mention syntax in a changelog is made inert`() {
+        val text = ReleaseText.changelog("hi @everyone and @here, thanks @someone <@123> <@&456>")
+
+        assertFalse(text.contains("@everyone"))
+        assertFalse(text.contains("@here"))
+        assertFalse(text.contains("<@123>"))
+        assertFalse(text.contains("<@&456>"))
+        assertEquals("hi @​everyone and @​here, thanks @​someone <@​123> <@​&456>", text)
+    }
+
+    @Test
+    fun `control characters go and line breaks stay`() {
+        assertEquals("a\nb\tc", ReleaseText.changelog("a\r\nb\tc\u0000\u0007"))
+    }
+
+    @Test
+    fun `a long changelog is cut to the limit`() {
+        val text = ReleaseText.changelog("x".repeat(10_000))
+
+        assertEquals(ReleaseText.MAX_CHANGELOG, text.length)
+        assertTrue(text.endsWith("…"))
+    }
+
+    @Test
+    fun `an empty changelog says so`() {
+        assertEquals(ReleaseText.NO_CHANGELOG, ReleaseText.changelog("  \n "))
+    }
+
+    @Test
+    fun `the title is product and tag, with the release name when it adds something`() {
+        assertEquals("Crates v1.2.0", ReleaseText.title("Crates", null, "v1.2.0"))
+        assertEquals("Crates v1.2.0", ReleaseText.title("Crates", "Release v1.2.0", "v1.2.0"))
+        assertEquals("Crates v1.2.0 - Spring update", ReleaseText.title("Crates", "Spring update", "v1.2.0"))
+        assertEquals(ReleaseText.MAX_TITLE, ReleaseText.title("Crates", "n".repeat(900), "v1").length)
+    }
+}

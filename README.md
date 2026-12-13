@@ -29,6 +29,9 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `LOG_LEVEL` | no | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` (case-insensitive), default `INFO`; empty means the default, anything else stops the start |
 | `AUDIT_RETENTION_DAYS` | no | Days to keep audit entries, 30 to 3650; empty keeps them forever (the default), anything else stops the start |
 | `RECONCILE_INTERVAL_MINUTES` | no | Minutes between full role reconciliation passes, 5 to 1440, default `60`; anything else stops the start |
+| `STATS_REFRESH_MINUTES` | no | Minutes between refreshes of a product's marketplace and bStats numbers, 30 to 1440, default `60`; anything else stops the start (see Product stats) |
+| `GITHUB_API_TOKEN` | no | Token that lifts the GitHub rate limit for release lookups; printable ASCII, at most 256 characters; never logged |
+| `BUILTBYBIT_API_TOKEN` | no | BuiltByBit API token; without it BuiltByBit products are not refreshed (see Product stats); never logged |
 | `CUSTOMER_ROLE_ID` | no | Role every license holder gets besides the product role; empty means no customer role, otherwise a positive role id |
 | `PANEL_BASE_URL` | with the panel | Public origin of the staff panel, `https://panel.example` (no path); plain `http` only for `localhost` |
 | `DISCORD_CLIENT_ID` | with the panel | OAuth2 client id of the Discord application |
@@ -41,12 +44,15 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `TICKET_INACTIVITY_WARN_HOURS` | no | Hours without a message before an open ticket is warned, 1 to 120, default `48` |
 | `TICKET_INACTIVITY_CLOSE_HOURS` | no | Hours after the warning, without a message, before the ticket is closed, 1 to 72, default `24`; warn plus close must be under 168 |
 | `TICKET_TRANSCRIPT_RETENTION_DAYS` | no | Days to keep stored transcripts, 30 to 3650; empty keeps them forever (the default) |
+| `SHOWCASE_CHANNEL_ID` | no | Text channel that holds one message per active product; positive channel id, different from `TICKET_CHANNEL_ID`; empty means no showcase (see Showcase) |
+| `RELEASE_CHANNEL_ID` | with the group | Text channel the release announcements go to; positive channel id, different from `TICKET_CHANNEL_ID` and `SHOWCASE_CHANNEL_ID` (checked at start); see Releases |
+| `GITHUB_WEBHOOK_SECRET` | with the group | The secret of the GitHub webhook, 32 to 256 printable characters without whitespace; never logged |
 | `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors and API clients apart for the login and API rate limits (one setting for both, also without the panel) |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
 | `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
 | `BOT_API_KEYS` | for the write API | Service keys of the signed write API, `id:secret;id:secret`: id 1 to 32 characters of `a-z`, `0-9` and `-`, secret in base64url of at least 32 bytes, at most 5 keys; needs `STAFF_ROLE_PERMISSIONS`, not the panel; never logged (see Write API) |
 
-`REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable.
+`REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable. `RELEASE_CHANNEL_ID` and `GITHUB_WEBHOOK_SECRET` work the same way: none set means no release announcements.
 
 The three OAuth panel variables (`PANEL_BASE_URL`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`) work as a group, and the panel also needs `STAFF_ROLE_PERMISSIONS`: none set means no panel, a partly set group stops the start naming the missing variables. The same holds for `TICKET_CHANNEL_ID` and `TICKET_SUPPORT_ROLE_ID`: none of the `TICKET_*` variables set means no tickets, and the two required ones must come together with the optional ones. Values are never printed.
 
@@ -72,13 +78,15 @@ Every staff-initiated or system change is recorded in the `audit_log` table in t
 
 Staff with the Manage Server permission manage the catalog; every answer is private and every write is audited with the invoking member and a required `reason` (3 to 500 characters).
 
-- `/product add slug name reason [role] [category] [version-source] [supported-versions]`
-- `/product edit slug reason [new-slug] [name] [role] [category] [version-source] [supported-versions] [clear]`: only the given fields change; `clear` empties one of role, category, version-source or supported-versions. An edit that changes nothing is refused.
+- `/product add slug name reason [role] [category] [version-source] [supported-versions] [bstats-id] [github-repo] [ping-role]`
+- `/product edit slug reason [new-slug] [name] [role] [category] [version-source] [supported-versions] [bstats-id] [github-repo] [ping-role] [clear]`: only the given fields change; `clear` empties one of role, category, version-source, supported-versions, bstats-id, github-repo or ping-role. An edit that changes nothing is refused.
 - `/product remove slug reason`: archives the product.
 - `/product list`: every product, archived ones included, cut to one message with a count of those left out.
 - `/product listing set slug marketplace url price currency reason` and `/product listing remove slug marketplace reason`: one listing per marketplace (BuiltByBit, SpigotMC, Polymart); the URL must be https on that marketplace, the price 0 to 10000 with at most two decimals, the currency USD or EUR.
 
 A product role cannot be @everyone, a role managed by an integration, a role above the bot, or a role another product already uses. Because a license grants it and the full pass strips it from everyone else, it must also carry no moderation power: a role with Administrator, any Manage permission, Kick, Ban, Timeout Members or Mention Everyone is refused. Whoever ties a role needs Manage Roles and a highest role above it. Changing or clearing a product's role takes the old role from everyone who holds it and gives the new one to the product's license holders shortly after the change commits. The old role is recorded as retired in the same transaction as the change; if taking it from any holder fails (Discord refuses or errors) or the bot stops first, it stays retired (managed, never granted) and every full pass retries until nobody holds it, so a restart or a Discord outage does not leave it behind. A role the bot cannot manage stays retired until it is moved below the bot or deleted. The ticket category must be a category channel.
+
+Three optional fields say where a product's live numbers and release news come from. `bstats-id` is the plugin id on bStats (1 to 9999999). `github-repo` is `owner/name` (a github.com URL is accepted and shortened); it is stored lower-case, and one repository belongs to one product. `ping-role` is the role members opt in to for release pings: staff pick an existing role, the bot never creates one. It is checked like a product role, and it can never be another product's role, a subuser role, a retired role or a ping role of another product; the database enforces that in both directions, so a product role cannot later become a ping role either. The reconciler never grants or takes a ping role.
 
 **In the panel**, staff with `products.manage` get a Products screen (`/panel/products`) that writes through the same `ProductService` as `/product` and the signed API: the list, a product's page, create, edit (an empty field keeps its value, a tick box empties the version source or supported versions), set or remove a listing and archive (with a confirmation). Every change needs a reason, shows each wrong field with its own message and leaves the same `product.*` audit entry as the command, plus a `panel.action` row; a committed change refreshes the public catalog and fires the rebuild hook like any other write. The role and category stay with `/product`, which checks them against the invoker's Discord roles; the panel shows them read-only. A slug or marketplace in the path that matches nothing answers 404.
 
@@ -289,13 +297,57 @@ Flow:
 
 - A member presses **Open a ticket** and fills a form: the product, Minecraft version, server software, plugin version and an optional https log link. The ticket gets a private thread named `[P1]` or `[P2]` with its number and product. `[P1]` is a buyer: the person holds an active license of that product (a license shared with them counts once shared licenses are provided to the bot; none are yet); others, and holders whose license is expired or suspended, are `[P2]` (the opening message says when the license is inactive). The support role is mentioned once, in the opening message; text people type is never allowed to ping anyone.
 - A person has at most `TICKET_MAX_OPEN` tickets open at once. The limit holds when two forms arrive together.
-- The thread shows the reported plugin version next to the latest one when the product has a version source (`/product add ... version-source`). The source must answer an https request within 3 seconds with at most 16 KB; the result is a JSON object with `name` or `version`, or plain text whose first line is the version. A version is remembered for 30 minutes, a failure for 5. When it fails, the ticket simply has no hint.
+- The thread shows the reported plugin version next to the latest one when the stored product stats hold a version (see Product stats). The ticket makes no request of its own and never fetches a URL staff typed; a product with no stored version simply has no hint.
 - Staff claim and close with the buttons in the thread. Closing locks and archives the thread, stores the transcript and sends it to the opener as `ticket-<id>.txt` in a direct message with rating buttons 1 to 5. The opener can rate once; the buttons are removed after. A person whose direct messages are closed does not get the file; the transcript is kept and staff fetch it with `/ticket transcript id`.
 - After `TICKET_INACTIVITY_WARN_HOURS` without a message the thread gets a warning mentioning the opener; a message from anyone (not a bot) clears it. After `TICKET_INACTIVITY_CLOSE_HOURS` more hours without one the ticket is closed like a staff close, recorded in the audit log as the system actor `ticket-inactivity`. The license marker never decides this. A ticket whose thread was deleted is closed the same way, as `ticket-thread-gone`. A job runs every 10 minutes, finishes a transcript an interrupted close still owed (only for tickets closed more than 2 minutes ago) and removes tickets that never received a thread.
 - `/ticket stats [days]` (1 to 365, default 30, private): tickets opened and closed, the median and 90th percentile time to the first staff reply, and per staff member how many tickets they claimed and closed.
 - **Log analysis**: a message from anyone but a bot in the thread of an open ticket is read for logs, and the bot answers in the thread with what it found (one reply per message, within one Discord message). It reads up to 3 sources per message: `.log` and `.txt` attachments from Discord's CDN, `mclo.gs` links (the mclo.gs link in the ticket form is analysed too, when the ticket opens), and pasted text that holds a stack trace or at least 3 server log lines. It reports the server software and versions it can see, the root cause and failing code of the first stack trace, and the fix of every [log rule](#extending) that matches, at most 5 findings, most severe first. A pasted text that shows nothing gets no reply; a file or link always does. Limits: 2 MB, 50,000 lines, 2000 characters per line and 2 seconds of rule matching per text (up to 3 texts per message; reading the environment and stack traces is bounded by the line limits instead), at most 2 analyses running, 16 running or waiting in all and 2 per ticket thread (more are dropped, so one ticket cannot fill the queue). The reply keeps the findings first and fills what is left of the one message with notes and facts. Only the fixed hosts `cdn.discordapp.com`, `media.discordapp.net` and `api.mclo.gs` (raw endpoint of a `mclo.gs/<id>` link) are fetched, over https and without following a redirect. Nothing is stored, and log text is never written to the bot's own log (failures name the thread or host and the exception class). Text from a log is shown without backticks and can never mention anyone.
 
 Data: a ticket stores the reported versions and log link, the timestamps, the rating and the transcript text. People are kept as pseudonymous subject ids, never as a Discord id (see Audit: personal data), so erasing a person means clearing the Discord id in `subjects`; the transcript table is keyed by the same subject id and can be deleted by it. The transcript holds what everyone wrote in the thread, up to 2 MB, plus attachment links. With `TICKET_TRANSCRIPT_RETENTION_DAYS` set a daily job deletes transcripts older than that; the ticket row stays. Staff claims and closes are audited with the opener as the affected subject; reading a transcript with `/ticket transcript` is not.
+
+## Product stats
+
+A job refreshes, for every active product, the latest version, supported Minecraft versions, rating and review count from its marketplace, and the server and player counts from bStats. The numbers are stored in `product_stats`, so a restart loses nothing and the ticket version hint reads them.
+
+- **Sources.** The product's version source decides the marketplace: a SpigotMC resource URL (Spiget), a Modrinth project URL, a BuiltByBit resource URL or a GitHub repository or release URL; the matching API address of those providers (such as `https://api.spiget.org/v2/resources/<id>/versions/latest`) is read the same way, so a source set under the older "any https URL" contract keeps working. Modrinth's newest version is taken from the project's last 20 versions. A product with no recognised version source falls back to its `github-repo`. The URL staff typed is only parsed for the id or slug; the bot requests fixed provider hosts, never the typed address. bStats uses the product's `bstats-id`.
+- **Last good value.** A failed refresh keeps the stored value, records the failure and logs one warning with the product and reason; numbers of a previous, different source are dropped. A failure is retried sooner than a success, and a `Retry-After` or rate-limit reset from a provider is honoured. A product change triggers a refresh shortly after it commits.
+- **Newest version.** A GitHub release newer than the marketplace listing is shown first, so a lagging marketplace does not hide a release.
+- **Ratings.** Modrinth has no ratings and GitHub none either; those fields stay empty for them.
+- **Requests.** One guarded client serves every provider: allowlisted hosts, public addresses only, no automatic redirects, a size cap and a timeout, and a descriptive `User-Agent`.
+
+**BuiltByBit is NOT_VERIFIED.** Its API documentation was not reachable when this was written, so the endpoints (`/v1/resources/{id}` and `.../versions/latest`), the `Authorization: Private <token>` header and the field names are unconfirmed against the live service. It is off unless `BUILTBYBIT_API_TOKEN` is set, and a response of an unexpected shape is recorded as a failed refresh rather than guessed at. Verify it against a real token before relying on it.
+
+## Showcase
+
+With `SHOWCASE_CHANNEL_ID` set the bot keeps one message in that channel for every active product: an embed with the title, the latest version, the supported Minecraft versions, the rating and the server and player counts, and a link button for every buy link (SpigotMC, BuiltByBit, Polymart, with the price). The numbers come from the stored product stats.
+
+- **Silent.** Messages are sent and edited with notifications suppressed and with every mention type switched off, so nothing pings.
+- **When.** A daily job brings the channel in line, and a product change (a new product, a new price, a release) updates its message shortly after the change commits. A message whose card did not change is not touched.
+- **Recreated and closed.** A message deleted by hand is posted again at the next pass. When a product is archived or leaves the registry its message is deleted.
+- **Only its own.** The bot deletes only messages it posted itself that carry the footer `Aquatic showcase`; anything else in the channel, including its own unmarked messages, is left alone. The channel is not shared with the tickets: the two ids must differ, checked at start.
+- **Limits.** Writes are paced at 4 per 5 seconds; a card is cut to Discord's limits (title 256, field 1024, button label 80, link 512 characters, 5 buttons) and only `https` links become buttons.
+- **Permissions.** View Channel, Send Messages, Embed Links and Read Message History in the channel. A pass with a missing permission is skipped and logged, and the next pass tries again.
+- **Data.** Which message belongs to which product is stored in `showcase_messages` (migration `V14`), so a restart edits the same messages. Moving to another channel posts new messages there; the old ones are not deleted.
+
+## Releases
+
+With `RELEASE_CHANNEL_ID` and `GITHUB_WEBHOOK_SECRET` set, a published GitHub release posts its changelog to the release channel and refreshes the showcase message of the product at once.
+
+- **GitHub setup.** In the repository's webhook settings add the payload URL `https://<your host>/hooks/github`, content type `application/json`, the secret from `GITHUB_WEBHOOK_SECRET`, and select the `Releases` event only. Link the repository to a product with `/product edit github-repo:<owner/name>`; a release of a repository no active product is linked to is acknowledged and ignored.
+- **What is announced.** Action `published` (or `released`, when a prerelease is promoted to a full release; the same tag is still announced once), not a draft, not a prerelease. A release created by an Actions workflow counts the same as one made by hand.
+- **Signature.** `X-Hub-Signature-256` is checked as an HMAC-SHA256 of the raw body, in constant time, before anything is parsed or stored. A missing or wrong signature answers `401`, a body over 256 KiB `413`, a client over 30 requests a minute `429`.
+- **Once.** The release is claimed in the database by product and tag before it is posted, so a redelivery, a replay and two webhooks for one tag post once (`200` for the repeat, `202` for the first). A claim that failed or was interrupted by a restart is retried every 5 minutes, up to 5 failed attempts. Delivery is at least once: if the process dies between the post and the stored mark, the retry can post the release a second time.
+- **Pings.** The changelog is posted as an embed with a link button to the release page. The message mentions only the product's ping role (`/product edit ping-role:<role>`) and no `@everyone`, `@here`, user or other role, whatever the changelog says. The changelog is cut to 3,500 characters, control characters are removed and `@` is followed by an invisible space.
+- **Permissions.** View Channel, Send Messages and Embed Links in the release channel. A post with a missing permission is not made, counts as a failed attempt and is logged. While the bot is not connected or cannot see the channel, the release waits and no attempt is counted. A claim that reaches 5 failed attempts is logged as an error and left for a person.
+- **Data.** Claims live in `release_claims` (migration `V15`).
+
+### Release pings
+
+Members opt in to the pings of the products they care about. `/releases` (open to every member) and the **Choose release pings** button on the menu message in the showcase channel open a private multi-select that lists every active product with a ping role, ticked for the roles the member holds; submitting it adds and removes exactly those roles. The menu message is kept by the showcase while at least one active product has a ping role and deleted when none has, so it needs `SHOWCASE_CHANNEL_ID`; `/releases` works without it.
+
+- **Only ping roles.** The roles on offer are read from the registry on every click and submit: the ping role of an active product, at most 25. A submitted value that is not one of the roles the menu offered, or whose product was archived or lost its ping role meanwhile, is ignored and said so; no other role of the member is ever touched, and the license roles stay with the reconciler.
+- **Pacing.** A member can change their pings once every 10 seconds; the role changes go through the guild role gateway behind a rate limiter (5 per second). A change Discord refuses is named in the answer and the rest still applies.
+- **Permissions.** The bot needs Manage Roles, and its own role must sit above the ping roles. A ping role must be mentionable, or Discord will not ping it. A ping role that holds Administrator, any Manage permission, Kick, Ban, Timeout Members or Mention Everyone is not handed out, whatever it held when staff chose it; the member is told.
 
 ## Layout
 
@@ -309,10 +361,14 @@ src/main/kotlin/gg/aquatic/bot
   license/           licenses: LicenseStore
   punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
   subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
-  command/           SlashCommand, CommandRegistry, ButtonRegistry, StaffGate, HealthCommand
+  command/           SlashCommand, CommandRegistry, ButtonRegistry, SelectRegistry, StaffGate, HealthCommand
+  pings/             release ping opt-in: PingRoles, PingMenuView, PingSelect, PingButton, ReleasesCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   ticket/            tickets: TicketService, TicketStore, TicketInteractions, TicketCommand, lifecycle jobs, VersionLookup
+  stats/             product stats: StatsRefresher, StatsStore, DisplayVersion, StatsModule; source/ (Spiget, Modrinth, GitHub, BuiltByBit, bStats), fetch/ (guarded fetcher)
+  showcase/          showcase channel: ShowcaseService, ShowcaseRenderer, ShowcaseMessageStore, ShowcaseJob, JdaShowcaseChannel
+  release/           release announcements: ReleaseWebhookRoutes, GitHubSignature, ReleaseEventParser, ReleaseClaims, ReleaseAnnouncer, ReleaseRetryJob, JdaReleaseChannel
   api/               HTTP API: read/ (catalog routes, cache, ETags), write/ (signed product writes), service/ (ServiceAuth, permissions endpoint), hook/ (rebuild hook), OpenApiRoutes, ApiEndpoint
   faq/               FAQ: FaqEntry, FaqParser, FaqCatalog, FaqSearch, FaqText, FaqCommand
   analysis/          log analysis: AnalysisRunner (limits, queue), AnalysisReply, the Analyzer seam; log/ (LogAnalyzer, rule parser and catalog), source/ (message sources, TextFetcher)
@@ -329,7 +385,7 @@ src/test/resources/logs           log fixtures for the analyzer tests; synthetic
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, staff audit trail, panel, rebuild hook, HTTP, Discord, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
+Services start in order (database, staff audit trail, panel, rebuild hook, HTTP, Discord, showcase, release announcer, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
 
 Panel events without a staff member (a refused or failed login at the callback) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
 
@@ -339,6 +395,7 @@ Panel events without a staff member (a refused or failed login at the callback) 
 
 - **Slash command**: implement `SlashCommand` and `register` it on the `CommandRegistry`. Names are unique (a duplicate fails at startup). A command that throws answers the user with an ephemeral error. Answer within three seconds, or defer.
 - **Button**: implement `ButtonHandler` (a `prefix` of lowercase letters, digits and dashes, and `handle`) and `register` it on `CommandRegistry.buttons`. A button's custom id is `<prefix>:<payload>` (100 characters at most); an unknown prefix or a throwing handler answers the clicker privately. The payload and the clicker come from Discord: parse the payload strictly (a positive number, a known word), check that the clicker is the member the button was meant for, acknowledge within three seconds and answer ephemerally. `ButtonMessages` sends a private message carrying buttons.
+- **Select menu**: implement `SelectHandler` (a `prefix` like a button's, and `handle`) and `register` it on `CommandRegistry.selects`. The custom id is `<prefix>:<payload>`, an unknown prefix or a throwing handler answers privately. The chosen values come from the client: check them against current state, never act on a value just because it was submitted, and acknowledge within three seconds.
 - **Autocomplete**: override `SlashCommand.complete` and mark the option `autoComplete`; the registry sends at most 25 choices and answers with none if it fails. Answer within three seconds, so bound any database read.
 - **FAQ entry**: add `src/main/resources/faq/<id>.md` (see FAQ above); no code or index change.
 - **Log rule**: add a rule to a file in `src/main/resources/log-rules/<name>.yml`, a root `rules:` list of maps with exactly the keys `id` (lower-case letters, digits, dashes, 1 to 48, unique in the file), `product` (same alphabet, 1 to 32; `general` for any), `pattern` (a Java regular expression of at most 300 characters, matched against each log line; a group that repeats without bound inside a group that repeats without bound is refused), `severity` (`info`, `warning` or `error`), `explanation` and `fix` (at most 500 characters each, no `@everyone`, `@here` or `<@`). A new file needs no code: the Gradle task `logRuleIndex` lists the files in `log-rules/index.txt`. A bad rule or file is skipped and logged with its file and id, never a startup failure, and `BundledLogRulesTest` fails the build on any problem. Test fixtures in `src/test/resources/logs` must be synthetic.

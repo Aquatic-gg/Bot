@@ -39,7 +39,7 @@ class ProductService(
 
     suspend fun create(actor: Actor, reason: Reason, input: ProductInput): ProductResult<Product> =
         write(actor, reason) { scope ->
-            val id = guarded(input.slug, input.discordRoleId) {
+            val id = guarded(Written(input.slug, input.discordRoleId, input.pingRoleId, input.githubRepo)) {
                 ProductTable.insert {
                     it[slug] = input.slug
                     it[name] = input.name
@@ -47,6 +47,9 @@ class ProductService(
                     it[ticketCategoryId] = input.ticketCategoryId
                     it[versionSource] = input.versionSource
                     it[supportedVersions] = input.supportedVersions
+                    it[bstatsPluginId] = input.bstatsPluginId
+                    it[githubRepo] = input.githubRepo
+                    it[pingRoleId] = input.pingRoleId
                     it[status] = ProductStatus.ACTIVE.name
                 }[ProductTable.id]
             }
@@ -67,7 +70,13 @@ class ProductService(
             val changed = after.filter { (key, value) -> before[key] != value }
             if (changed.isEmpty()) reject(ProductError.NothingToChange)
             if ("slug" in changed && hasLicenses(id)) reject(ProductError.SlugLocked(slug))
-            guarded(newSlug, (patch.discordRoleId as? Change.To)?.value) {
+            val written = Written(
+                newSlug,
+                (patch.discordRoleId as? Change.To)?.value,
+                (patch.pingRoleId as? Change.To)?.value,
+                (patch.githubRepo as? Change.To)?.value,
+            )
+            guarded(written) {
                 ProductTable.update({ ProductTable.id eq id }) {
                     it[ProductTable.slug] = newSlug
                     it[name] = newName
@@ -75,6 +84,9 @@ class ProductService(
                     it[ticketCategoryId] = after["category"]?.toLong()
                     it[versionSource] = after["version_source"]
                     it[supportedVersions] = after["supported_versions"]
+                    it[bstatsPluginId] = after["bstats"]?.toInt()
+                    it[githubRepo] = after["github_repo"]
+                    it[pingRoleId] = after["ping_role"]?.toLong()
                     it[updatedAt] = CurrentTimestampWithTimeZone
                 }
             }
@@ -176,20 +188,34 @@ class ProductService(
         ProductTable.update({ ProductTable.id eq id }) { it[updatedAt] = CurrentTimestampWithTimeZone }
     }
 
-    /** Maps a unique-key violation to the field that caused it; any other failure propagates and rolls back. */
-    private fun <T> guarded(slug: String, discordRoleId: Long?, statement: () -> T): T = try {
+    /**
+     * Maps a unique-key or role-sharing violation to the field that caused it; any other failure propagates and rolls
+     * back. The role-sharing trigger names the offending role id, which tells the product role from the ping role.
+     */
+    private fun <T> guarded(written: Written, statement: () -> T): T = try {
         statement()
     } catch (failure: ExposedSQLException) {
-        if (discordRoleId != null && generateSequence<Throwable>(failure) { it.cause }.any { ROLE_IN_USE in it.message.orEmpty() }) {
-            reject(ProductError.RoleTaken(discordRoleId))
+        val inUse = generateSequence<Throwable>(failure) { it.cause }.mapNotNull { it.message }.firstOrNull { ROLE_IN_USE in it }
+        if (inUse != null) {
+            if (written.pingRoleId != null && "role ${written.pingRoleId} " in inUse) reject(ProductError.PingRoleTaken(written.pingRoleId))
+            if (written.discordRoleId != null) reject(ProductError.RoleTaken(written.discordRoleId))
         }
-        if (failure.sqlState != UNIQUE_VIOLATION) throw failure
         val constraint = (failure.cause as? PSQLException)?.serverErrorMessage?.constraint
+        // An edit that sets only one of the pair equal to the stored other one gets past the rules and the triggers.
+        if (failure.sqlState == CHECK_VIOLATION && constraint == PING_ROLE_DISTINCT) reject(ProductError.SameRoles)
+        if (failure.sqlState != UNIQUE_VIOLATION) throw failure
         reject(
-            if (constraint == ProductTable.ROLE_INDEX && discordRoleId != null) ProductError.RoleTaken(discordRoleId)
-            else ProductError.SlugTaken(slug),
+            when {
+                constraint == ProductTable.ROLE_INDEX && written.discordRoleId != null -> ProductError.RoleTaken(written.discordRoleId)
+                constraint == ProductTable.PING_ROLE_INDEX && written.pingRoleId != null -> ProductError.PingRoleTaken(written.pingRoleId)
+                constraint == ProductTable.GITHUB_REPO_INDEX && written.githubRepo != null -> ProductError.GithubRepoTaken(written.githubRepo)
+                else -> ProductError.SlugTaken(written.slug)
+            },
         )
     }
+
+    /** The fields of a write a violation can be blamed on; only the ones the write sets are given. */
+    private class Written(val slug: String, val discordRoleId: Long?, val pingRoleId: Long?, val githubRepo: String?)
 
     private fun reject(error: ProductError): Nothing = throw Refusal(error)
 
@@ -202,6 +228,9 @@ class ProductService(
         "category" to this[ProductTable.ticketCategoryId]?.toString(),
         "version_source" to this[ProductTable.versionSource],
         "supported_versions" to this[ProductTable.supportedVersions],
+        "bstats" to this[ProductTable.bstatsPluginId]?.toString(),
+        "github_repo" to this[ProductTable.githubRepo],
+        "ping_role" to this[ProductTable.pingRoleId]?.toString(),
         "status" to this[ProductTable.status],
     )
 
@@ -212,6 +241,9 @@ class ProductService(
         "category" to ticketCategoryId?.toString(),
         "version_source" to versionSource,
         "supported_versions" to supportedVersions,
+        "bstats" to bstatsPluginId?.toString(),
+        "github_repo" to githubRepo,
+        "ping_role" to pingRoleId?.toString(),
         "status" to status.name,
     )
 
@@ -229,12 +261,17 @@ class ProductService(
         (patch.ticketCategoryId as? Change.To)?.let { put("category", it.value?.toString()) }
         (patch.versionSource as? Change.To)?.let { put("version_source", it.value) }
         (patch.supportedVersions as? Change.To)?.let { put("supported_versions", it.value) }
+        (patch.bstatsPluginId as? Change.To)?.let { put("bstats", it.value?.toString()) }
+        (patch.githubRepo as? Change.To)?.let { put("github_repo", it.value) }
+        (patch.pingRoleId as? Change.To)?.let { put("ping_role", it.value?.toString()) }
     }
 
     private class Refusal(val error: ProductError) : RuntimeException(error.toString(), null, false, false)
 
     private companion object {
         const val UNIQUE_VIOLATION = "23505"
+        const val CHECK_VIOLATION = "23514"
+        const val PING_ROLE_DISTINCT = "products_ping_role_distinct"
         const val ROLE_IN_USE = "role_in_use"
         val CREATE = AuditAction("product.create")
         val UPDATE = AuditAction("product.update")

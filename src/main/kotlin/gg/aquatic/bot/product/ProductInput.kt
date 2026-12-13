@@ -9,4 +9,7 @@ data class ProductInput internal constructor(
     val ticketCategoryId: Long?,
     val versionSource: String?,
     val supportedVersions: String?,
+    val bstatsPluginId: Int? = null,
+    val githubRepo: String? = null,
+    val pingRoleId: Long? = null,
 )

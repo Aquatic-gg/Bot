@@ -9,4 +9,7 @@ data class ProductPatch internal constructor(
     val ticketCategoryId: Change<Long>,
     val versionSource: Change<String>,
     val supportedVersions: Change<String>,
+    val bstatsPluginId: Change<Int> = Change.Keep,
+    val githubRepo: Change<String> = Change.Keep,
+    val pingRoleId: Change<Long> = Change.Keep,
 )

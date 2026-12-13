@@ -42,6 +42,10 @@ import gg.aquatic.bot.staff.audit.LoggingStaffAuditTrail
 import gg.aquatic.bot.staff.RolePermissions
 import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.pings.PingButton
+import gg.aquatic.bot.pings.PingRoles
+import gg.aquatic.bot.pings.PingSelect
+import gg.aquatic.bot.pings.ReleasesCommand
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductCommand
@@ -53,8 +57,20 @@ import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
+import gg.aquatic.bot.reconcile.RoleChangeLimiter
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
+import gg.aquatic.bot.release.DatabaseReleaseClaims
+import gg.aquatic.bot.release.JdaReleaseChannel
+import gg.aquatic.bot.release.ReleaseAnnouncer
+import gg.aquatic.bot.release.ReleaseRetryJob
+import gg.aquatic.bot.release.ReleaseWebhookRoutes
+import gg.aquatic.bot.showcase.DatabaseShowcaseMessageStore
+import gg.aquatic.bot.showcase.JdaShowcaseChannel
+import gg.aquatic.bot.showcase.ShowcaseJob
+import gg.aquatic.bot.showcase.ShowcaseRenderer
+import gg.aquatic.bot.showcase.ShowcaseService
+import gg.aquatic.bot.stats.StatsModule
 import gg.aquatic.bot.subuser.SubuserButtons
 import gg.aquatic.bot.subuser.SubuserCommand
 import gg.aquatic.bot.subuser.SubuserGrantStore
@@ -155,18 +171,54 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
-    // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
-    private val tickets: TicketModule? = config.tickets?.let {
-        TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll)
+    // The stored numbers of every product: the refresher fills them, the ticket hint reads them.
+    private val stats = StatsModule(
+        config.stats,
+        database,
+        productCatalog,
+        BotApplication::class.java.`package`?.implementationVersion ?: "dev",
+        clock,
+    )
+
+    // Off unless SHOWCASE_CHANNEL_ID is set. The channel reaches Discord through a lambda: the service is built after it.
+    private val showcase: ShowcaseService? = config.showcase?.let {
+        ShowcaseService(
+            { productCatalog.adminList() },
+            stats.store,
+            DatabaseShowcaseMessageStore(database),
+            JdaShowcaseChannel(it.channelId) { discord.guild() },
+            ShowcaseRenderer(),
+            clock,
+        )
     }
 
-    // A committed product write drops the cached catalog first, then tells the website.
+    // Off unless the release environment group is set. A posted release is recorded for the displayed version, then the showcase card is refreshed.
+    private val releaseClaims = DatabaseReleaseClaims(database)
+    private val releaseAnnouncer: ReleaseAnnouncer? = config.release?.let {
+        ReleaseAnnouncer(
+            releaseClaims,
+            JdaReleaseChannel(it.channelId) { discord.guild() },
+            { productCatalog.adminList() },
+            stats.refresher::recordRelease,
+            { productId -> showcase?.refresh(productId) },
+            clock,
+        )
+    }
+
+    // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
+    private val tickets: TicketModule? = config.tickets?.let {
+        TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll, stats.store)
+    }
+
+    // A committed product write drops the cached catalog first, then tells the website, the stats refresher and the showcase.
     private val productService = ProductService(
         AuditedTransactions(database),
         roleReconciler,
         ProductChangeListener {
             catalogCache.invalidate()
             rebuildHook?.changed()
+            stats.refresher.changed()
+            showcase?.changed()
         },
     )
 
@@ -213,9 +265,25 @@ class BotApplication(private val config: BotConfig) {
         panel?.routes,
         PublicProductRoutes(catalogCache, apiGuard),
         OpenApiRoutes(apiGuard),
+        releaseAnnouncer?.let { announcer ->
+            ReleaseWebhookRoutes(
+                checkNotNull(config.release).webhookSecret,
+                { productCatalog.adminList() },
+                releaseClaims,
+                announcer::enqueue,
+                ApiRateGuard(Clock.systemUTC(), config.api.trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL),
+                Clock.systemUTC(),
+            )
+        },
     ) + serviceRoutes
 
+    // Members opt in to a product's ping role themselves; the menu works without the showcase, which only carries its button.
+    private val pingRoles = PingRoles({ productCatalog.adminList() }, JdaGuildRoleGateway { discord.guild() }, RoleChangeLimiter())
+
     private val commands: CommandRegistry = CommandRegistry().apply {
+        register(ReleasesCommand(pingRoles))
+        buttons.register(PingButton(pingRoles))
+        selects.register(PingSelect(pingRoles))
         tickets?.let { module ->
             register(module.command)
             buttons.register(TicketButtons(module.interactions))
@@ -261,6 +329,9 @@ class BotApplication(private val config: BotConfig) {
         panel?.sweepJob,
         staffAuditTrail,
         rejectionAudit,
+        stats.job,
+        showcase?.let { ShowcaseJob(it) },
+        releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
     ) + tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
@@ -271,6 +342,9 @@ class BotApplication(private val config: BotConfig) {
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
+        stats,
+        showcase,
+        releaseAnnouncer,
         tickets,
         roleReconciler,
         JobScheduler(jobs),

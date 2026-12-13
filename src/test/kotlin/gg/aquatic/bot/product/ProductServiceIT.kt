@@ -221,4 +221,75 @@ class ProductServiceIT {
 
         assertEquals(emptySet(), retired())
     }
+
+    private fun sources(slug: String, bstats: Int? = null, repo: String? = null, ping: Long? = null, role: Long? = null) =
+        assertIs<Validation.Valid<ProductInput>>(
+            ProductRules.input(slug, "Product $slug", role, null, null, null, bstats, repo, ping),
+        ).value
+
+    private fun sql(statement: String) = runBlocking { database.transaction { exec(statement) } }
+
+    @Test
+    fun `source fields are stored on create and an edit audits only the ones it changes`() = runBlocking {
+        val created = ok(service.create(staff, reason, sources("crates", 1234, "https://github.com/Aquatic-gg/Crates", 600L)))
+
+        assertEquals(Triple(1234, "aquatic-gg/crates", 600L), Triple(created.bstatsPluginId, created.githubRepo, created.pingRoleId))
+        val patch = assertIs<Validation.Valid<ProductPatch>>(
+            ProductRules.patch(bstatsPluginId = Change.To(99), githubRepo = Change.To(null), pingRoleId = Change.Keep),
+        ).value
+        val edited = ok(service.update(staff, reason, "crates", patch))
+
+        assertEquals(Triple(99, null, 600L), Triple(edited.bstatsPluginId, edited.githubRepo, edited.pingRoleId))
+        val entry = history(created.id).last()
+        assertEquals(mapOf<String, String?>("bstats" to "1234", "github_repo" to "aquatic-gg/crates"), entry.before?.values)
+        assertEquals(mapOf<String, String?>("bstats" to "99", "github_repo" to null), entry.after?.values)
+    }
+
+    @Test
+    fun `a ping role that is a product, subuser or retired role or another ping role is refused`() = runBlocking {
+        val crates = ok(service.create(staff, reason, sources("crates", role = 800L)))
+        ok(service.create(staff, reason, sources("pets", ping = 810L)))
+        sql("INSERT INTO product_access_policy (product_id, subuser_role_id) VALUES (${crates.id}, 900)")
+        sql("INSERT INTO retired_product_roles (role_id) VALUES (950)")
+
+        for (taken in listOf(800L, 810L, 900L, 950L)) {
+            assertEquals(
+                ProductResult.Rejected(ProductError.PingRoleTaken(taken)),
+                service.create(staff, reason, sources("new$taken", ping = taken)),
+                "create with $taken",
+            )
+        }
+        val patch = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(pingRoleId = Change.To(800L))).value
+        assertEquals(ProductResult.Rejected(ProductError.PingRoleTaken(800L)), service.update(staff, reason, "pets", patch))
+        assertEquals(listOf("crates", "pets"), catalog.adminList().map { it.slug })
+    }
+
+    @Test
+    fun `an edit that makes a product's own role its ping role, or the reverse, is refused as the same role`() = runBlocking {
+        ok(service.create(staff, reason, sources("crates", role = 800L)))
+        ok(service.create(staff, reason, sources("pets", ping = 810L)))
+
+        val pingToOwnRole = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(pingRoleId = Change.To(800L))).value
+        val roleToOwnPing = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(810L))).value
+
+        assertEquals(ProductResult.Rejected(ProductError.SameRoles), service.update(staff, reason, "crates", pingToOwnRole))
+        assertEquals(ProductResult.Rejected(ProductError.SameRoles), service.update(staff, reason, "pets", roleToOwnPing))
+    }
+
+    @Test
+    fun `a product role that is already a ping role is refused as a product role`() = runBlocking {
+        ok(service.create(staff, reason, sources("crates", ping = 700L)))
+
+        assertEquals(ProductResult.Rejected(ProductError.RoleTaken(700L)), service.create(staff, reason, sources("pets", role = 700L)))
+    }
+
+    @Test
+    fun `a github repository differing only in case is refused for a second product`() = runBlocking {
+        ok(service.create(staff, reason, sources("crates", repo = "aquatic-gg/crates")))
+
+        assertEquals(
+            ProductResult.Rejected(ProductError.GithubRepoTaken("aquatic-gg/crates")),
+            service.create(staff, reason, sources("pets", repo = "Aquatic-GG/Crates")),
+        )
+    }
 }

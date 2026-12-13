@@ -101,6 +101,9 @@ object EnvConfig {
         val staffMappingSet = listOf(StaffEnvConfig.STAFF_ROLE_PERMISSIONS, StaffEnvConfig.PANEL_ROLE_PERMISSIONS)
             .any { env[it]?.trim().orEmpty().isNotEmpty() }
         val api = ApiEnvConfig.load(env, problems, staffConfigured = staff != null, staffMappingSet = staffMappingSet)
+        val stats = StatsEnvConfig.load(env, problems)
+        val showcase = ShowcaseEnvConfig.load(env, problems, tickets?.channelId)
+        val release = ReleaseEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
@@ -124,6 +127,9 @@ object EnvConfig {
             tickets = tickets,
             api = api,
             warnings = warnings,
+            stats = stats,
+            showcase = showcase,
+            release = release,
         )
     }
 
