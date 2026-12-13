@@ -6,7 +6,7 @@ import gg.aquatic.bot.panel.NavEntry
 import gg.aquatic.bot.panel.PanelRouting
 import gg.aquatic.bot.panel.PanelScreen
 import gg.aquatic.bot.panel.StaffCall
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.panel.web.FormBody
 import gg.aquatic.bot.product.ListingCurrency
 import gg.aquatic.bot.product.ListingInput

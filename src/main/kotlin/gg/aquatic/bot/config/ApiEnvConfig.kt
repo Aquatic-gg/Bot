@@ -17,9 +17,10 @@ object ApiEnvConfig {
 
     /**
      * The two hook variables work as a group; a partly set group adds a problem naming the one that is missing.
-     * [panelEnabled] says whether the panel group is set: the write API checks staff against its role mapping.
+     * The API checks staff against the role mapping: [staffMappingSet] says a mapping variable is set (an unreadable
+     * one has already reported its own problem).
      */
-    fun load(env: Map<String, String>, problems: MutableList<String>, panelEnabled: Boolean): ApiConfig {
+    fun load(env: Map<String, String>, problems: MutableList<String>, staffMappingSet: Boolean): ApiConfig {
         fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
 
         // One setting for the panel login limit and the API limits; the panel group may already have reported an unreadable value.
@@ -29,15 +30,15 @@ object ApiEnvConfig {
         return ApiConfig(
             trustProxy,
             hook(value(REBUILD_HOOK_URL), value(REBUILD_HOOK_SECRET), problems),
-            serviceKeys(value(BOT_API_KEYS), panelEnabled, problems),
+            serviceKeys(value(BOT_API_KEYS), staffMappingSet, problems),
         )
     }
 
     /** `id:secret;id:secret`, the secret in base64url. A problem names the entry by position, never by content. */
-    private fun serviceKeys(raw: String?, panelEnabled: Boolean, problems: MutableList<String>): ServiceKeys? {
+    private fun serviceKeys(raw: String?, staffMappingSet: Boolean, problems: MutableList<String>): ServiceKeys? {
         if (raw == null) return null
         val before = problems.size
-        if (!panelEnabled) problems += "$BOT_API_KEYS requires the panel variables: writers are checked against ${PanelEnvConfig.PANEL_ROLE_PERMISSIONS}"
+        if (!staffMappingSet) problems += "$BOT_API_KEYS requires ${StaffEnvConfig.STAFF_ROLE_PERMISSIONS}: writers are checked against its roles"
         val entries = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         if (entries.isEmpty()) problems += "$BOT_API_KEYS lists no key"
         if (entries.size > MAX_KEYS) problems += "$BOT_API_KEYS must not list more than $MAX_KEYS keys"

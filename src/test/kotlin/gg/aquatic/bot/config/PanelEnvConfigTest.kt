@@ -1,6 +1,6 @@
 package gg.aquatic.bot.config
 
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -50,11 +50,50 @@ class PanelEnvConfigTest {
 
     @Test
     fun `a partly set group names exactly the missing variables`() {
-        for (missing in panel.keys) {
+        for (missing in panel.keys - "PANEL_ROLE_PERMISSIONS") {
             val problems = problems(valid - missing)
 
             assertEquals(listOf(missing), problems.map { it.substringBefore(' ') }, missing)
         }
+    }
+
+    @Test
+    fun `a panel without the staff mapping names STAFF_ROLE_PERMISSIONS`() {
+        assertEquals(
+            listOf("STAFF_ROLE_PERMISSIONS is required when the panel is configured"),
+            problems(valid - "PANEL_ROLE_PERMISSIONS"),
+        )
+    }
+
+    @Test
+    fun `an unreadable mapping does not hide the problems of the other panel variables`() {
+        val env = valid + mapOf(
+            "PANEL_ROLE_PERMISSIONS" to "111:unknown.key",
+            "PANEL_BASE_URL" to "ftp://panel.example",
+            "DISCORD_CLIENT_ID" to "abc",
+        )
+
+        val names = problems(env).map { it.substringBefore(' ') }
+
+        assertEquals(setOf("PANEL_ROLE_PERMISSIONS", "PANEL_BASE_URL", "DISCORD_CLIENT_ID"), names.toSet())
+        assertEquals(3, names.size)
+    }
+
+    @Test
+    fun `the staff mapping alone leaves the panel disabled`() {
+        val config = EnvConfig.load(base + ("STAFF_ROLE_PERMISSIONS" to "111:products.manage"))
+
+        assertNull(config.panel)
+        assertNotNull(config.staff)
+    }
+
+    @Test
+    fun `the panel takes its roles from the staff mapping`() {
+        val env = valid - "PANEL_ROLE_PERMISSIONS" + ("STAFF_ROLE_PERMISSIONS" to "111:dashboard.view")
+
+        val config = EnvConfig.load(env)
+
+        assertEquals(setOf(Permission.DASHBOARD_VIEW), assertNotNull(config.panel).rolePermissions.getValue(111))
     }
 
     @Test

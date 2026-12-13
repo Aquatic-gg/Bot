@@ -94,9 +94,11 @@ object EnvConfig {
         if (customerRaw != null && customerRoleId == null) problems += "$CUSTOMER_ROLE_ID must be a positive whole number"
         val logLevel = logLevel()
 
-        val panel = PanelEnvConfig.load(env, guildId, problems)
+        val warnings = mutableListOf<String>()
+        val staff = StaffEnvConfig.load(env, guildId, problems, warnings)
+        val panel = PanelEnvConfig.load(env, staff, problems)
         val tickets = TicketEnvConfig.load(env, problems)
-        val api = ApiEnvConfig.load(env, problems, panelEnabled = panel != null)
+        val api = ApiEnvConfig.load(env, problems, StaffEnvConfig.isSet(env))
         val stats = StatsEnvConfig.load(env, problems)
         val showcase = ShowcaseEnvConfig.load(env, problems, tickets?.channelId)
         val release = ReleaseEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId)
@@ -118,9 +120,11 @@ object EnvConfig {
             auditRetentionDays = auditRetentionDays,
             reconcileIntervalMinutes = reconcileMinutes,
             customerRoleId = customerRoleId,
+            staff = staff,
             panel = panel,
             tickets = tickets,
             api = api,
+            warnings = warnings,
             stats = stats,
             showcase = showcase,
             release = release,

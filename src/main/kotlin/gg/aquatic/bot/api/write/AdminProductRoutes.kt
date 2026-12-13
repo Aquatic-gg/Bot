@@ -4,12 +4,16 @@ import gg.aquatic.bot.api.ApiEndpoint
 import gg.aquatic.bot.api.ApiError
 import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.read.ProductJson
+import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.service.ReplayGuard
+import gg.aquatic.bot.api.service.RequestSignature
+import gg.aquatic.bot.api.service.ServiceAuth
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.http.HttpRoutes
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.Permission
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.product.Change
 import gg.aquatic.bot.product.ListingCurrency
 import gg.aquatic.bot.product.Marketplace
@@ -24,8 +28,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.contentLength
-import io.ktor.server.request.httpMethod
-import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
@@ -45,8 +47,8 @@ import org.slf4j.LoggerFactory
  * Only registry fields are writable here: the role and ticket category of a product stay with the `/product` command.
  */
 class AdminProductRoutes(
-    private val signature: RequestSignature,
-    private val replay: ReplayGuard,
+    signature: RequestSignature,
+    replay: ReplayGuard,
     private val directory: StaffDirectory,
     private val permissions: RolePermissions,
     private val products: ProductService,
@@ -54,6 +56,7 @@ class AdminProductRoutes(
     private val guard: ApiRateGuard,
 ) : HttpRoutes {
     private val logger = LoggerFactory.getLogger(AdminProductRoutes::class.java)
+    private val auth = ServiceAuth(signature, replay, guard)
 
     override fun Route.install() {
         post(ApiEndpoint.CREATE_PRODUCT.path) {
@@ -137,36 +140,8 @@ class AdminProductRoutes(
 
     /** The staff member the call acts for, or null after the refusal has been answered and audited. */
     private suspend fun authenticate(call: ApplicationCall, endpoint: ApiEndpoint, body: ByteArray): Actor.Staff? {
-        val headers = call.request.headers
-        val path = call.request.path()
-        // The audit entry names the route, never the caller's own path text.
+        val staffId = auth.actor(call, endpoint, body, rejections::rejected) ?: return null
         val route = endpoint.path
-        val actorHeader = headers[RequestSignature.ACTOR_HEADER]
-        val actorId = actorHeader?.toLongOrNull()?.takeIf { it > 0 }
-        val verdict = signature.verify(
-            keyId = headers[RequestSignature.KEY_HEADER],
-            timestamp = headers[RequestSignature.TIMESTAMP_HEADER],
-            actor = actorHeader.takeIf { actorId != null },
-            signature = headers[RequestSignature.SIGNATURE_HEADER],
-            method = call.request.httpMethod.value,
-            path = path,
-            body = body,
-        )
-        val valid = when (verdict) {
-            is RequestSignature.Verdict.Rejected -> return unauthenticated(call, route, verdict.code)
-            is RequestSignature.Verdict.Valid -> verdict
-        }
-        if (!guard.admitTotal(call)) return null
-        when (replay.admit(valid.signature)) {
-            ReplayGuard.Outcome.REPLAY -> return unauthenticated(call, route, "replay")
-            ReplayGuard.Outcome.FULL -> {
-                logger.warn("The replay guard is full; write calls are refused until signatures expire")
-                ApiError.UNAVAILABLE.respond(call)
-                return null
-            }
-            ReplayGuard.Outcome.FRESH -> Unit
-        }
-        val staffId = checkNotNull(actorId)
         val roles = try {
             directory.roles(staffId)
         } catch (cancelled: CancellationException) {
@@ -189,12 +164,6 @@ class AdminProductRoutes(
                 }
             }
         }
-    }
-
-    private suspend fun unauthenticated(call: ApplicationCall, path: String, code: String): Actor.Staff? {
-        rejections.rejected(path, code)
-        ApiError.UNAUTHENTICATED.respond(call)
-        return null
     }
 
     private suspend fun forbidden(call: ApplicationCall, path: String, actorId: Long, code: String): Actor.Staff? {

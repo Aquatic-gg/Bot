@@ -1,7 +1,7 @@
-package gg.aquatic.bot.panel.audit
+package gg.aquatic.bot.staff.audit
 
 /** Keys follow the `[a-z]+(\.[a-z_]+)+` pattern of the planned audit log, so a later writer only maps them. */
-enum class PanelAuditAction(val key: String) {
+enum class StaffAuditAction(val key: String) {
     LOGIN("panel.login"),
     LOGIN_DENIED("panel.login_denied"),
     LOGOUT("panel.logout"),
@@ -12,4 +12,5 @@ enum class PanelAuditAction(val key: String) {
     SESSION_ENDED("panel.session_ended"),
     API_WRITE_REJECTED("api.write_rejected"),
     API_WRITE_DENIED("api.write_denied"),
+    API_READ_REJECTED("api.read_rejected"),
 }

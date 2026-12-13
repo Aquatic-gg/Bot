@@ -1,7 +1,7 @@
 package gg.aquatic.bot.discord
 
 import gg.aquatic.bot.command.CommandRegistry
-import gg.aquatic.bot.panel.auth.MemberRoles
+import gg.aquatic.bot.staff.MemberRoles
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify

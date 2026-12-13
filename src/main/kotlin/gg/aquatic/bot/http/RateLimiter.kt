@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.auth
+package gg.aquatic.bot.http
 
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
@@ -7,7 +7,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** Fixed-window limit per key plus one global limit. A full key table denies unknown keys (fail closed). */
-class LoginRateLimiter(
+class RateLimiter(
     private val clock: Clock,
     private val perKeyLimit: Int = PER_KEY_LIMIT,
     private val globalLimit: Int = GLOBAL_LIMIT,

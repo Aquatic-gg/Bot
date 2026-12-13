@@ -1,9 +1,9 @@
 package gg.aquatic.bot.panel
 
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditOutcome
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditOutcome
 import gg.aquatic.bot.panel.audit.PanelAuditor
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.panel.session.SecureTokens
 import gg.aquatic.bot.panel.session.StaffSession
 import gg.aquatic.bot.panel.web.Pages
@@ -70,12 +70,12 @@ class PanelRouting internal constructor(
         val staff = gate.resolve(call, recheckRoles) ?: return
         val path = call.request.path()
         if (state && !passesCsrf(call, staff)) {
-            auditor.record(PanelAuditAction.CSRF_REJECTED, PanelAuditOutcome.DENIED, path, staff)
+            auditor.record(StaffAuditAction.CSRF_REJECTED, StaffAuditOutcome.DENIED, path, staff)
             call.respondText("Request rejected", status = HttpStatusCode.Forbidden)
             return
         }
         if (permission != null && permission !in staff.permissions) {
-            auditor.record(PanelAuditAction.PERMISSION_DENIED, PanelAuditOutcome.DENIED, path, staff, permission.key)
+            auditor.record(StaffAuditAction.PERMISSION_DENIED, StaffAuditOutcome.DENIED, path, staff, permission.key)
             Pages.accessDenied(call, staff, navigation())
             return
         }
@@ -84,15 +84,15 @@ class PanelRouting internal constructor(
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Throwable) {
-            if (audited) auditor.record(PanelAuditAction.ACTION, PanelAuditOutcome.FAILED, path, staff, "exception")
+            if (audited) auditor.record(StaffAuditAction.ACTION, StaffAuditOutcome.FAILED, path, staff, "exception")
             throw failure
         }
         if (audited) {
             val status = call.response.status()
             val failed = status != null && status.value >= HttpStatusCode.BadRequest.value
             auditor.record(
-                PanelAuditAction.ACTION,
-                if (failed) PanelAuditOutcome.FAILED else PanelAuditOutcome.SUCCEEDED,
+                StaffAuditAction.ACTION,
+                if (failed) StaffAuditOutcome.FAILED else StaffAuditOutcome.SUCCEEDED,
                 path,
                 staff,
                 "status ${(status ?: HttpStatusCode.OK).value}",

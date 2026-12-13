@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.auth
+package gg.aquatic.bot.http
 
 import gg.aquatic.bot.testkit.MutableClock
 import java.time.Duration
@@ -7,12 +7,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class LoginRateLimiterTest {
+class RateLimiterTest {
     private val clock = MutableClock()
 
     @Test
     fun `the 11th request of one key in the window is denied`() {
-        val limiter = LoginRateLimiter(clock)
+        val limiter = RateLimiter(clock)
 
         val results = (1..11).map { limiter.allow("1.2.3.4") }
 
@@ -21,7 +21,7 @@ class LoginRateLimiterTest {
 
     @Test
     fun `the key is allowed again after the window`() {
-        val limiter = LoginRateLimiter(clock)
+        val limiter = RateLimiter(clock)
         repeat(11) { limiter.allow("1.2.3.4") }
 
         clock.advance(Duration.ofSeconds(61))
@@ -31,7 +31,7 @@ class LoginRateLimiterTest {
 
     @Test
     fun `one key at its limit does not block another`() {
-        val limiter = LoginRateLimiter(clock)
+        val limiter = RateLimiter(clock)
         repeat(11) { limiter.allow("1.2.3.4") }
 
         assertTrue(limiter.allow("5.6.7.8"))
@@ -39,7 +39,7 @@ class LoginRateLimiterTest {
 
     @Test
     fun `the 301st request across 301 keys is denied`() {
-        val limiter = LoginRateLimiter(clock)
+        val limiter = RateLimiter(clock)
 
         val results = (1..301).map { limiter.allow("key-$it") }
 
@@ -48,7 +48,7 @@ class LoginRateLimiterTest {
 
     @Test
     fun `a full key table denies an unknown key until entries expire`() {
-        val limiter = LoginRateLimiter(clock, maxKeys = 3, globalLimit = 1000)
+        val limiter = RateLimiter(clock, maxKeys = 3, globalLimit = 1000)
         (1..3).forEach { assertTrue(limiter.allow("k$it")) }
 
         assertFalse(limiter.allow("k4"))

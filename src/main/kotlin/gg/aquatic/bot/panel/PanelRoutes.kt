@@ -2,21 +2,21 @@ package gg.aquatic.bot.panel
 
 import gg.aquatic.bot.config.PanelConfig
 import gg.aquatic.bot.http.HttpRoutes
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditOutcome
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditOutcome
 import gg.aquatic.bot.panel.audit.PanelAuditor
 import gg.aquatic.bot.panel.auth.DiscordOAuth
 import gg.aquatic.bot.panel.auth.DiscordOAuthException
-import gg.aquatic.bot.panel.auth.LoginRateLimiter
+import gg.aquatic.bot.http.RateLimiter
 import gg.aquatic.bot.panel.auth.LoginStates
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.panel.auth.RedirectTarget
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.panel.session.SecureTokens
 import gg.aquatic.bot.panel.session.SessionStore
-import gg.aquatic.bot.panel.web.ClientAddress
+import gg.aquatic.bot.http.ClientAddress
 import gg.aquatic.bot.panel.web.PanelCookies
 import gg.aquatic.bot.panel.web.PanelErrors
 import gg.aquatic.bot.panel.web.Pages
@@ -46,7 +46,7 @@ class PanelRoutes(
     private val oauth: DiscordOAuth,
     private val store: SessionStore,
     private val states: LoginStates,
-    private val limiter: LoginRateLimiter,
+    private val limiter: RateLimiter,
     private val directory: StaffDirectory,
     private val auditor: PanelAuditor,
     private val gate: SessionGate,
@@ -116,13 +116,13 @@ class PanelRoutes(
         }
 
         if (call.request.queryParameters["error"] != null) {
-            auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, path, detail = "cancelled")
+            auditor.record(StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.DENIED, path, detail = "cancelled")
             Pages.loginCancelled(call)
             return
         }
         val code = call.request.queryParameters["code"]
         if (login == null || code.isNullOrEmpty() || code.length > MAX_CODE_LENGTH) {
-            auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, path, detail = "invalid_request")
+            auditor.record(StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.DENIED, path, detail = "invalid_request")
             Pages.badRequest(call)
             return
         }
@@ -131,14 +131,14 @@ class PanelRoutes(
             oauth.userIdOf(code, login.verifier)
         } catch (failure: DiscordOAuthException) {
             logger.warn("Panel login failed at Discord: {}", failure.message)
-            auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.FAILED, path, detail = "oauth_failed")
+            auditor.record(StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.FAILED, path, detail = "oauth_failed")
             Pages.loginFailed(call)
             return
         }
 
         when (val roles = directory.roles(userId)) {
             MemberRoles.Unavailable -> {
-                auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.FAILED, path, userId, detail = "roles_unavailable")
+                auditor.record(StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.FAILED, path, userId, detail = "roles_unavailable")
                 Pages.serviceUnavailable(call)
             }
             MemberRoles.NotMember -> deny(call, path, userId, "not_member")
@@ -150,7 +150,7 @@ class PanelRoutes(
     }
 
     private suspend fun deny(call: ApplicationCall, path: String, userId: Long, reason: String) {
-        auditor.record(PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, path, userId, detail = reason)
+        auditor.record(StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.DENIED, path, userId, detail = reason)
         Pages.accessDenied(call)
     }
 
@@ -166,7 +166,7 @@ class PanelRoutes(
         val staffRoles = permissions.staffRoles(roles.roleIds)
         val created = store.create(userId, staffRoles, granted)
         PanelCookies.set(call, PanelCookies.SESSION, created.cookie, PanelCookies.SESSION_MAX_AGE_SECONDS)
-        auditor.record(PanelAuditAction.LOGIN, PanelAuditOutcome.SUCCEEDED, path, created.session)
+        auditor.record(StaffAuditAction.LOGIN, StaffAuditOutcome.SUCCEEDED, path, created.session)
         call.response.header(HttpHeaders.Location, RedirectTarget.sanitize(next))
         call.respond(HttpStatusCode.SeeOther)
     }
@@ -175,7 +175,7 @@ class PanelRoutes(
         val call = staffCall.call
         PanelCookies.read(call, PanelCookies.SESSION)?.let(store::invalidate)
         PanelCookies.clear(call, PanelCookies.SESSION)
-        auditor.record(PanelAuditAction.LOGOUT, PanelAuditOutcome.SUCCEEDED, call.request.path(), staffCall.staff)
+        auditor.record(StaffAuditAction.LOGOUT, StaffAuditOutcome.SUCCEEDED, call.request.path(), staffCall.staff)
         call.response.header("HX-Redirect", SIGNED_OUT_PATH)
         call.respondText("")
     }

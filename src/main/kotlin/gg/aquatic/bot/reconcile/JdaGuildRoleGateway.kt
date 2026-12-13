@@ -2,8 +2,8 @@ package gg.aquatic.bot.reconcile
 
 import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.discord.GuildMemberRoles
-import gg.aquatic.bot.panel.auth.MemberRoles
 import gg.aquatic.bot.product.RoleGuard
+import gg.aquatic.bot.staff.MemberRoles
 import kotlinx.coroutines.CancellationException
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Member

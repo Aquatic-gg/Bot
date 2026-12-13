@@ -1,18 +1,18 @@
 package gg.aquatic.bot.testkit
 
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditEvent
-import gg.aquatic.bot.panel.audit.PanelAuditTrail
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditEvent
+import gg.aquatic.bot.staff.audit.StaffAuditTrail
 import java.util.concurrent.CopyOnWriteArrayList
 
-class RecordingAuditTrail : PanelAuditTrail {
-    val events = CopyOnWriteArrayList<PanelAuditEvent>()
+class RecordingAuditTrail : StaffAuditTrail {
+    val events = CopyOnWriteArrayList<StaffAuditEvent>()
 
-    override suspend fun record(event: PanelAuditEvent) {
+    override suspend fun record(event: StaffAuditEvent) {
         events += event
     }
 
-    fun actions(): List<PanelAuditAction> = events.map { it.action }
+    fun actions(): List<StaffAuditAction> = events.map { it.action }
 
-    fun of(action: PanelAuditAction): List<PanelAuditEvent> = events.filter { it.action == action }
+    fun of(action: StaffAuditAction): List<StaffAuditEvent> = events.filter { it.action == action }
 }

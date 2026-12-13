@@ -1,4 +1,4 @@
-package gg.aquatic.bot.api.write
+package gg.aquatic.bot.api.service
 
 import gg.aquatic.bot.config.ServiceKeys
 import java.security.MessageDigest

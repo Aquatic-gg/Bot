@@ -1,15 +1,18 @@
 package gg.aquatic.bot.api.write
 
 import gg.aquatic.bot.api.ApiRateGuard
+import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.service.ReplayGuard
+import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.config.ServiceKeys
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditTrail
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.Permission
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditTrail
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.product.Change
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
@@ -55,7 +58,7 @@ class AdminProductRoutesTest {
         OffsetDateTime.parse("2026-01-01T00:00:00Z"), OffsetDateTime.parse("2026-01-01T00:00:00Z"), emptyList(),
     )
 
-    private fun ApplicationTestBuilder.serve(audit: PanelAuditTrail = trail, total: Int = ApiRateGuard.WRITE_TOTAL) {
+    private fun ApplicationTestBuilder.serve(audit: StaffAuditTrail = trail, total: Int = ApiRateGuard.WRITE_TOTAL) {
         val routes = AdminProductRoutes(
             RequestSignature(ServiceKeys(mapOf("site" to secret)), clock),
             ReplayGuard(clock),
@@ -107,7 +110,7 @@ class AdminProductRoutesTest {
         assertEquals(HttpStatusCode.Unauthorized, response.status)
         assertEquals("""{"error":"unauthenticated"}""", response.bodyAsText())
         val entry = trail.events.single()
-        assertEquals(PanelAuditAction.API_WRITE_REJECTED, entry.action)
+        assertEquals(StaffAuditAction.API_WRITE_REJECTED, entry.action)
         assertNull(entry.actorId)
         assertEquals("unknown_key", entry.detail)
         assertNull(askedAbout)
@@ -123,7 +126,7 @@ class AdminProductRoutesTest {
 
         assertEquals(HttpStatusCode.Forbidden, response.status)
         val entry = trail.events.single()
-        assertEquals(PanelAuditAction.API_WRITE_DENIED, entry.action)
+        assertEquals(StaffAuditAction.API_WRITE_DENIED, entry.action)
         assertEquals(STAFF, entry.actorId)
         assertEquals("missing_permission", entry.detail)
         noWrites()
@@ -240,7 +243,7 @@ class AdminProductRoutesTest {
 
     @Test
     fun `a failing audit write does not change the answer to the caller`() = testApplication {
-        serve(PanelAuditTrail { error("audit database down") })
+        serve(StaffAuditTrail { error("audit database down") })
 
         val response = call(HttpMethod.Post, CREATE, CREATE_BODY, signed = false)
 

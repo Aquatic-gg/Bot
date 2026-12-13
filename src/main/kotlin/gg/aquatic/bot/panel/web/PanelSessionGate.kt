@@ -1,13 +1,13 @@
 package gg.aquatic.bot.panel.web
 
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditOutcome
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditOutcome
 import gg.aquatic.bot.panel.audit.PanelAuditor
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.panel.auth.RedirectTarget
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.panel.session.SessionStore
 import gg.aquatic.bot.panel.session.StaffSession
 import io.ktor.http.HttpMethod
@@ -97,7 +97,7 @@ class PanelSessionGate(
 
     private suspend fun end(call: ApplicationCall, cookie: String, session: StaffSession): StaffSession? {
         store.invalidate(cookie)
-        auditor.record(PanelAuditAction.SESSION_ENDED, PanelAuditOutcome.DENIED, call.request.path(), session, "roles_changed")
+        auditor.record(StaffAuditAction.SESSION_ENDED, StaffAuditOutcome.DENIED, call.request.path(), session, "roles_changed")
         PanelCookies.clear(call, PanelCookies.SESSION)
         unauthenticated(call)
         return null

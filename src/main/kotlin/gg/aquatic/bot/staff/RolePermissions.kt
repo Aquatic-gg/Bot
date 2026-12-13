@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.auth
+package gg.aquatic.bot.staff
 
 class RolePermissions(private val byRole: Map<Long, Set<Permission>>) {
     /** Union of the permissions of every role in [roleIds]; empty means the member is not staff. */

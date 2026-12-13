@@ -1,5 +1,6 @@
 package gg.aquatic.bot.panel.auth
 
+import gg.aquatic.bot.http.RateLimiter
 import gg.aquatic.bot.testkit.MutableClock
 import java.time.Duration
 import kotlin.test.Test
@@ -90,7 +91,7 @@ class LoginStatesTest {
 
     @Test
     fun `every login the global limit allows within the ttl is kept`() {
-        val perTtl = LoginRateLimiter.GLOBAL_LIMIT * LoginStates.TTL.toMinutes().toInt()
+        val perTtl = RateLimiter.GLOBAL_LIMIT * LoginStates.TTL.toMinutes().toInt()
 
         repeat(perTtl) { assertNotNull(states.create("/panel")) }
 

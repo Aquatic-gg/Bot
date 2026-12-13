@@ -93,6 +93,27 @@
         }
       }
     },
+    "/api/v1/admin/permissions": {
+      "get": {
+        "operationId": "getStaffPermissions",
+        "summary": "The permission keys the staff member named by X-Bot-Actor holds in Discord right now; sign with an empty body",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The permission keys, empty for a member without a staff role or someone who is not in the guild",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StaffPermissions" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/v1/admin/products/{slug}": {
       "patch": {
         "operationId": "updateProduct",
@@ -290,6 +311,18 @@
       }
     },
     "schemas": {
+      "StaffPermissions": {
+        "type": "object",
+        "required": ["userId", "permissions"],
+        "properties": {
+          "userId": { "type": "string", "description": "The Discord user id that was asked about" },
+          "permissions": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read"] },
+            "description": "Permission keys in a fixed order"
+          }
+        }
+      },
       "ReasonOnly": {
         "type": "object",
         "required": ["reason"],

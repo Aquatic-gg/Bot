@@ -1,9 +1,13 @@
-package gg.aquatic.bot.panel.auth
+package gg.aquatic.bot.staff
 
 enum class Permission(val key: String) {
     DASHBOARD_VIEW("dashboard.view"),
     SESSIONS_MANAGE("sessions.manage"),
     PRODUCTS_MANAGE("products.manage"),
+    LICENSES_READ("licenses.read"),
+    LICENSES_MANAGE("licenses.manage"),
+    PUNISHMENTS_MANAGE("punishments.manage"),
+    AUDIT_READ("audit.read"),
     ;
 
     companion object {

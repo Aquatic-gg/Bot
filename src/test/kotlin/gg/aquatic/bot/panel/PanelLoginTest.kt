@@ -4,9 +4,9 @@ import gg.aquatic.bot.panel.PanelTestKit.Companion.ADMIN_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.OUTSIDER_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.STAFF_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.STAFF_USER
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditOutcome
-import gg.aquatic.bot.panel.auth.MemberRoles
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditOutcome
+import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.panel.web.PanelCookies
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -102,7 +102,7 @@ class PanelLoginTest {
             assertEquals(HttpStatusCode.Forbidden, response.status)
             assertNull(kit.setCookie(response, PanelCookies.LOGIN))
         }
-        assertTrue(kit.audit.of(PanelAuditAction.LOGIN_DENIED).isEmpty())
+        assertTrue(kit.audit.of(StaffAuditAction.LOGIN_DENIED).isEmpty())
         val document = client.get("/panel/login") { header("Sec-Fetch-Dest", " Document ") }
         assertEquals(HttpStatusCode.Found, document.status)
         assertNotNull(kit.cookieValue(document, PanelCookies.LOGIN))
@@ -126,10 +126,10 @@ class PanelLoginTest {
         assertTrue("Max-Age=0" in assertNotNull(kit.setCookie(callback, PanelCookies.LOGIN)))
         val dashboard = kit.get(client, "/panel", PanelTestKit.sessionCookie(assertNotNull(kit.cookieValue(callback, PanelCookies.SESSION))))
         assertEquals(HttpStatusCode.OK, dashboard.status)
-        val login = kit.audit.of(PanelAuditAction.LOGIN).single()
+        val login = kit.audit.of(StaffAuditAction.LOGIN).single()
         assertEquals(STAFF_USER, login.actorId)
         assertEquals(setOf(STAFF_ROLE), login.roleIds)
-        assertEquals(PanelAuditOutcome.SUCCEEDED, login.outcome)
+        assertEquals(StaffAuditOutcome.SUCCEEDED, login.outcome)
         assertEquals(1, kit.discord.tokenCalls.get())
     }
 
@@ -162,8 +162,8 @@ class PanelLoginTest {
         assertNull(kit.setCookie(noRole, PanelCookies.SESSION))
         assertNull(kit.setCookie(notMember, PanelCookies.SESSION))
         assertEquals(noRole.bodyAsText(), notMember.bodyAsText())
-        assertEquals(listOf("no_staff_role", "not_member"), kit.audit.of(PanelAuditAction.LOGIN_DENIED).map { it.detail })
-        assertTrue(kit.audit.of(PanelAuditAction.LOGIN).isEmpty())
+        assertEquals(listOf("no_staff_role", "not_member"), kit.audit.of(StaffAuditAction.LOGIN_DENIED).map { it.detail })
+        assertTrue(kit.audit.of(StaffAuditAction.LOGIN).isEmpty())
     }
 
     @Test
@@ -227,8 +227,8 @@ class PanelLoginTest {
         assertNull(kit.setCookie(callback, PanelCookies.SESSION))
         assertTrue(callback.status.value >= 400)
         assertEquals(0, kit.discord.meCalls.get())
-        val denied = kit.audit.of(PanelAuditAction.LOGIN_DENIED).single()
-        assertEquals(PanelAuditOutcome.FAILED, denied.outcome)
+        val denied = kit.audit.of(StaffAuditAction.LOGIN_DENIED).single()
+        assertEquals(StaffAuditOutcome.FAILED, denied.outcome)
         assertEquals("oauth_failed", denied.detail)
     }
 

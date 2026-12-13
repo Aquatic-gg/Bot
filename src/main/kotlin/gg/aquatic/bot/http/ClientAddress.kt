@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.web
+package gg.aquatic.bot.http
 
 import io.ktor.server.application.ApplicationCall
 import java.net.Inet4Address

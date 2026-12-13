@@ -1,4 +1,4 @@
-package gg.aquatic.bot.panel.web
+package gg.aquatic.bot.http
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

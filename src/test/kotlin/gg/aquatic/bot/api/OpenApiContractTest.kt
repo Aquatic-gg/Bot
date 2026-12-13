@@ -3,14 +3,16 @@ package gg.aquatic.bot.api
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
+import gg.aquatic.bot.api.service.StaffPermissionRoutes
 import gg.aquatic.bot.api.write.AdminProductRoutes
-import gg.aquatic.bot.api.write.RejectionAudit
-import gg.aquatic.bot.api.write.ReplayGuard
-import gg.aquatic.bot.api.write.RequestSignature
+import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.service.ReplayGuard
+import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.config.ServiceKeys
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.RolePermissions
-import gg.aquatic.bot.panel.auth.StaffDirectory
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
+import gg.aquatic.bot.staff.RolePermissions
+import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import io.mockk.mockk
@@ -58,6 +60,15 @@ class OpenApiContractTest {
         guard,
     )
 
+    private fun permissionRoutes(guard: ApiRateGuard) = StaffPermissionRoutes(
+        RequestSignature(ServiceKeys(emptyMap()), MutableClock()),
+        ReplayGuard(MutableClock()),
+        StaffDirectory { MemberRoles.NotMember },
+        RolePermissions(emptyMap()),
+        RejectionAudit(RecordingAuditTrail(), MutableClock()),
+        guard,
+    )
+
     private fun specOperations(): Set<String> =
         spec.getValue("paths").jsonObject.flatMap { (path, item) ->
             item.jsonObject.keys.filter { it in methods }.map { "${it.uppercase()} $path" }
@@ -93,6 +104,7 @@ class OpenApiContractTest {
                 with(PublicProductRoutes(cache, guard)) { install() }
                 with(OpenApiRoutes(guard)) { install() }
                 with(admin(guard)) { install() }
+                with(permissionRoutes(guard)) { install() }
             }
             installed = registered(root)
         }
@@ -117,5 +129,15 @@ class OpenApiContractTest {
         assertEquals(price.keys, propertyNames("Price"))
         assertEquals(price.keys, requiredNames("Price"))
         assertEquals(ProductJson.catalog(listOf(full)).keys, propertyNames("ProductList"))
+    }
+
+    @Test
+    fun `the permissions schema lists every permission key and the answer shape`() {
+        val schema = schemaProperties("StaffPermissions")
+        val items = schema.getValue("properties").jsonObject.getValue("permissions").jsonObject.getValue("items").jsonObject
+
+        assertEquals(Permission.entries.map { it.key }, items.getValue("enum").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(setOf("userId", "permissions"), propertyNames("StaffPermissions"))
+        assertEquals(setOf("userId", "permissions"), requiredNames("StaffPermissions"))
     }
 }

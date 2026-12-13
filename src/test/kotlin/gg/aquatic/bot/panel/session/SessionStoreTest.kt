@@ -1,6 +1,6 @@
 package gg.aquatic.bot.panel.session
 
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.testkit.MutableClock
 import java.time.Duration
 import java.util.concurrent.CountDownLatch

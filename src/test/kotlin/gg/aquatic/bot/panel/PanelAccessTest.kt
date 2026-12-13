@@ -9,10 +9,10 @@ import gg.aquatic.bot.panel.PanelTestKit.Companion.OUTSIDER_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.STAFF_ROLE
 import gg.aquatic.bot.panel.PanelTestKit.Companion.STAFF_USER
 import gg.aquatic.bot.panel.PanelTestKit.Companion.sessionCookie
-import gg.aquatic.bot.panel.audit.PanelAuditAction
-import gg.aquatic.bot.panel.audit.PanelAuditOutcome
-import gg.aquatic.bot.panel.auth.MemberRoles
-import gg.aquatic.bot.panel.auth.Permission
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.staff.audit.StaffAuditOutcome
+import gg.aquatic.bot.staff.MemberRoles
+import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.panel.screen.SessionsScreen
 import gg.aquatic.bot.panel.web.PanelCookies
 import io.ktor.client.statement.bodyAsText
@@ -70,7 +70,7 @@ class PanelAccessTest {
 
         assertEquals(HttpStatusCode.Forbidden, denied.status)
         assertEquals(HttpStatusCode.OK, allowed.status)
-        val event = kit.audit.of(PanelAuditAction.PERMISSION_DENIED).single()
+        val event = kit.audit.of(StaffAuditAction.PERMISSION_DENIED).single()
         assertEquals(STAFF_USER, event.actorId)
         assertEquals("sessions.manage", event.detail)
     }
@@ -88,8 +88,8 @@ class PanelAccessTest {
 
         for (response in listOf(noToken, wrongToken, foreignOrigin)) assertEquals(HttpStatusCode.Forbidden, response.status)
         assertEquals(HttpStatusCode.OK, kit.get(client, "/panel", sessionCookie(victim.cookie)).status)
-        assertEquals(3, kit.audit.of(PanelAuditAction.CSRF_REJECTED).size)
-        assertTrue(kit.audit.of(PanelAuditAction.SESSION_REVOKED).isEmpty())
+        assertEquals(3, kit.audit.of(StaffAuditAction.CSRF_REJECTED).size)
+        assertTrue(kit.audit.of(StaffAuditAction.SESSION_REVOKED).isEmpty())
     }
 
     @Test
@@ -104,14 +104,14 @@ class PanelAccessTest {
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals(HttpStatusCode.Found, kit.get(client, "/panel", sessionCookie(victim.cookie)).status)
         assertEquals(HttpStatusCode.OK, kit.get(client, "/panel", sessionCookie(admin.cookie)).status)
-        val revoked = kit.audit.of(PanelAuditAction.SESSION_REVOKED).single()
+        val revoked = kit.audit.of(StaffAuditAction.SESSION_REVOKED).single()
         assertEquals(STAFF_USER, revoked.actorId)
         assertEquals(other, revoked.subjectId)
         assertEquals("session_revoked", revoked.detail)
         assertTrue(revoked.detail.none(Char::isDigit), "the target's Discord id must not travel in the free text")
         assertEquals(path, revoked.path)
-        val action = kit.audit.of(PanelAuditAction.ACTION).single()
-        assertEquals(PanelAuditOutcome.SUCCEEDED, action.outcome)
+        val action = kit.audit.of(StaffAuditAction.ACTION).single()
+        assertEquals(StaffAuditOutcome.SUCCEEDED, action.outcome)
     }
 
     @Test
@@ -145,7 +145,7 @@ class PanelAccessTest {
         assertNull(landing.headers[HttpHeaders.Location])
         assertContains(landing.bodyAsText(), "href=\"/panel/login\"")
         assertEquals(HttpStatusCode.Found, kit.get(client, "/panel", sessionCookie(session.cookie)).status)
-        assertEquals(1, kit.audit.of(PanelAuditAction.LOGOUT).size)
+        assertEquals(1, kit.audit.of(StaffAuditAction.LOGOUT).size)
     }
 
     @Test
@@ -171,7 +171,7 @@ class PanelAccessTest {
 
         assertEquals(HttpStatusCode.Found, ended.status)
         assertEquals(HttpStatusCode.Found, kit.get(client, "/panel", sessionCookie(session.cookie)).status)
-        val event = kit.audit.of(PanelAuditAction.SESSION_ENDED).single()
+        val event = kit.audit.of(StaffAuditAction.SESSION_ENDED).single()
         assertEquals("roles_changed", event.detail)
         assertEquals(STAFF_USER, event.actorId)
     }
@@ -221,7 +221,7 @@ class PanelAccessTest {
         assertEquals(callsAfterFirst, callsAfterSecond, "no Discord call inside the 15 s pause")
         assertEquals(callsAfterFirst + 1, kit.directoryCalls.get())
         assertEquals(HttpStatusCode.OK, third.status)
-        assertTrue(kit.audit.of(PanelAuditAction.SESSION_ENDED).isEmpty())
+        assertTrue(kit.audit.of(StaffAuditAction.SESSION_ENDED).isEmpty())
     }
 
     @Test
@@ -238,7 +238,7 @@ class PanelAccessTest {
         assertEquals("/panel/signed-out", response.headers["HX-Redirect"])
         assertEquals(callsBefore, kit.directoryCalls.get(), "logout does not ask Discord")
         assertEquals(HttpStatusCode.Found, kit.get(client, "/panel", sessionCookie(session.cookie)).status)
-        assertEquals(1, kit.audit.of(PanelAuditAction.LOGOUT).size)
+        assertEquals(1, kit.audit.of(StaffAuditAction.LOGOUT).size)
     }
 
     @Test
