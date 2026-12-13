@@ -17,7 +17,7 @@ import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict
 import io.mockk.coEvery
-import io.mockk.spyk
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import java.time.Duration
@@ -58,13 +58,13 @@ class PurchasePollerIT {
     )
     private val product = fixture.product()
     private val provider = ScriptedProvider()
-    private val hook = spyk(ChargebackHook(store))
+    private val hook = ChargebackHook(store)
     private val start = clock.instant()
     private val holder = 1000L
     private val first = PaymentRef(mk, "42-7")
     private val second = PaymentRef(mk, "42-8")
 
-    private fun poller(provider: MarketplaceProvider = this.provider) =
+    private fun poller(provider: MarketplaceProvider = this.provider, hook: ChargebackHook = this.hook) =
         PurchasePoller(provider, fixture.database, fixture.audited, links, fixture.licenses, sync, hook)
 
     private fun run(poller: PurchasePoller = poller()) = runBlocking { poller.runOnce(clock.instant()) }
@@ -205,14 +205,13 @@ class PurchasePollerIT {
     fun `a chargeback that fails leaves the purchase refunded and the next run blacklists it without asking the provider`() {
         link(holder, first)
         answers(PurchaseState.Ended(EndedKind.REFUNDED))
-        var down = true
-        coEvery { hook.chargeback(any(), any()) } coAnswers { if (down) error("punishments down") else callOriginal() }
+        val down = mockk<ChargebackHook>()
+        coEvery { down.chargeback(any(), any()) } throws IllegalStateException("punishments down")
 
-        run()
+        run(poller(hook = down))
         assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
         assertNull(row(first).blacklistedAt)
 
-        down = false
         run()
 
         assertNotNull(row(first).blacklistedAt)
