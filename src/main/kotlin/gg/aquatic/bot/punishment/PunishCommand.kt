@@ -48,7 +48,8 @@ class PunishCommand(
     }
 
     private suspend fun answer(event: SlashCommandInteractionEvent): String {
-        val staff = event.member?.idLong?.let(Actor::Staff) ?: return "This command only works in the server."
+        val invoker = event.member ?: return "This command only works in the server."
+        val staff = Actor.Staff(invoker.idLong)
         val reason = Reason.parse(event.getOption("reason")?.asString.orEmpty()) ?: return "The reason must be 3 to 500 characters."
         val option = event.getOption("user")
         val user = option?.asUser ?: return "Pick a member."
@@ -56,12 +57,15 @@ class PunishCommand(
         if (user.idLong == staff.discordUserId) return "You cannot punish yourself."
         val member = option.asMember
         if (member?.hasPermission(Permission.ADMINISTRATOR) == true) return "Members with the Administrator permission cannot be punished."
+        if (StaffGate.isStaff(member) && !invoker.hasPermission(Permission.ADMINISTRATOR)) return "Only an administrator can punish staff."
         val type = event.getOption("type")?.asString?.let { name -> PunishmentType.entries.firstOrNull { it.name == name } } ?: return "Unknown type."
         val duration = event.getOption(DURATION)?.asString?.let { DurationInput.parse(it) ?: return DURATION_PROBLEM }
         if (type == PunishmentType.MUTE) {
             if (duration == null) return "A mute needs a duration."
             if (duration > MemberModeration.MAX_TIMEOUT) return "A mute lasts 28 days at most, the longest timeout Discord allows."
             if (member == null) return "That member is not in the server, so they cannot be muted."
+            if (!invoker.canInteract(member)) return "You cannot mute a member whose highest role is not below yours."
+            if (event.guild?.selfMember?.canInteract(member) != true) return "The bot's highest role is not above that member's, so it cannot time them out."
         }
         val payment = when (val parsed = payment(event, type)) {
             is Parsed.Bad -> return parsed.problem

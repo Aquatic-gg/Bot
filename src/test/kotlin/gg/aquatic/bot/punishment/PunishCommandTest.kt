@@ -15,8 +15,10 @@ import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.Permission
+import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Member
 import net.dv8tion.jda.api.entities.Message
+import net.dv8tion.jda.api.entities.SelfMember
 import net.dv8tion.jda.api.entities.User
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.InteractionHook
@@ -41,10 +43,20 @@ class PunishCommandTest {
     private val sent = slot<String>()
     private val command = PunishCommand(store, catalog, moderation)
 
-    private fun asStaffInvoking(options: Map<String, OptionMapping>) {
+    private fun asStaffInvoking(
+        options: Map<String, OptionMapping>,
+        administrator: Boolean = false,
+        outranksTarget: Boolean = true,
+        botOutranksTarget: Boolean = true,
+    ) {
         every { event.member } returns mockk<Member> {
             every { hasPermission(Permission.MANAGE_SERVER) } returns true
+            every { hasPermission(Permission.ADMINISTRATOR) } returns administrator
+            every { canInteract(any<Member>()) } returns outranksTarget
             every { idLong } returns STAFF_ID
+        }
+        every { event.guild } returns mockk<Guild> {
+            every { selfMember } returns mockk<SelfMember> { every { canInteract(any<Member>()) } returns botOutranksTarget }
         }
         every { event.deferReply(true) } returns reply
         every { reply.submit() } returns CompletableFuture.completedFuture(hook)
@@ -58,13 +70,21 @@ class PunishCommandTest {
 
     private fun text(value: String) = mockk<OptionMapping> { every { asString } returns value }
 
-    private fun target(id: Long = TARGET_ID, bot: Boolean = false, administrator: Boolean = false, inGuild: Boolean = true) = mockk<OptionMapping> {
-        every { asUser } returns mockk<User> {
-            every { isBot } returns bot
-            every { idLong } returns id
+    private fun target(id: Long = TARGET_ID, bot: Boolean = false, administrator: Boolean = false, staff: Boolean = false, inGuild: Boolean = true) =
+        mockk<OptionMapping> {
+            every { asUser } returns mockk<User> {
+                every { isBot } returns bot
+                every { idLong } returns id
+            }
+            every { asMember } returns if (inGuild) {
+                mockk<Member> {
+                    every { hasPermission(Permission.ADMINISTRATOR) } returns administrator
+                    every { hasPermission(Permission.MANAGE_SERVER) } returns (staff || administrator)
+                }
+            } else {
+                null
+            }
         }
-        every { asMember } returns if (inGuild) mockk<Member> { every { hasPermission(Permission.ADMINISTRATOR) } returns administrator } else null
-    }
 
     private fun product() = Product(
         PRODUCT_ID, "crates", "Crates", null, null, null, null, ProductStatus.ACTIVE,
@@ -120,6 +140,35 @@ class PunishCommandTest {
             command.execute(event)
             assertEquals(answer, sent.captured)
         }
+        coVerify(exactly = 0) { store.create(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { moderation.timeout(any(), any(), any()) }
+    }
+
+    @Test
+    fun `staff can be punished by an administrator only`() = runTest {
+        val staffTarget = options("BLACKLIST", user = target(staff = true))
+        asStaffInvoking(staffTarget)
+        command.execute(event)
+        assertEquals("Only an administrator can punish staff.", sent.captured)
+        coVerify(exactly = 0) { store.create(any(), any(), any(), any()) }
+
+        asStaffInvoking(staffTarget, administrator = true)
+        coEvery { store.create(any(), any(), any(), any()) } returns created(PunishmentType.BLACKLIST)
+        command.execute(event)
+        coVerify(exactly = 1) { store.create(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a mute is refused when the invoker or the bot does not outrank the member, and nothing is written`() = runTest {
+        val mute = options("MUTE", "duration" to text("1d"))
+        asStaffInvoking(mute, outranksTarget = false)
+        command.execute(event)
+        assertEquals("You cannot mute a member whose highest role is not below yours.", sent.captured)
+
+        asStaffInvoking(mute, botOutranksTarget = false)
+        command.execute(event)
+        assertEquals("The bot's highest role is not above that member's, so it cannot time them out.", sent.captured)
+
         coVerify(exactly = 0) { store.create(any(), any(), any(), any()) }
         coVerify(exactly = 0) { moderation.timeout(any(), any(), any()) }
     }

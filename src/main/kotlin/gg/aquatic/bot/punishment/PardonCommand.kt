@@ -46,6 +46,7 @@ class PardonCommand(
             }
             PunishResult.NotFound -> "There is no punishment #$id."
             PunishResult.NotActive -> "Punishment #$id has already ended."
+            PunishResult.SelfPardon -> "You cannot pardon your own punishment; ask another staff member."
             else -> "Nothing was changed."
         }
     }
