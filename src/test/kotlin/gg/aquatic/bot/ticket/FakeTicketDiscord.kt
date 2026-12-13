@@ -1,0 +1,58 @@
+package gg.aquatic.bot.ticket
+
+/** In-memory [TicketDiscord] that records what was asked of it and answers from fields the test sets. */
+class FakeTicketDiscord : TicketDiscord {
+    data class Posted(val threadId: Long, val text: String, val pingUserId: Long?)
+
+    data class Dm(val userId: Long, val message: DmMessage)
+
+    var problems: List<String> = emptyList()
+    var openerAdded = true
+    var dmResult = DmResult.Delivered
+    var createFailure: Exception? = null
+    var history = ThreadHistory(emptyList(), truncated = false)
+    val existing = mutableSetOf<Long>()
+
+    val created = mutableListOf<Pair<String, Long>>()
+    val openings = mutableListOf<Pair<Long, OpeningMessage>>()
+    val posts = mutableListOf<Posted>()
+    val dms = mutableListOf<Dm>()
+    val archived = mutableListOf<Long>()
+
+    private var nextThread = FIRST_THREAD
+
+    override suspend fun channelProblems(): List<String> = problems
+
+    override suspend fun createThread(name: String, openerId: Long): ThreadCreation {
+        createFailure?.let { throw it }
+        val id = nextThread++
+        created += name to openerId
+        existing += id
+        return ThreadCreation(id, openerAdded)
+    }
+
+    override suspend fun postOpening(threadId: Long, message: OpeningMessage) {
+        openings += threadId to message
+    }
+
+    override suspend fun post(threadId: Long, text: String, pingUserId: Long?) {
+        posts += Posted(threadId, text, pingUserId)
+    }
+
+    override suspend fun history(threadId: Long, max: Int): ThreadHistory = history
+
+    override suspend fun dm(userId: Long, message: DmMessage): DmResult {
+        dms += Dm(userId, message)
+        return dmResult
+    }
+
+    override suspend fun lockAndArchive(threadId: Long) {
+        archived += threadId
+    }
+
+    override suspend fun exists(threadId: Long): Boolean = threadId in existing
+
+    private companion object {
+        const val FIRST_THREAD = 9_000_000_000L
+    }
+}
