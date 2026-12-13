@@ -40,6 +40,9 @@ class AuditScope internal constructor(
     /** How a snapshot names a person: the subject id, which stays valid after the Discord id is erased. */
     fun pseudonym(discordUserId: Long): String = "subject:${subjectOf(discordUserId)}"
 
+    /** The subject id of [discordUserId], the id of a [AuditTargetKind.USER] target. */
+    fun subject(discordUserId: Long): Long = subjectOf(discordUserId)
+
     /** [affected] is a Discord user id; it is stored as a pseudonymous subject, created on first use. */
     fun record(
         action: AuditAction,

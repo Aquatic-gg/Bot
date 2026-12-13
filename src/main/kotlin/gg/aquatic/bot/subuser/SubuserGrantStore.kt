@@ -53,6 +53,30 @@ class SubuserGrantStore(private val clock: Clock = Clock.systemUTC()) : SubuserG
         open.filter { (_, _, status) -> status == SubuserStatus.ACTIVE.name }.map { (_, subuser, _) -> subuser }
     }
 
+    /** Ends the invitations still waiting for [subuserId] as DECLINED, one `subuser.end` entry each; returns how many. */
+    fun declinePending(scope: AuditScope, subuserId: Long): Int = scope.tx.run {
+        val pending = SubuserGrantTable.selectAll()
+            .where { (SubuserGrantTable.subuserDiscordId eq subuserId) and (SubuserGrantTable.status eq SubuserStatus.PENDING.name) }
+            .forUpdate()
+            .map { it[SubuserGrantTable.id] to it[SubuserGrantTable.licenseId] }
+        val endedAt = clock.instant().atOffset(ZoneOffset.UTC)
+        pending.forEach { (id, licenseId) ->
+            SubuserGrantTable.update({ SubuserGrantTable.id eq id }) {
+                it[status] = SubuserStatus.ENDED.name
+                it[SubuserGrantTable.endedAt] = endedAt
+                it[endKind] = SubuserEndKind.DECLINED.name
+            }
+            scope.record(
+                END,
+                AuditTarget(AuditTargetKind.LICENSE, licenseId),
+                Snapshot(mapOf("status" to SubuserStatus.PENDING.name)),
+                Snapshot(mapOf("status" to SubuserStatus.ENDED.name, "end_kind" to SubuserEndKind.DECLINED.name)),
+                affected = subuserId,
+            )
+        }
+        pending.size
+    }
+
     private companion object {
         val END = AuditAction("subuser.end")
     }

@@ -14,6 +14,7 @@ import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.discord.JdaDirectMessages
+import gg.aquatic.bot.discord.JdaMemberModeration
 import gg.aquatic.bot.expiry.ExpiryJob
 import gg.aquatic.bot.expiry.LicenseExpirySweep
 import gg.aquatic.bot.license.AccessPolicyStore
@@ -30,6 +31,11 @@ import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductCommand
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.RoleGuard
+import gg.aquatic.bot.punishment.PardonCommand
+import gg.aquatic.bot.punishment.PunishCommand
+import gg.aquatic.bot.punishment.PunishmentCascade
+import gg.aquatic.bot.punishment.PunishmentStore
+import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
@@ -68,18 +74,30 @@ class BotApplication(private val config: BotConfig) {
 
     private val subuserGrants = SubuserGrantStore(clock)
 
+    private val directMessages = JdaDirectMessages({ discord.guild()?.jda })
+
+    // The store is the reconciler's access blocks and reconciles through it: the trigger reaches the reconciler through a lambda.
+    private val punishments: PunishmentStore = PunishmentStore(
+        database,
+        AuditedTransactions(database),
+        PunishmentCascade({ roleReconciler.enqueue(it) }, directMessages),
+        subuserGrants,
+        clock,
+    )
+
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
     // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
-    private val roleReconciler = RoleReconciler(
+    private val roleReconciler: RoleReconciler = RoleReconciler(
         database,
         LicenseStore(database),
         JdaGuildRoleGateway { discord.guild() },
         config.customerRoleId,
         grants = subuserGrants,
+        blocks = punishments,
         now = clock::instant,
     )
 
-    private val directMessages = JdaDirectMessages({ discord.guild()?.jda })
+    private val memberModeration = JdaMemberModeration { discord.guild() }
 
     private val accessPolicies = AccessPolicyStore()
 
@@ -95,6 +113,8 @@ class BotApplication(private val config: BotConfig) {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
         register(LicenseCommand(licenseService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
+        register(PunishCommand(punishments, productCatalog, memberModeration))
+        register(PardonCommand(punishments, memberModeration))
         register(
             ProductCommand(
                 ProductService(AuditedTransactions(database), roleReconciler),
@@ -120,6 +140,7 @@ class BotApplication(private val config: BotConfig) {
                     LicenseInactiveListener.None,
                     clock,
                 ),
+                PunishmentSweep(punishments),
             ),
         ),
         panel?.sweepJob,

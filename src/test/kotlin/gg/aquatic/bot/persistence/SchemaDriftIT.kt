@@ -8,6 +8,8 @@ import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.product.ProductListingTable
 import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.product.RetiredRoleTable
+import gg.aquatic.bot.punishment.BlacklistedPaymentTable
+import gg.aquatic.bot.punishment.PunishmentTable
 import gg.aquatic.bot.subuser.SubuserGrantTable
 import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
 import io.github.mrlarkyy.exposedshift.testing.SchemaDrift
@@ -19,7 +21,7 @@ import kotlin.test.assertTrue
 class SchemaDriftIT {
     private val allTables = listOf(
         SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable,
-        AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable,
+        AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
     )
 
     @Test

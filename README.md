@@ -88,6 +88,20 @@ Staff (Manage Server, checked again when the command runs) manage licenses by ha
 
 Marketplace integrations report through `LicenseSync.apply` inside their own audited write: a license staff suspended or revoked answers `Locked` and is never changed, and a revoked or refunded report ends the license with the same cascade as `/license revoke` (`LicenseCascade`). `LicenseInactiveListener` is called once per license that stops granting, after the change has committed; it is the seam for marking open tickets.
 
+## Punishments
+
+Staff (Manage Server, checked again when the command runs) punish and pardon members; every action takes a reason of 3 to 500 characters and is recorded in the audit log against the member. Answers are private. Yourself, bots and members with the Administrator permission cannot be punished.
+
+- `/punish user type reason [product] [duration] [marketplace payment-ref]`: `type` is `warn`, `mute`, `ticket-ban`, `license-suspend` or `blacklist`. Without `product` it covers every product; without `duration` it lasts until pardoned. A payment (`payment-ref` is 1 to 64 letters, digits, `_` or `-`) can be named with a blacklist.
+- `/pardon id reason`: ends an active punishment, by the number `/punish` answered.
+
+What each type does:
+
+- **License suspend** and **blacklist** withhold the roles of the member's licenses (of one product, or all) and, with them, the roles of the subusers of those licenses; licenses the member only shares with others, and other members' licenses, are not touched. When the punishment is pardoned or its duration passes, the same reconcile gives the roles back, with no staff action: a job runs every 30 seconds with the expiry job, marks the punishment lapsed and reconciles the member and those subusers (access is already withheld exactly until the expiry, the job only triggers the role change).
+- A **blacklist** also ends the member's pending subuser invitations, and a payment named with it is blacklisted too: `VerificationGuard.check(user, payment)` refuses a blacklisted member and a blacklisted payment, whoever presents it. `ChargebackHook.chargeback(payment, holder)` is the entry for a marketplace chargeback: a global blacklist by the system actor `chargeback`, once per payment however often it is reported. Pardoning or lapsing a blacklist frees its payments.
+- **Mute** needs a duration of at most 28 days (Discord's cap). It is recorded first, then the timeout is set; if Discord refuses, the staff member is told and the record stays. The bot needs the **Moderate Members** permission and a role above the muted member's. A pardon lifts the timeout.
+- **Warn** and **ticket-ban** are records only and touch no roles and no subusers. `PunishmentStore.activeOf(user, product, type)` is the seam a ticket system asks for an active ticket ban.
+
 ## Staff panel
 
 A server-rendered web panel under `/panel` for staff, off unless the panel variables are set. Staff sign in with Discord; what they may do follows their guild roles.
@@ -117,6 +131,7 @@ src/main/kotlin/gg/aquatic/bot
   discord/           DiscordService: login, guild command sync, member joins, gateway probe
   reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
   license/           licenses: LicenseStore
+  punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
   command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand

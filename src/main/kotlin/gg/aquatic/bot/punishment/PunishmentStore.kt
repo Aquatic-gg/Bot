@@ -1,0 +1,238 @@
+package gg.aquatic.bot.punishment
+
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditAction
+import gg.aquatic.bot.audit.AuditScope
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.product.ProductTable
+import gg.aquatic.bot.reconcile.AccessBlock
+import gg.aquatic.bot.reconcile.AccessBlocks
+import gg.aquatic.bot.subuser.SubuserGrantStore
+import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.update
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+
+/**
+ * The persisted punishments. As [AccessBlocks] it answers from the transaction it is called in: an active LICENSE_SUSPEND
+ * or BLACKLIST withholds the user's roles, and the reconciler withholds the subusers' through the holder's block. A
+ * punishment is active until staff pardon it or its expiry passes; the sweep then only has to ask for a reconcile, the
+ * block is gone by itself.
+ *
+ * Each change is one audited write against the target user, followed after commit by the reconcile of the user and of
+ * the subusers the change reaches, so no role change depends on a manual step.
+ */
+class PunishmentStore(
+    private val database: Database,
+    private val audited: AuditedTransactions,
+    private val cascade: PunishmentCascade,
+    private val grants: SubuserGrantStore,
+    private val clock: Clock,
+) : AccessBlocks, Blacklist {
+    override fun all(): List<AccessBlock> {
+        val now = clock.instant()
+        return PunishmentTable.selectAll()
+            .where { PunishmentTable.type.inList(WITHHOLDING) and active(now) }
+            .mapNotNull { row -> PunishmentType.valueOf(row[PunishmentTable.type]).block(row[PunishmentTable.userDiscordId], row[PunishmentTable.productId]) }
+    }
+
+    /**
+     * The active punishment of [type] on [userId] that covers [productId] (a global one always does), or the global one
+     * when [productId] is null. The seam for a ticket system: tickets are not part of this bot yet.
+     */
+    suspend fun activeOf(userId: Long, productId: Long?, type: PunishmentType): Punishment? = database.transaction {
+        val scope = if (productId == null) PunishmentTable.productId.isNull() else PunishmentTable.productId.isNull() or (PunishmentTable.productId eq productId)
+        PunishmentTable.selectAll()
+            .where { (PunishmentTable.userDiscordId eq userId) and (PunishmentTable.type eq type.name) and active(clock.instant()) and scope }
+            .orderBy(PunishmentTable.id)
+            .firstOrNull()
+            ?.toPunishment()
+    }
+
+    override suspend fun blocks(userId: Long, productId: Long?): Boolean = database.transaction {
+        val scope = if (productId == null) Op.TRUE else PunishmentTable.productId.isNull() or (PunishmentTable.productId eq productId)
+        PunishmentTable.selectAll()
+            .where { (PunishmentTable.userDiscordId eq userId) and (PunishmentTable.type eq PunishmentType.BLACKLIST.name) and active(clock.instant()) and scope }
+            .any()
+    }
+
+    override suspend fun blocks(payment: PaymentRef): Boolean = database.transaction { paymentKnown(payment) }
+
+    /**
+     * Records the punishment, with [newPaymentOnly] only when its payment is not blacklisted yet. A BLACKLIST also ends the
+     * user's pending subuser invitations. Mutes are recorded here; setting the Discord timeout is the caller's step after
+     * this has committed.
+     */
+    suspend fun create(actor: Actor, reason: Reason, request: PunishmentRequest, newPaymentOnly: Boolean = false): PunishResult =
+        audited.write(actor, reason) { scope -> add(scope, request, newPaymentOnly) }
+
+    /** Ends the active punishment [punishmentId] before its expiry. */
+    suspend fun pardon(actor: Actor, reason: Reason, punishmentId: Long): PunishResult =
+        audited.write(actor, reason) { scope ->
+            val punishment = lock(punishmentId)
+            when {
+                punishment == null -> unchanged(scope, PunishResult.NotFound)
+                !punishment.activeAt(clock.instant()) -> unchanged(scope, PunishResult.NotActive)
+                else -> PunishResult.Pardoned(punishment, end(scope, punishment, PunishmentEndKind.PARDONED, PARDON))
+            }
+        }
+
+    /** The ids of up to [limit] punishments whose expiry has passed and that nothing has ended yet, oldest expiry first. */
+    suspend fun dueLapses(limit: Int): List<Long> = database.transaction {
+        PunishmentTable.selectAll()
+            .where { PunishmentTable.endedAt.isNull() and (PunishmentTable.expiresAt lessEq clock.instant().atOffset(ZoneOffset.UTC)) }
+            .orderBy(PunishmentTable.expiresAt)
+            .limit(limit)
+            .map { it[PunishmentTable.id] }
+    }
+
+    /** Marks [punishmentId] LAPSED under its row lock; false when a pardon got there first or its expiry has not passed. */
+    suspend fun lapse(punishmentId: Long): Boolean =
+        audited.write(SWEEP_ACTOR, LAPSE_REASON) { scope ->
+            val punishment = lock(punishmentId)
+            val now = clock.instant()
+            if (punishment == null || punishment.endedAt != null || punishment.expiresAt == null || punishment.expiresAt.isAfter(now)) {
+                scope.noChange()
+                return@write false
+            }
+            end(scope, punishment, PunishmentEndKind.LAPSED, LAPSE)
+            true
+        }
+
+    private fun add(scope: AuditScope, request: PunishmentRequest, newPaymentOnly: Boolean): PunishResult {
+        val now = clock.instant()
+        val payment = request.payment?.takeIf { request.type == PunishmentType.BLACKLIST }
+        if (request.productId != null && ProductTable.selectAll().where { ProductTable.id eq request.productId }.empty()) {
+            return unchanged(scope, PunishResult.UnknownProduct)
+        }
+        if (newPaymentOnly && payment != null && paymentKnown(payment)) return unchanged(scope, PunishResult.PaymentKnown)
+        if (request.type != PunishmentType.WARN) {
+            val existing = openOf(request)
+            if (existing != null) return unchanged(scope, PunishResult.AlreadyActive(existing))
+        }
+        val expiresAt = request.duration?.let { now.plus(it) }
+        val id = PunishmentTable.insert {
+            it[userDiscordId] = request.userId
+            it[type] = request.type.name
+            it[productId] = request.productId
+            it[createdAt] = now.atOffset(ZoneOffset.UTC)
+            it[PunishmentTable.expiresAt] = expiresAt?.atOffset(ZoneOffset.UTC)
+        }[PunishmentTable.id]
+        if (payment != null && !paymentKnown(payment)) {
+            BlacklistedPaymentTable.insert {
+                it[marketplace] = payment.marketplace.name
+                it[paymentRef] = payment.reference
+                it[punishmentId] = id
+            }
+        }
+        if (request.type == PunishmentType.BLACKLIST) grants.declinePending(scope, request.userId)
+        scope.record(
+            CREATE,
+            target(scope, request.userId),
+            null,
+            Snapshot(
+                mapOf(
+                    "id" to id.toString(),
+                    "type" to request.type.name,
+                    "product_id" to request.productId?.toString(),
+                    "expires_at" to expiresAt?.toString(),
+                    "payment" to payment?.let { "${it.marketplace.name}:${it.reference}" },
+                ),
+            ),
+            affected = request.userId,
+        )
+        val subusers = if (request.type.withholdsAccess) cascade.subusersOf(scope.tx, request.userId, request.productId) else emptyList()
+        if (request.type.withholdsAccess) {
+            scope.afterCommit {
+                cascade.reconcile(request.userId, subusers)
+                cascade.tell(subusers, "Your shared access was paused: the license behind it is under a staff restriction.")
+            }
+        }
+        val punishment = Punishment(id, request.userId, request.type, request.productId, now, expiresAt, null, null)
+        return PunishResult.Created(punishment, subusers.size)
+    }
+
+    /** Ends [punishment], drops the payments it blacklisted and, when it withheld access, reconciles whoever gets it back. */
+    private fun end(scope: AuditScope, punishment: Punishment, kind: PunishmentEndKind, action: AuditAction): Int {
+        val now = clock.instant().atOffset(ZoneOffset.UTC)
+        PunishmentTable.update({ PunishmentTable.id eq punishment.id }) {
+            it[endedAt] = now
+            it[endKind] = kind.name
+        }
+        BlacklistedPaymentTable.deleteWhere { BlacklistedPaymentTable.punishmentId eq punishment.id }
+        scope.record(
+            action,
+            target(scope, punishment.userId),
+            Snapshot(mapOf("id" to punishment.id.toString(), "type" to punishment.type.name, "product_id" to punishment.productId?.toString())),
+            Snapshot(mapOf("end_kind" to kind.name)),
+            affected = punishment.userId,
+        )
+        if (!punishment.type.withholdsAccess) return 0
+        val subusers = cascade.subusersOf(scope.tx, punishment.userId, punishment.productId)
+        scope.afterCommit { cascade.reconcile(punishment.userId, subusers) }
+        return subusers.size
+    }
+
+    private fun target(scope: AuditScope, userId: Long) = AuditTarget(AuditTargetKind.USER, scope.subject(userId))
+
+    private fun lock(punishmentId: Long): Punishment? =
+        PunishmentTable.selectAll().where { PunishmentTable.id eq punishmentId }.forUpdate().singleOrNull()?.toPunishment()
+
+    private fun openOf(request: PunishmentRequest): Long? {
+        val product = request.productId?.let { PunishmentTable.productId eq it } ?: PunishmentTable.productId.isNull()
+        return PunishmentTable.selectAll()
+            .where { (PunishmentTable.userDiscordId eq request.userId) and (PunishmentTable.type eq request.type.name) and active(clock.instant()) and product }
+            .firstOrNull()
+            ?.get(PunishmentTable.id)
+    }
+
+    private fun paymentKnown(payment: PaymentRef): Boolean =
+        BlacklistedPaymentTable.selectAll()
+            .where { (BlacklistedPaymentTable.marketplace eq payment.marketplace.name) and (BlacklistedPaymentTable.paymentRef eq payment.reference) }
+            .any()
+
+    private fun active(now: Instant): Op<Boolean> =
+        PunishmentTable.endedAt.isNull() and (PunishmentTable.expiresAt.isNull() or (PunishmentTable.expiresAt greater now.atOffset(ZoneOffset.UTC)))
+
+    private fun <T> unchanged(scope: AuditScope, result: T): T {
+        scope.noChange()
+        return result
+    }
+
+    private fun ResultRow.toPunishment() = Punishment(
+        id = this[PunishmentTable.id],
+        userId = this[PunishmentTable.userDiscordId],
+        type = PunishmentType.valueOf(this[PunishmentTable.type]),
+        productId = this[PunishmentTable.productId],
+        createdAt = this[PunishmentTable.createdAt].toInstant(),
+        expiresAt = this[PunishmentTable.expiresAt]?.toInstant(),
+        endedAt = this[PunishmentTable.endedAt]?.toInstant(),
+        endKind = this[PunishmentTable.endKind]?.let(PunishmentEndKind::valueOf),
+    )
+
+    private companion object {
+        val CREATE = AuditAction("punishment.create")
+        val PARDON = AuditAction("punishment.pardon")
+        val LAPSE = AuditAction("punishment.lapse")
+        val SWEEP_ACTOR = Actor.System("punishment-sweep")
+        val LAPSE_REASON = checkNotNull(Reason.parse("punishment expired"))
+        val WITHHOLDING = PunishmentType.entries.filter { it.withholdsAccess }.map { it.name }
+    }
+}
