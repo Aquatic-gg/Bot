@@ -65,6 +65,8 @@ object EnvConfig {
         val socketTimeout = number(DATABASE_SOCKET_TIMEOUT_SECONDS, BotConfig.DEFAULT_SOCKET_TIMEOUT_SECONDS, SOCKET_TIMEOUTS)
         val logLevel = logLevel()
 
+        val panel = PanelEnvConfig.load(env, guildId, problems)
+
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
             discordToken = token.orEmpty(),
@@ -77,6 +79,7 @@ object EnvConfig {
             poolSize = poolSize,
             databaseSocketTimeoutSeconds = socketTimeout,
             logLevel = logLevel,
+            panel = panel,
         )
     }
 
