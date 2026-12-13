@@ -43,8 +43,8 @@ class StaffAuditTrailIT {
                 Triple(Actor.Staff(STAFF), "api.write_denied", "api.write_denied denied"),
             event(StaffAuditAction.AUDIT_READ, StaffAuditOutcome.SUCCEEDED) to
                 Triple(Actor.Staff(STAFF), "staff.audit_read", "staff.audit_read succeeded"),
-            event(StaffAuditAction.API_WRITE_REJECTED, StaffAuditOutcome.FAILED, actorId = null, detail = "bad_signature") to
-                Triple(Actor.System("api"), "api.write_rejected", "api.write_rejected failed"),
+            event(StaffAuditAction.API_WRITE_REJECTED, StaffAuditOutcome.DENIED, actorId = null, detail = "bad_signature") to
+                Triple(Actor.System("api"), "api.write_rejected", "api.write_rejected denied"),
         )
 
         for ((event, _) in cases) trail.record(event)
@@ -54,7 +54,7 @@ class StaffAuditTrailIT {
         assertEquals(cases.map { it.second.second }, entries.map { it.action.value })
         assertEquals(cases.map { it.second.third }, entries.map { it.reason })
         assertTrue(entries.all { it.target == access })
-        assertEquals(listOf("DENIED", "SUCCEEDED", "FAILED"), entries.map { it.after?.values?.get("outcome") })
+        assertEquals(listOf("DENIED", "SUCCEEDED", "DENIED"), entries.map { it.after?.values?.get("outcome") })
         assertEquals("/api/x", entries.first().after?.values?.get("path"))
         assertEquals("bad_signature", entries.last().after?.values?.get("detail"))
         assertTrue(fallback.events.isEmpty())
@@ -63,7 +63,7 @@ class StaffAuditTrailIT {
     @Test
     fun `the member's own events are found through their user history and an anonymous one is about nobody`() = runBlocking {
         trail.record(event(StaffAuditAction.AUDIT_READ, StaffAuditOutcome.SUCCEEDED))
-        trail.record(event(StaffAuditAction.API_READ_REJECTED, StaffAuditOutcome.FAILED, actorId = null))
+        trail.record(event(StaffAuditAction.API_READ_REJECTED, StaffAuditOutcome.DENIED, actorId = null))
 
         val own = log.pageOfUser(STAFF).entries
 
