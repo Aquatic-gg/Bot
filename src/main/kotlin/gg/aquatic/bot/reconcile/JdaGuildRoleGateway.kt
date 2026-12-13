@@ -1,13 +1,13 @@
 package gg.aquatic.bot.reconcile
 
 import dev.minn.jda.ktx.coroutines.await
+import gg.aquatic.bot.discord.GuildMemberRoles
+import gg.aquatic.bot.panel.auth.MemberRoles
 import kotlinx.coroutines.CancellationException
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Member
 import net.dv8tion.jda.api.entities.Role
 import net.dv8tion.jda.api.entities.UserSnowflake
-import net.dv8tion.jda.api.exceptions.ErrorResponseException
-import net.dv8tion.jda.api.requests.ErrorResponse
 import java.util.function.Predicate
 
 /**
@@ -16,10 +16,10 @@ import java.util.function.Predicate
  */
 class JdaGuildRoleGateway(private val guild: () -> Guild?) : GuildRoleGateway {
     override suspend fun rolesOf(userId: Long): Set<Long>? =
-        try {
-            requireGuild().retrieveMemberById(userId).await().roles.mapTo(mutableSetOf()) { it.idLong }
-        } catch (failure: ErrorResponseException) {
-            if (failure.errorResponse == ErrorResponse.UNKNOWN_MEMBER || failure.errorResponse == ErrorResponse.UNKNOWN_USER) null else throw failure
+        when (val roles = GuildMemberRoles.read(requireGuild(), userId)) {
+            is MemberRoles.Member -> roles.roleIds
+            MemberRoles.NotMember -> null
+            MemberRoles.Unavailable -> throw IllegalStateException("The roles of user $userId could not be read from Discord")
         }
 
     override suspend fun add(userId: Long, roleId: Long, reason: String): RoleChangeResult = change(roleId) { current, role ->
