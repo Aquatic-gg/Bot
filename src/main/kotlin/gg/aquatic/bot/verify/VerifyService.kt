@@ -138,6 +138,7 @@ class VerifyService(
         val product = products().firstOrNull { it.slug == slug && it.status == ProductStatus.ACTIVE } ?: return VerifyText.UNKNOWN_PRODUCT
         val payment = paymentOf(marketplace, product.id, buyerRaw)
         if (payment is ManualPayment.Invalid) return VerifyText.INVALID_PAYMENT
+        if (payment is ManualPayment.Unsupported) return VerifyText.NO_BUYER_ID
         return when (reviews.submit(userId, marketplace, product.id, (payment as? ManualPayment.Named)?.payment, noteRaw, proof)) {
             is SubmitResult.Submitted -> VerifyText.submitted()
             SubmitResult.UnknownProduct -> VerifyText.UNKNOWN_PRODUCT
@@ -150,11 +151,11 @@ class VerifyService(
         }
     }
 
-    // The buyer id means nothing without a provider and a listing of the product to build the payment from; it is then left out.
+    // A typed buyer id is never dropped: without a provider and a listing of the product to build the payment from it is refused.
     private suspend fun paymentOf(marketplace: Marketplace, productId: Long, buyerRaw: String?): ManualPayment {
         val buyer = buyerRaw?.trim()?.takeIf { it.isNotEmpty() } ?: return ManualPayment.None
-        val provider = providers[marketplace] ?: return ManualPayment.None
-        val listing = listingRefs(marketplace).firstOrNull { it.productId == productId } ?: return ManualPayment.None
+        val provider = providers[marketplace] ?: return ManualPayment.Unsupported
+        val listing = listingRefs(marketplace).firstOrNull { it.productId == productId } ?: return ManualPayment.Unsupported
         return provider.manualPayment(buyer, listing)?.let(ManualPayment::Named) ?: ManualPayment.Invalid
     }
 
@@ -162,6 +163,8 @@ class VerifyService(
         data object None : ManualPayment
 
         data object Invalid : ManualPayment
+
+        data object Unsupported : ManualPayment
 
         data class Named(val payment: PaymentRef) : ManualPayment
     }

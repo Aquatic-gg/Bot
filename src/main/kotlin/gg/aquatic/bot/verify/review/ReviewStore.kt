@@ -104,7 +104,7 @@ class ReviewStore(private val database: Database) {
         const val MEMBER_KEY_LENGTH = 64
     }
 
-    private fun ResultRow.toReview() =VerificationReview(
+    private fun ResultRow.toReview() = VerificationReview(
         id = this[VerificationReviewTable.id],
         userId = this[VerificationReviewTable.userDiscordId],
         marketplace = Marketplace.valueOf(this[VerificationReviewTable.marketplace]),

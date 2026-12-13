@@ -21,6 +21,7 @@ object VerifyText {
     const val UNKNOWN_PRODUCT = "That product is not available for verification. Pick one from the list."
     const val INVALID_PROOF = "The proof must be a PNG, JPEG, WebP or PDF file of up to 8 MiB uploaded to Discord."
     const val INVALID_PAYMENT = "That buyer id is not valid. Use the number your marketplace profile shows, or leave it out."
+    const val NO_BUYER_ID = "This marketplace takes no buyer id for that product. Leave it out and put what staff need in the note."
     const val ALREADY_PENDING = "You already have a request for that product waiting for staff."
     const val TOO_MANY_PENDING = "You already have several requests waiting for staff. Please wait for a decision."
     const val STAFF_UNREACHABLE = "Staff could not be reached right now. Please try again later."

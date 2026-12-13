@@ -226,6 +226,16 @@ class VerifyFlowIT {
     }
 
     @Test
+    fun `a buyer id for a marketplace without a provider is refused instead of dropped`() {
+        val reply = runBlocking {
+            service.manual(1L, Marketplace.POLYMART, "crates", "proof.png", "image/png", 1000, "https://cdn.discordapp.com/attachments/1/2/proof.png", "7", null)
+        }
+
+        assertEquals(VerifyText.NO_BUYER_ID, reply)
+        assertEquals(emptyList(), channel.cards)
+    }
+
+    @Test
     fun `a valid claim gives a license of the marketplace and a purchase row, and the reply names the product`() {
         for (marketplace in listOf(Marketplace.BUILTBYBIT, Marketplace.SPIGOTMC)) {
             val user = 100L + marketplace.ordinal
@@ -241,7 +251,7 @@ class VerifyFlowIT {
     }
 
     @Test
-    fun `a payment another member holds gives a generic reply without the holder, one staff flag and one audit row, and the license stays`() {
+    fun `a payment another member holds gives the claimed reply without the holder, one staff flag and one audit row, and the license stays`() {
         val holder = 1_111_111L
         val other = 2_222_222L
         builtByBit.answer = ProviderResult.Ok(listOf(purchase(Marketplace.BUILTBYBIT)))
