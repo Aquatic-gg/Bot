@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.config.BotConfig
+import gg.aquatic.bot.config.EnvConfig
 import gg.aquatic.bot.health.HealthProbe
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -33,20 +34,55 @@ class Database(private val config: BotConfig) : Service {
     private var dataSource: HikariDataSource? = null
     private var exposed: ExposedDatabase? = null
 
-    /** Opens the pool and migrates; any failure closes the pool again, because a failed start is never stopped. */
+    /**
+     * Opens the pool and migrates; any failure closes the pool again, because a failed start is never stopped.
+     * With a migration role the owner migrates and grants through a two-connection pool (the migration lock holds one,
+     * the migration itself needs another) that is closed before the
+     * app pool opens, and the app role is checked to be restricted; without one a single role does both, as before.
+     */
     override suspend fun start() {
         withContext(dispatcher) {
+            val twoRoles = config.migrationUser != null && config.migrationPassword != null
+            if (twoRoles) {
+                migrateAsOwner()
+            } else {
+                logger.warn(
+                    "No {} set: the bot migrates and serves as one role, so the audit log is append-only against the bot only",
+                    EnvConfig.DATABASE_MIGRATION_USER,
+                )
+            }
             val pool = HikariDataSource(hikariConfig())
+            var connected: ExposedDatabase? = null
             try {
-                val connected = ExposedDatabase.connect(pool)
-                val result = Migrations.migrate(connected)
-                logger.info("Database ready, {} migration(s) applied", result.applied.size)
+                connected = ExposedDatabase.connect(pool)
+                if (twoRoles) {
+                    exposedTransaction(connected) { RoleGrants.verify(this) }
+                } else {
+                    val result = Migrations.migrate(connected)
+                    logger.info("Database ready, {} migration(s) applied", result.applied.size)
+                }
                 dataSource = pool
                 exposed = connected
             } catch (failure: Throwable) {
+                connected?.let(TransactionManager::closeAndUnregister)
                 pool.close()
                 throw failure
             }
+        }
+    }
+
+    private fun migrateAsOwner() {
+        val pool = HikariDataSource(hikariConfig(config.migrationUser, config.migrationPassword, 2, "bot-db-migrate"))
+        var owner: ExposedDatabase? = null
+        try {
+            val connected = ExposedDatabase.connect(pool)
+            owner = connected
+            val result = Migrations.migrate(connected)
+            exposedTransaction(connected) { RoleGrants.apply(this, config.databaseUser) }
+            logger.info("Database migrated as the migration role, {} migration(s) applied, grants applied", result.applied.size)
+        } finally {
+            owner?.let(TransactionManager::closeAndUnregister)
+            pool.close()
         }
     }
 
@@ -79,12 +115,17 @@ class Database(private val config: BotConfig) : Service {
     }
 
     /** `socketTimeout` is pgjdbc's read timeout in seconds: without it a hung server blocks a pooled thread forever. */
-    internal fun hikariConfig() = HikariConfig().apply {
+    internal fun hikariConfig(
+        user: String? = config.databaseUser,
+        secret: String? = config.databasePassword,
+        size: Int = config.poolSize,
+        name: String = "bot-db",
+    ) = HikariConfig().apply {
         jdbcUrl = config.databaseUrl
-        username = config.databaseUser
-        password = config.databasePassword
-        maximumPoolSize = config.poolSize
-        poolName = "bot-db"
+        username = user
+        password = secret
+        maximumPoolSize = size
+        poolName = name
         connectionTimeout = CONNECTION_TIMEOUT_MILLIS
         addDataSourceProperty("socketTimeout", config.databaseSocketTimeoutSeconds.toString())
     }

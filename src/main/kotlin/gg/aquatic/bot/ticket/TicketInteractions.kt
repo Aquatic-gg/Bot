@@ -1,6 +1,9 @@
 package gg.aquatic.bot.ticket
 
 import dev.minn.jda.ktx.coroutines.await
+import gg.aquatic.bot.analysis.AnalysisRunner
+import gg.aquatic.bot.analysis.source.SourceExtractor
+import gg.aquatic.bot.analysis.source.TextSource
 import gg.aquatic.bot.command.StaffGate
 import gg.aquatic.bot.command.awaitWithin
 import gg.aquatic.bot.product.Product
@@ -28,6 +31,7 @@ class TicketInteractions(
     private val channelId: Long,
     private val supportRoleId: Long,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val analysis: AnalysisRunner? = null,
 ) {
     private val logger = LoggerFactory.getLogger(TicketInteractions::class.java)
 
@@ -64,7 +68,9 @@ class TicketInteractions(
         if (event.guild.idLong != guildId || event.channelType != ChannelType.GUILD_PRIVATE_THREAD) return
         val thread = event.channel.asThreadChannel()
         if (thread.parentChannel.idLong != channelId) return
-        service.onMessage(thread.idLong, isStaff(event.member))
+        if (!service.onMessage(thread.idLong, isStaff(event.member))) return
+        val attachments = event.message.attachments.map { TextSource.Attachment(it.fileName, it.size.toLong(), it.url) }
+        analysis?.submit(thread.idLong, SourceExtractor.from(event.message.contentRaw, attachments))
     }
 
     private suspend fun loadProducts(): List<Product>? =

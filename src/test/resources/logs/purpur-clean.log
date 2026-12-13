@@ -1,0 +1,6 @@
+[08:30:00 INFO]: Starting minecraft server version 1.21.4
+[08:30:01 INFO]: This server is running Purpur version 1.21.4-2300-HEAD@5e6f7a8 (MC: 1.21.4) (Implementing API version 1.21.4-R0.1-SNAPSHOT)
+[08:30:02 INFO]: [ExampleCore] Loading server plugin ExampleCore v2.3.0
+[08:30:02 INFO]: [ExampleWarps] Loading server plugin ExampleWarps v1.2.0
+[08:30:03 INFO]: [ExampleCore] Enabling ExampleCore v2.3.0
+[08:30:05 INFO]: Done (4.512s)! For help, type "help"

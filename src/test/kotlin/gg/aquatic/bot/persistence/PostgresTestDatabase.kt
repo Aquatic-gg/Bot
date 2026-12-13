@@ -4,6 +4,7 @@ import gg.aquatic.bot.config.BotConfig
 import kotlinx.coroutines.runBlocking
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.DriverManager
+import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import org.jetbrains.exposed.v1.jdbc.Database as ExposedDatabase
@@ -38,6 +39,42 @@ internal object PostgresTestDatabase {
             databaseUrl = "jdbc:postgresql://${container.host}:${container.firstMappedPort}/$name",
             databaseUser = container.username,
             databasePassword = container.password,
+            poolSize = 3,
+        )
+    }
+
+    const val OWNER_ROLE = "bot_owner_it"
+    const val APP_ROLE = "bot_app_it"
+
+    // Roles are cluster-wide, so they are created once per JVM; the passwords never leave the test JVM.
+    val ownerPassword: String = UUID.randomUUID().toString()
+    val appPassword: String = UUID.randomUUID().toString()
+
+    private val rolesCreated: Boolean by lazy {
+        DriverManager.getConnection(container.jdbcUrl, container.username, container.password).use { connection ->
+            connection.createStatement().use {
+                it.execute("CREATE ROLE $OWNER_ROLE LOGIN NOSUPERUSER PASSWORD '$ownerPassword'")
+                it.execute("CREATE ROLE $APP_ROLE LOGIN NOSUPERUSER PASSWORD '$appPassword'")
+            }
+        }
+        true
+    }
+
+    /** An empty database owned by [OWNER_ROLE], configured to migrate as it and serve as [APP_ROLE]. */
+    fun freshTwoRoleConfig(databaseOwner: String = OWNER_ROLE): BotConfig {
+        check(rolesCreated)
+        val name = "it_${counter.incrementAndGet()}"
+        DriverManager.getConnection(container.jdbcUrl, container.username, container.password).use { connection ->
+            connection.createStatement().use { it.execute("CREATE DATABASE $name OWNER $databaseOwner") }
+        }
+        return BotConfig(
+            discordToken = "unused",
+            guildId = 1L,
+            databaseUrl = "jdbc:postgresql://${container.host}:${container.firstMappedPort}/$name",
+            databaseUser = APP_ROLE,
+            databasePassword = appPassword,
+            migrationUser = OWNER_ROLE,
+            migrationPassword = ownerPassword,
             poolSize = 3,
         )
     }

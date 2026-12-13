@@ -9,6 +9,8 @@ import gg.aquatic.bot.panel.audit.PanelAuditOutcome
 import gg.aquatic.bot.panel.auth.MemberRoles
 import gg.aquatic.bot.panel.web.PanelCookies
 import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -51,6 +53,60 @@ class PanelLoginTest {
         for (flag in listOf("Secure", "HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=600")) {
             assertTrue(flag in cookie, "login cookie lacks $flag: $cookie")
         }
+    }
+
+    /** Starts a login and returns the state with the `code_challenge` Discord was sent. */
+    private suspend fun startLoginWithChallenge(client: HttpClient): Pair<String, String> {
+        val response = kit.get(client, "/panel/login")
+        assertEquals(HttpStatusCode.Found, response.status)
+        val target = Url(assertNotNull(response.headers[HttpHeaders.Location]))
+        return assertNotNull(kit.cookieValue(response, PanelCookies.LOGIN)) to assertNotNull(target.parameters["code_challenge"])
+    }
+
+    @Test
+    fun `a full login redeems the code with the verifier whose challenge went to discord`() = testApplication {
+        val client = kit.start(this)
+        kit.members[STAFF_USER] = MemberRoles.Member(setOf(STAFF_ROLE))
+        val (state, challenge) = startLoginWithChallenge(client)
+        assertEquals("S256", Url(assertNotNull(kit.get(client, "/panel/login").headers[HttpHeaders.Location])).parameters["code_challenge_method"])
+        kit.discord.requiredChallenge = challenge
+
+        val callback = kit.get(client, "/panel/auth/callback?state=$state&code=abc", loginCookie(state))
+
+        assertEquals(HttpStatusCode.SeeOther, callback.status)
+        assertNotNull(kit.cookieValue(callback, PanelCookies.SESSION))
+        assertNotNull(kit.discord.lastTokenForm.get()?.get("code_verifier"))
+    }
+
+    @Test
+    fun `a token exchange whose verifier does not match fails without a session`() = testApplication {
+        val client = kit.start(this)
+        kit.members[STAFF_USER] = MemberRoles.Member(setOf(STAFF_ROLE))
+        val state = startLogin(client)
+        kit.discord.requiredChallenge = "not-the-challenge"
+
+        val callback = kit.get(client, "/panel/auth/callback?state=$state&code=abc", loginCookie(state))
+
+        assertEquals(HttpStatusCode.BadGateway, callback.status)
+        assertNull(kit.setCookie(callback, PanelCookies.SESSION))
+        assertEquals(0, kit.discord.meCalls.get())
+    }
+
+    @Test
+    fun `a cross-site non-document login is refused before the limiter`() = testApplication {
+        val client = kit.start(this)
+
+        val refused = (1..11).map { client.get("/panel/login") { header("Sec-Fetch-Dest", "iframe") } }
+
+        for (response in refused) {
+            assertEquals(HttpStatusCode.Forbidden, response.status)
+            assertNull(kit.setCookie(response, PanelCookies.LOGIN))
+        }
+        assertTrue(kit.audit.of(PanelAuditAction.LOGIN_DENIED).isEmpty())
+        val document = client.get("/panel/login") { header("Sec-Fetch-Dest", " Document ") }
+        assertEquals(HttpStatusCode.Found, document.status)
+        assertNotNull(kit.cookieValue(document, PanelCookies.LOGIN))
+        assertEquals(HttpStatusCode.Found, kit.get(client, "/panel/login").status)
     }
 
     @Test

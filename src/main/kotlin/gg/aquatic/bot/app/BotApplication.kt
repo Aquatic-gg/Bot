@@ -103,11 +103,6 @@ class BotApplication(private val config: BotConfig) {
     private val panelAuditTrail: DatabasePanelAuditTrail? =
         config.panel?.let { DatabasePanelAuditTrail(AuditedTransactions(database), LoggingPanelAuditTrail()) }
 
-    // Off unless the panel environment group is set.
-    private val panel: Panel? = config.panel?.let {
-        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, checkNotNull(panelAuditTrail), Clock.systemUTC())
-    }
-
     private val clock: Clock = Clock.systemUTC()
 
     private val productCatalog = ProductCatalog(database)
@@ -221,6 +216,11 @@ class BotApplication(private val config: BotConfig) {
             showcase?.changed()
         },
     )
+
+    // Off unless the panel environment group is set. It writes products through the same service as /product and the signed API.
+    private val panel: Panel? = config.panel?.let {
+        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, checkNotNull(panelAuditTrail), Clock.systemUTC(), productService, productCatalog)
+    }
 
     private val rejectionAudit: RejectionAudit? = config.api.serviceKeys?.let { RejectionAudit(checkNotNull(panelAuditTrail), Clock.systemUTC()) }
 

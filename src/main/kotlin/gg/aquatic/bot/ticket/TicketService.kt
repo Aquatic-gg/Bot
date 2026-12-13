@@ -1,5 +1,7 @@
 package gg.aquatic.bot.ticket
 
+import gg.aquatic.bot.analysis.AnalysisRunner
+import gg.aquatic.bot.analysis.source.MclogsLink
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
@@ -25,6 +27,7 @@ class TicketService(
     private val transcripts: TranscriptWriter,
     private val supportRoleId: Long,
     private val versions: VersionLookup? = null,
+    private val analysis: AnalysisRunner? = null,
 ) {
     private val logger = LoggerFactory.getLogger(TicketService::class.java)
 
@@ -89,6 +92,7 @@ class TicketService(
         }
         if (!created.openerAdded) announce(live, created.threadId, "Discord would not add the opener to this thread; staff can invite them from here.")
         postVersionHint(live, product, created.threadId)
+        live.logLink?.let(MclogsLink::parse)?.let { analysis?.submit(created.threadId, listOf(it)) }
         val joined = if (created.openerAdded) "" else " Discord did not let the bot add you to it, so staff will invite you."
         return "Your ticket #${live.id} is open: <#${created.threadId}>.$joined"
     }

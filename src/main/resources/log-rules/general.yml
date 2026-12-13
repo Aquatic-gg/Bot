@@ -1,0 +1,35 @@
+rules:
+  - id: java-too-old
+    pattern: 'UnsupportedClassVersionError'
+    product: general
+    severity: error
+    explanation: A plugin was built for a newer Java than the one your server is running, so the server cannot load it.
+    fix: Start the server with the Java version the plugin asks for (Minecraft 1.20.5 and newer needs Java 21 or newer), or install a plugin version built for your Java.
+
+  - id: missing-dependency
+    pattern: 'UnknownDependencyException|Unknown/missing dependency plugins'
+    product: general
+    severity: error
+    explanation: A plugin needs another plugin that is not installed, so it was not loaded.
+    fix: Install the plugin named in the error (it is listed after the error text) into the plugins folder, then restart the server.
+
+  - id: port-bind
+    pattern: 'FAILED TO BIND TO PORT'
+    product: general
+    severity: error
+    explanation: The server could not open its port because another program, often a second copy of the server, is already using it.
+    fix: Stop the other server using that port, or change server-port in server.properties to a free port, then start again.
+
+  - id: out-of-memory
+    pattern: 'OutOfMemoryError'
+    product: general
+    severity: error
+    explanation: The server ran out of memory and the Java process could not keep working.
+    fix: Give the server more memory with -Xmx in the start script, but never more than the machine has free, and remove plugins you do not need.
+
+  - id: ambiguous-plugin-name
+    pattern: 'Ambiguous plugin name'
+    product: general
+    severity: warning
+    explanation: Two jar files in the plugins folder have the same plugin name, so the server cannot tell which one to use.
+    fix: Delete the older or duplicate jar named in the message from the plugins folder, then restart the server.

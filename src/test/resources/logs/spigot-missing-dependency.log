@@ -1,0 +1,10 @@
+[14:20:00 INFO]: Starting minecraft server version 1.20.4
+[14:20:00 INFO]: Loading properties
+[14:20:01 INFO]: This server is running CraftBukkit version 4120-Spigot-abcdef1-1234567 (MC: 1.20.4) (Implementing API version 1.20.4-R0.1-SNAPSHOT)
+[14:20:02 INFO]: [ExampleEconomy] Loading ExampleEconomy v1.4.2
+[14:20:02 INFO]: [ExampleChat] Loading ExampleChat v0.9
+[14:20:02 ERROR]: Could not load 'plugins/ExampleHomes.jar' in folder 'plugins'
+org.bukkit.plugin.UnknownDependencyException: ExampleEconomyApi
+	at org.bukkit.plugin.SimplePluginManager.loadPlugins(SimplePluginManager.java:228) ~[spigot-api-1.20.4-R0.1-SNAPSHOT.jar:?]
+	at org.bukkit.craftbukkit.v1_20_R3.CraftServer.loadPlugins(CraftServer.java:420) ~[spigot-1.20.4-R0.1-SNAPSHOT.jar:4120-Spigot-abcdef1-1234567]
+[14:20:02 INFO]: Server permissions file permissions.yml is empty, ignoring it

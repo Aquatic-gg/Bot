@@ -9,6 +9,7 @@ exposed-shift = "0.2.0"
 serialization = "1.13.0"
 hikari = "7.1.0"
 postgresql = "42.7.15"
+snakeyaml-engine = "3.2"
 slf4j = "2.0.20"
 logback = "1.6.8"
 junit = "6.1.3"
@@ -34,6 +35,7 @@ exposed-shift-testing = { module = "gg.aquatic:exposed-shift-testing", version.r
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }

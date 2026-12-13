@@ -21,7 +21,9 @@ import kotlinx.html.lang
 /** The page frame. No inline script or style: the content security policy forbids both. */
 object Layout {
     private const val HTMX_CONFIG =
-        """{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"historyCacheSize":0}"""
+        """{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"historyCacheSize":0,""" +
+            """"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},""" +
+            """{"code":"[45]..","swap":false,"error":true}]}"""
 
     /** [staff] is null for pages shown before login; the navigation then stays empty and no CSRF token is emitted. */
     fun render(html: HTML, title: String, staff: StaffSession?, navigation: List<NavEntry>, content: FlowContent.() -> Unit) {
