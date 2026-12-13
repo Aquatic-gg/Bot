@@ -196,10 +196,18 @@ class TicketStore(
             .orderBy(TicketTable.warnedAt, SortOrder.ASC).limit(BATCH).map { it.toTicket() }
     }
 
-    /** CLOSED tickets whose transcript is still owed, for the job that finishes what a crash interrupted. */
-    suspend fun pendingTranscripts(): List<Ticket> = database.transaction {
+    /**
+     * CLOSED tickets whose transcript is still owed, for the job that finishes what a crash interrupted. A ticket closed
+     * less than [grace] ago is left out: the close that just committed is still delivering its own transcript.
+     */
+    suspend fun pendingTranscripts(grace: Duration = Duration.ZERO): List<Ticket> = database.transaction {
+        val closedBefore = clock.instant().minus(grace).utc()
         selectTickets()
-            .where { (TicketTable.status eq TicketStatus.CLOSED.name) and (TicketTable.transcriptState eq TranscriptState.PENDING.name) }
+            .where {
+                (TicketTable.status eq TicketStatus.CLOSED.name) and
+                    (TicketTable.transcriptState eq TranscriptState.PENDING.name) and
+                    (TicketTable.closedAt lessEq closedBefore)
+            }
             .orderBy(TicketTable.id, SortOrder.ASC).limit(BATCH).map { it.toTicket() }
     }
 

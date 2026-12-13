@@ -3,9 +3,13 @@ package gg.aquatic.bot.ticket
 import gg.aquatic.bot.persistence.Database
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
+import java.time.Instant
+import java.time.ZoneOffset
 
 /** Stored transcripts, keyed by the opener's subject, and the state a closed ticket is in towards delivering one. */
 class TranscriptStore(private val database: Database) {
@@ -27,6 +31,12 @@ class TranscriptStore(private val database: Database) {
 
     suspend fun state(ticketId: Long): TranscriptState? = database.transaction {
         TicketTable.selectAll().where { TicketTable.id eq ticketId }.singleOrNull()?.get(TicketTable.transcriptState)?.let(TranscriptState::valueOf)
+    }
+
+    /** Deletes the stored transcripts created before [before]; the tickets keep their state, only the text is gone. */
+    suspend fun purgeBefore(before: Instant): Int = database.transaction {
+        val horizon = before.atOffset(ZoneOffset.UTC)
+        TicketTranscriptTable.deleteWhere { createdAt less horizon }
     }
 
     /** Moves a PENDING transcript to [state]; false when it was not PENDING, so a finish that lost a race records nothing twice. */

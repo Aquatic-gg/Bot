@@ -4,9 +4,16 @@ import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.product.ProductCatalog
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
+import java.io.IOException
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -27,8 +34,10 @@ class TicketServiceIT {
     private val opener = 700L
     private val staff = 111L
 
-    private fun service(gate: TicketGate = TicketGate.AllowAll) =
-        TicketService(store, fixtures.audited, discord, gate, ProductCatalog(fixtures.database), writer, SUPPORT_ROLE)
+    private fun service(versions: VersionLookup? = null, gate: TicketGate = TicketGate.AllowAll) =
+        TicketService(store, fixtures.audited, discord, gate, ProductCatalog(fixtures.database), writer, SUPPORT_ROLE, versions)
+
+    private fun lookup(respond: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) = VersionLookup(HttpClient(MockEngine(respond)))
 
     private fun form() = RawTicketForm(product.toString(), "1.21.4", "Paper", "4.2.0", null)
 
@@ -46,7 +55,7 @@ class TicketServiceIT {
 
     @Test
     fun `a banned user gets no row and no thread`() {
-        val denied = service { TicketGate.Decision.Denied("You cannot open tickets.") }
+        val denied = service(gate = { TicketGate.Decision.Denied("You cannot open tickets.") })
 
         val answer = runBlocking { denied.open(opener, form()) }
 
@@ -198,6 +207,40 @@ class TicketServiceIT {
         assertContains(runBlocking { service.rate(opener, ticket.id, 4) }, "Thank you")
         assertContains(runBlocking { service.rate(opener, ticket.id, 1) }, "already rated")
         assertEquals(4, fresh(ticket).rating)
+    }
+
+    @Test
+    fun `an outdated plugin version is pointed out in the thread without pinging anyone`() {
+        val service = service(versions = lookup { respond("""{"name":"4.3.1"}""") })
+
+        val ticket = open(service)
+
+        val hint = discord.posts.single()
+        assertEquals("You run 4.2.0, the latest is 4.3.1.", hint.text)
+        assertEquals(ticket.threadId, hint.threadId)
+        assertNull(hint.pingUserId)
+    }
+
+    @Test
+    fun `a version source that fails leaves the ticket open with no hint`() {
+        val service = service(versions = lookup { throw IOException("connection reset") })
+
+        val answer = runBlocking { service.open(opener, form()) }
+
+        assertContains(answer, "is open")
+        assertEquals(1L, rows())
+        assertTrue(discord.posts.isEmpty())
+    }
+
+    @Test
+    fun `a rating outside 1 to 5 is refused and leaves the ticket unrated`() {
+        val service = service()
+        val ticket = open(service)
+        runBlocking { service.close(staff, isStaff = true, ticketId = ticket.id) }
+
+        assertEquals("That rating is not possible.", runBlocking { service.rate(opener, ticket.id, 6) })
+        assertEquals("That rating is not possible.", runBlocking { service.rate(opener, ticket.id, 0) })
+        assertNull(fresh(ticket).rating)
     }
 
     @Test

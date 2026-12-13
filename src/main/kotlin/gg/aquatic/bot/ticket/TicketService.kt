@@ -22,6 +22,7 @@ class TicketService(
     private val catalog: ProductCatalog,
     private val transcripts: TranscriptWriter,
     private val supportRoleId: Long,
+    private val versions: VersionLookup? = null,
 ) {
     private val logger = LoggerFactory.getLogger(TicketService::class.java)
 
@@ -86,6 +87,7 @@ class TicketService(
             logger.error("Could not post the opening message of ticket {} in thread {}", live.id, created.threadId, failure)
             return "Your ticket #${live.id} is open in <#${created.threadId}>, but its details could not be posted. Staff will see it once they look at the thread."
         }
+        postVersionHint(live, product, created.threadId)
         val joined = if (created.openerAdded) "" else " Discord did not let the bot add you to it, so staff will invite you."
         return "Your ticket #${live.id} is open: <#${created.threadId}>.$joined"
     }
@@ -129,6 +131,49 @@ class TicketService(
     /** A message in a ticket thread counts as activity; answers whether the thread belongs to an open ticket. */
     suspend fun onMessage(threadId: Long, authorIsStaff: Boolean): Boolean = store.touch(threadId, authorIsStaff)
 
+    /** Posts the inactivity warning in an idle ticket's thread and marks it warned; a ticket whose thread is gone is closed instead. */
+    suspend fun warnIdle(ticket: Ticket, closeHours: Int) {
+        val thread = ticket.threadId ?: return
+        if (!discord.exists(thread)) {
+            closeBySystem(ticket, CloseKind.THREAD_GONE)
+            return
+        }
+        discord.post(thread, "This ticket has had no reply for a while. It closes automatically in about $closeHours hours unless someone writes here.", ticket.openerDiscordId)
+        store.warn(ticket.id)
+    }
+
+    /** Closes a warned ticket nobody has written in since. Whether the ticket's license is active plays no part. */
+    suspend fun closeIdle(ticket: Ticket) {
+        val thread = ticket.threadId ?: return
+        closeBySystem(ticket, if (discord.exists(thread)) CloseKind.INACTIVITY else CloseKind.THREAD_GONE)
+    }
+
+    /** Delivers the transcript a close left owed; does nothing when another caller is finishing it or it is done. */
+    suspend fun finishOwedTranscript(ticket: Ticket) = transcripts.finish(ticket)
+
+    private suspend fun closeBySystem(ticket: Ticket, kind: CloseKind) {
+        val inactivity = kind == CloseKind.INACTIVITY
+        val actor = Actor.System(if (inactivity) "ticket-inactivity" else "ticket-thread-gone")
+        val reason = if (inactivity) INACTIVITY_REASON else GONE_REASON
+        val change = audited.write(actor, reason) { store.close(it, ticket.id, null, kind) }
+        if (change !is TicketChange.Changed) return
+        if (inactivity) change.ticket.threadId?.let { announce(change.ticket, it, "This ticket was closed because nobody wrote in it for a while.") }
+        finishTranscript(change.ticket)
+    }
+
+    private suspend fun postVersionHint(ticket: Ticket, product: Product, threadId: Long) {
+        val source = product.versionSource ?: return
+        val lookup = versions ?: return
+        try {
+            val latest = lookup.latest(source) ?: return
+            discord.post(threadId, VersionHint.text(ticket.pluginVersion, latest))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            logger.warn("Could not post the version hint of ticket {}", ticket.id, failure)
+        }
+    }
+
     private suspend fun finishTranscript(ticket: Ticket) {
         try {
             transcripts.finish(ticket)
@@ -160,5 +205,7 @@ class TicketService(
         const val MISSING = "That ticket no longer exists."
         val CLAIM_REASON = checkNotNull(Reason.parse("ticket claim via button"))
         val CLOSE_REASON = checkNotNull(Reason.parse("ticket close via button"))
+        val INACTIVITY_REASON = checkNotNull(Reason.parse("ticket closed after inactivity"))
+        val GONE_REASON = checkNotNull(Reason.parse("ticket closed because its thread no longer exists"))
     }
 }

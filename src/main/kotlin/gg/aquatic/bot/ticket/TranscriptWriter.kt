@@ -47,7 +47,7 @@ class TranscriptWriter(
     }
 
     private suspend fun store(ticket: Ticket, thread: Long?): String {
-        val history = if (thread == null) ThreadHistory(emptyList(), truncated = false) else discord.history(thread)
+        val history = if (thread != null && discord.exists(thread)) discord.history(thread) else ThreadHistory(emptyList(), truncated = false)
         val rendered = TranscriptRender.render(history)
         transcripts.save(ticket, rendered.text, rendered.truncated)
         return rendered.text
