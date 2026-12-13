@@ -167,6 +167,8 @@ class ProductCommand(
             is ProductError.SlugTaken -> "The slug ${code(failure.slug)} is already used by a product."
             is ProductError.SlugLocked -> "${code(failure.slug)} has licenses, so its slug can no longer change."
             is ProductError.RoleTaken -> "That role already belongs to another product."
+            is ProductError.PingRoleTaken -> "That role is already a ping role, a product role, a subuser role or a retired role."
+            is ProductError.GithubRepoTaken -> "The repository ${code(failure.githubRepo)} already belongs to another product."
             is ProductError.NotFound -> "Unknown product ${code(failure.slug)}."
             is ProductError.AlreadyArchived -> "${code(failure.slug)} is already archived."
             is ProductError.ListingMissing -> "${code(failure.slug)} has no ${failure.marketplace.name.lowercase()} listing."

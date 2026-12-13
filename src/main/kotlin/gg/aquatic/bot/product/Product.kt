@@ -15,6 +15,9 @@ data class Product(
     val createdAt: OffsetDateTime,
     val updatedAt: OffsetDateTime,
     val listings: List<Listing>,
+    val bstatsPluginId: Int? = null,
+    val githubRepo: String? = null,
+    val pingRoleId: Long? = null,
 ) {
     fun toView() = ProductView(slug, name, status, listings, versionSource, supportedVersions)
 }
