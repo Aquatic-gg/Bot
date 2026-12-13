@@ -83,10 +83,7 @@ class DiscordService(
         } catch (failure: Throwable) {
             client?.shutdownNow()
             listenerScope.cancel()
-            if (failure is InvalidTokenException) {
-                throw IllegalStateException("DISCORD_TOKEN was rejected by Discord", failure)
-            }
-            throw failure
+            throw startupFailure(failure)
         }
     }
 
@@ -104,13 +101,28 @@ class DiscordService(
         scope = null
     }
 
-    private companion object {
-        const val GRACEFUL_SECONDS = 3L
+    internal companion object {
+        private const val GRACEFUL_SECONDS = 3L
+
+        /**
+         * JDA reports close code 4014 (privileged intent not enabled) only as the IllegalStateException `awaitReady`
+         * throws once the session is shut down, carrying the reason text that names the disallowed intents.
+         */
+        fun startupFailure(failure: Throwable): Throwable = when {
+            failure is InvalidTokenException -> IllegalStateException("DISCORD_TOKEN was rejected by Discord", failure)
+            failure is IllegalStateException && failure.message.orEmpty().contains("intent", ignoreCase = true) ->
+                IllegalStateException(
+                    "Discord refused the login: enable \"Server Members Intent\" in the developer portal " +
+                        "(Bot, Privileged Gateway Intents) and restart",
+                    failure,
+                )
+            else -> failure
+        }
 
         // JDA 6 has no GUILDS constant: JDABuilder always ORs the GUILDS bit into the identify payload, so the
         // GUILD_MEMBERS intent (privileged) is the only one added. Members are never cached or chunked: the reconciler
         // retrieves the ones it needs, and member joins arrive as events.
-        fun defaultConnect(token: String, manager: IEventManager): JDA =
+        private fun defaultConnect(token: String, manager: IEventManager): JDA =
             JDABuilder.createLight(token, listOf(GatewayIntent.GUILD_MEMBERS))
                 .setMemberCachePolicy(MemberCachePolicy.NONE)
                 .setChunkingFilter(ChunkingFilter.NONE)
