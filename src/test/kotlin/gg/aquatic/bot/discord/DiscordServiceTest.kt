@@ -13,6 +13,7 @@ import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Member
 import net.dv8tion.jda.api.requests.restaction.CacheRestAction
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
+import net.dv8tion.jda.api.requests.GatewayIntent
 import net.dv8tion.jda.api.interactions.commands.build.CommandData
 import net.dv8tion.jda.api.requests.restaction.CommandListUpdateAction
 import java.util.concurrent.CompletableFuture
@@ -82,8 +83,18 @@ class DiscordServiceTest {
         val failure = assertFailsWith<IllegalStateException> { service.start() }
 
         assertTrue("Server Members Intent" in failure.message.orEmpty())
+        assertTrue("Message Content Intent" in failure.message.orEmpty())
         assertEquals(jdaFailure.message, failure.cause?.message)
         verify(exactly = 1) { client.shutdownNow() }
+    }
+
+    @Test
+    fun `message intents are requested only when the tickets read messages`() {
+        assertEquals(setOf(GatewayIntent.GUILD_MEMBERS), DiscordService.intents(readMessages = false))
+        assertEquals(
+            setOf(GatewayIntent.GUILD_MEMBERS, GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT),
+            DiscordService.intents(readMessages = true),
+        )
     }
 
     @Test

@@ -32,6 +32,12 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DISCORD_CLIENT_ID` | with the panel | OAuth2 client id of the Discord application |
 | `DISCORD_CLIENT_SECRET` | with the panel | OAuth2 client secret of the Discord application |
 | `PANEL_ROLE_PERMISSIONS` | with the panel | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys below |
+| `TICKET_CHANNEL_ID` | with tickets | Text channel whose private threads hold the tickets; positive channel id |
+| `TICKET_SUPPORT_ROLE_ID` | with tickets | Role mentioned in every new ticket thread; positive role id |
+| `TICKET_MAX_OPEN` | no | Tickets one person may have open at once, 1 to 10, default `2` |
+| `TICKET_INACTIVITY_WARN_HOURS` | no | Hours without a message before an open ticket is warned, 1 to 120, default `48` |
+| `TICKET_INACTIVITY_CLOSE_HOURS` | no | Hours after the warning, without a message, before the ticket is closed, 1 to 72, default `24`; warn plus close must be under 168 |
+| `TICKET_TRANSCRIPT_RETENTION_DAYS` | no | Days to keep stored transcripts, 30 to 3650; empty keeps them forever (the default) |
 | `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors and API clients apart for the login and API rate limits (one setting for both, also without the panel) |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
 | `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
@@ -39,9 +45,11 @@ Environment variables only. A missing or invalid value stops the start with exit
 
 `REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable.
 
-The four panel variables work as a group: none set means no panel, a partly set group stops the start naming the missing variables.
+The four panel variables work as a group: none set means no panel, a partly set group stops the start naming the missing variables. The same holds for `TICKET_CHANNEL_ID` and `TICKET_SUPPORT_ROLE_ID`: none of the `TICKET_*` variables set means no tickets, and the two required ones must come together with the optional ones. Values are never printed.
 
 The bot requests one privileged gateway intent, `GUILD_MEMBERS` (for member joins and for finding who holds a product role). Enable **Server Members Intent** in the developer portal under Bot, Privileged Gateway Intents. Without it Discord refuses the login and the bot stops at start with an error naming the Server Members Intent. Members are not cached; the bot reads them from Discord when needed.
+
+With tickets configured the bot also requests the `GUILD_MESSAGES` intent and a second privileged one, `MESSAGE_CONTENT`: transcripts and inactivity tracking need the text of messages in ticket threads. Enable **Message Content Intent** next to the Server Members Intent. Without it Discord refuses the login and the start error names both intents. Without ticket variables the bot requests neither.
 
 ## Health
 
@@ -214,6 +222,28 @@ Rejection audit: a call refused for its signature, key, timestamp, actor or a re
 
 Key rotation, without a gap: add the new key to `BOT_API_KEYS` next to the old (`old:...;new:...`) and restart the bot; switch the website to the new id and secret; when no call uses the old id any more, remove it and restart. Generate a secret with `openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n'`. A key leaked is rotated the same way, minus the waiting.
 
+## Tickets
+
+Support tickets are private threads in one channel, off unless `TICKET_CHANNEL_ID` and `TICKET_SUPPORT_ROLE_ID` are set. Everything lives in Postgres, so a restart loses nothing.
+
+Setup:
+
+1. Enable the Message Content Intent (see above).
+2. Give the bot, on the ticket channel, **View Channel**, **Create Private Threads**, **Send Messages in Threads**, **Read Message History** and **Manage Threads**. The bot checks these at start; when one is missing it logs which and nobody can open a ticket until the next start.
+3. Let the support role, and any staff who answer, **View Channel** and **Manage Threads** on the channel, otherwise they cannot see private threads they were not added to. The claim and close buttons work for members with **Manage Server** or the support role; the `/ticket` command needs **Manage Server**.
+4. Run `/ticket panel` in any channel: it posts the button message in the ticket channel.
+
+Flow:
+
+- A member presses **Open a ticket** and fills a form: the product, Minecraft version, server software, plugin version and an optional https log link. The ticket gets a private thread named `[P1]` or `[P2]` with its number and product. `[P1]` is a buyer: the person holds an active license of that product (a license shared with them counts once shared licenses are provided to the bot; none are yet); others, and holders whose license is expired or suspended, are `[P2]` (the opening message says when the license is inactive). The support role is mentioned once, in the opening message; text people type is never allowed to ping anyone.
+- A person has at most `TICKET_MAX_OPEN` tickets open at once. The limit holds when two forms arrive together.
+- The thread shows the reported plugin version next to the latest one when the product has a version source (`/product add ... version-source`). The source must answer an https request within 3 seconds with at most 16 KB; the result is a JSON object with `name` or `version`, or plain text whose first line is the version. A version is remembered for 30 minutes, a failure for 5. When it fails, the ticket simply has no hint.
+- Staff claim and close with the buttons in the thread. Closing locks and archives the thread, stores the transcript and sends it to the opener as `ticket-<id>.txt` in a direct message with rating buttons 1 to 5. The opener can rate once; the buttons are removed after. A person whose direct messages are closed does not get the file; the transcript is kept and staff fetch it with `/ticket transcript id`.
+- After `TICKET_INACTIVITY_WARN_HOURS` without a message the thread gets a warning mentioning the opener; a message from anyone (not a bot) clears it. After `TICKET_INACTIVITY_CLOSE_HOURS` more hours without one the ticket is closed like a staff close, recorded in the audit log as the system actor `ticket-inactivity`. The license marker never decides this. A ticket whose thread was deleted is closed the same way, as `ticket-thread-gone`. A job runs every 10 minutes, finishes a transcript an interrupted close still owed (only for tickets closed more than 2 minutes ago) and removes tickets that never received a thread.
+- `/ticket stats [days]` (1 to 365, default 30, private): tickets opened and closed, the median and 90th percentile time to the first staff reply, and per staff member how many tickets they claimed and closed.
+
+Data: a ticket stores the reported versions and log link, the timestamps, the rating and the transcript text. People are kept as pseudonymous subject ids, never as a Discord id (see Audit: personal data), so erasing a person means clearing the Discord id in `subjects`; the transcript table is keyed by the same subject id and can be deleted by it. The transcript holds what everyone wrote in the thread, up to 2 MB, plus attachment links. With `TICKET_TRANSCRIPT_RETENTION_DAYS` set a daily job deletes transcripts older than that; the ticket row stays. Staff claims and closes are audited with the opener as the affected subject; reading a transcript with `/ticket transcript` is not.
+
 ## Layout
 
 ```
@@ -227,6 +257,7 @@ src/main/kotlin/gg/aquatic/bot
   command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
+  ticket/            tickets: TicketService, TicketStore, TicketInteractions, TicketCommand, lifecycle jobs, VersionLookup
   api/               public API: read/ (catalog routes, cache, ETags), hook/ (rebuild hook), OpenApiRoutes, ApiEndpoint
   faq/               FAQ: FaqEntry, FaqParser, FaqCatalog, FaqSearch, FaqText, FaqCommand
   http/              HttpServer, HttpRoutes, HealthRoutes
@@ -239,7 +270,7 @@ src/main/resources/faq            FAQ entries, one <id>.md each
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, panel audit trail, panel, rebuild hook, HTTP, Discord, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
+Services start in order (database, panel audit trail, panel, rebuild hook, HTTP, Discord, tickets, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
 
 Panel events without a staff member (a refused or failed login at the callback) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
 
