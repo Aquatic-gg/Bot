@@ -1,5 +1,9 @@
 package gg.aquatic.bot.persistence
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.AuditRetentionJob
@@ -15,11 +19,17 @@ import gg.aquatic.bot.product.Validation
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.Database as ExposedDatabase
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction as exposedTransaction
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.junit.jupiter.api.Tag
+import org.slf4j.LoggerFactory
+import java.util.UUID
 import java.sql.DriverManager
 import java.sql.SQLException
 import java.time.OffsetDateTime
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -167,20 +177,93 @@ class DatabaseRolesIT {
     }
 
     @Test
-    fun `start is refused when the app role owns the schema`() {
+    fun `start is refused when the app role owns the tables`() {
         val superuser = PostgresTestDatabase.freshConfig()
         val owned = PostgresTestDatabase.freshTwoRoleConfig(PostgresTestDatabase.APP_ROLE)
         val config = owned.copy(migrationUser = owned.databaseUser, migrationPassword = owned.databasePassword)
 
-        assertRefused(config, superuser)
+        assertRefused(config, superuser, "must not own tables")
     }
 
-    private fun assertRefused(config: BotConfig, superuser: BotConfig) {
+    @Test
+    fun `start is refused when the app role owns the schema although it owns no table`() {
+        val superuser = PostgresTestDatabase.freshConfig()
+        val config = PostgresTestDatabase.freshTwoRoleConfig()
+        asSuperuser(config, superuser) {
+            it.execute("ALTER SCHEMA public OWNER TO ${PostgresTestDatabase.APP_ROLE}")
+            it.execute("GRANT CREATE ON SCHEMA public TO ${PostgresTestDatabase.OWNER_ROLE}")
+        }
+
+        assertRefused(config, superuser, "must not own the schema")
+    }
+
+    @Test
+    fun `start is refused when the app role owns the database although the schema is not its own`() {
+        val superuser = PostgresTestDatabase.freshConfig()
+        val config = PostgresTestDatabase.freshTwoRoleConfig(PostgresTestDatabase.APP_ROLE)
+        asSuperuser(config, superuser) { it.execute("ALTER SCHEMA public OWNER TO ${PostgresTestDatabase.OWNER_ROLE}") }
+
+        assertRefused(config, superuser, "must not own the database")
+    }
+
+    @Test
+    fun `start is refused when the app role is a member of the owner role`() {
+        val superuser = PostgresTestDatabase.freshConfig()
+        val config = PostgresTestDatabase.freshTwoRoleConfig()
+        val member = "member_it_" + UUID.randomUUID().toString().replace("-", "").take(12)
+        val password = UUID.randomUUID().toString()
+        asSuperuser(config, superuser) {
+            it.execute("CREATE ROLE $member LOGIN NOSUPERUSER PASSWORD '$password' IN ROLE ${PostgresTestDatabase.OWNER_ROLE}")
+        }
+
+        assertRefused(config.copy(databaseUser = member, databasePassword = password), superuser, "must not be a member of the role behind")
+    }
+
+    @Test
+    fun `verify refuses an app role that cannot append to the audit log`() {
+        val superuser = PostgresTestDatabase.freshConfig()
+        PostgresTestDatabase.startedService(superuser)
+        val bare = "bare_it_" + UUID.randomUUID().toString().replace("-", "").take(12)
+        val password = UUID.randomUUID().toString()
+        asSuperuser(superuser, superuser) { it.execute("CREATE ROLE $bare LOGIN NOSUPERUSER PASSWORD '$password'") }
+
+        val exposed = ExposedDatabase.connect(getNewConnection = { DriverManager.getConnection(superuser.databaseUrl, bare, password) })
+        try {
+            val failure = assertFailsWith<IllegalStateException> { exposedTransaction(exposed) { RoleGrants.verify(this) } }
+            assertContains(failure.message.orEmpty(), "DATABASE_USER")
+            assertContains(failure.message.orEmpty(), "cannot write audit_log")
+        } finally {
+            TransactionManager.closeAndUnregister(exposed)
+        }
+    }
+
+    @Test
+    fun `single-role mode logs one warning that names the migration variable`() {
+        val logger = LoggerFactory.getLogger(Database::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        try {
+            PostgresTestDatabase.startedService(PostgresTestDatabase.freshConfig())
+        } finally {
+            logger.detachAppender(appender)
+        }
+
+        val warnings = appender.list.filter { it.level == Level.WARN }
+        assertEquals(1, warnings.size, warnings.toString())
+        assertContains(warnings.single().formattedMessage, "DATABASE_MIGRATION_USER")
+    }
+
+    private fun asSuperuser(config: BotConfig, superuser: BotConfig, block: (java.sql.Connection) -> Unit) {
+        DriverManager.getConnection(config.databaseUrl, superuser.databaseUser, superuser.databasePassword).use(block)
+    }
+
+    private fun assertRefused(config: BotConfig, superuser: BotConfig, reason: String? = null) {
         val service = Database(config)
         val failure = assertFailsWith<IllegalStateException> { runBlocking { service.start() } }
 
         val message = failure.message.orEmpty()
         assertTrue("DATABASE_USER" in message, message)
+        if (reason != null) assertContains(message, reason)
         for (secret in listOfNotNull(config.databasePassword, config.migrationPassword)) assertFalse(secret in message, "the message leaks a password")
         assertFailsWith<IllegalStateException> { runBlocking { service.transaction { exec("SELECT 1") } } }
         assertEquals("0", openConnections(config, superuser))

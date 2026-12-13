@@ -10,8 +10,6 @@ import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
  * the app role and refuses a start whose role could still alter the audit triggers. Messages name variables, never values.
  */
 internal object RoleGrants {
-    private val ROLE_NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,62}")
-
     // exposed-shift's default history and lock tables; the app role has no business with them.
     private val HISTORY_TABLES = listOf("schema_history", "schema_history_lock")
     private const val AUDIT_TABLE = "audit_log"
@@ -22,7 +20,7 @@ internal object RoleGrants {
 
     /** The statements [apply] runs, in order; separate from the execution so the text can be checked without a database. */
     fun grantStatements(schema: String, appRole: String): List<String> {
-        require(ROLE_NAME.matches(appRole)) { "${EnvConfig.DATABASE_USER} is not a plain role name" }
+        require(EnvConfig.ROLE_NAME.matches(appRole)) { "${EnvConfig.DATABASE_USER} is not a plain role name" }
         val inSchema = quote(schema)
         val role = quote(appRole)
         val audit = "$inSchema.${quote(AUDIT_TABLE)}"
@@ -44,7 +42,7 @@ internal object RoleGrants {
 
     /** Runs as the owner. Idempotent: every statement can be repeated with the same result. */
     fun apply(tx: JdbcTransaction, appRole: String) {
-        require(ROLE_NAME.matches(appRole)) { "${EnvConfig.DATABASE_USER} is not a plain role name" }
+        require(EnvConfig.ROLE_NAME.matches(appRole)) { "${EnvConfig.DATABASE_USER} is not a plain role name" }
         val exists = tx.exec("SELECT 1 FROM pg_roles WHERE rolname = ?", listOf(TextColumnType() to appRole)) { it.next() } == true
         check(exists) { "The role named by ${EnvConfig.DATABASE_USER} does not exist; create it first (see the README, Database roles)" }
         val schema = tx.currentSchema()
@@ -70,6 +68,18 @@ internal object RoleGrants {
                 "WHERE schemaname = $literal AND tablename = '$AUDIT_TABLE'",
         ) { it.next() && it.getBoolean(1) } == true
         check(!member) { "${EnvConfig.DATABASE_USER} must not be a member of the role behind ${EnvConfig.DATABASE_MIGRATION_USER}" }
+
+        // From PG 15 the public schema belongs to pg_database_owner, whose only member is the database owner, so this
+        // also refuses an app role that owns the database; a role in the owner's group is a member by inheritance.
+        val schemaOwner = tx.exec("SELECT pg_has_role(current_user, nspowner, 'MEMBER') FROM pg_namespace WHERE nspname = $literal") {
+            it.next() && it.getBoolean(1)
+        } == true
+        check(!schemaOwner) { "${EnvConfig.DATABASE_USER} must not own the schema or be a member of its owner; the owner is ${EnvConfig.DATABASE_MIGRATION_USER}" }
+
+        val databaseOwner = tx.exec("SELECT pg_has_role(current_user, datdba, 'MEMBER') FROM pg_database WHERE datname = current_database()") {
+            it.next() && it.getBoolean(1)
+        } == true
+        check(!databaseOwner) { "${EnvConfig.DATABASE_USER} must not own the database or be a member of its owner; the owner is ${EnvConfig.DATABASE_MIGRATION_USER}" }
 
         val canAppend = tx.exec("SELECT has_table_privilege(current_user, '${quote(schema).replace("'", "''")}.$AUDIT_TABLE', 'INSERT')") {
             it.next() && it.getBoolean(1)

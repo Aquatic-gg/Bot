@@ -69,28 +69,28 @@ class ProductsScreen(private val service: ProductService, private val catalog: P
             if (product == null) notFound() else respondPage(product.name) { detail(product) }
         }
         action("/products", Permission.PRODUCTS_MANAGE) {
-            val fields = read(ProductForm.CREATE_FIELDS) ?: return@action
+            val fields = read(ProductForm.CREATE_FIELDS) { createForm(it) } ?: return@action
             conclude(ProductForm.create(fields), fields, ProductForm.SLUG, { createForm(it) }) { actor, reason, input ->
                 service.create(actor, reason, input)
             }
         }
         action("/products/{slug}/edit", Permission.PRODUCTS_MANAGE) {
             val slug = pathSlug() ?: return@action notFound()
-            val fields = read(ProductForm.EDIT_FIELDS) ?: return@action
+            val fields = read(ProductForm.EDIT_FIELDS) { editForm(slug, it) } ?: return@action
             conclude(ProductForm.edit(fields), fields, ProductForm.NEW_SLUG, { editForm(slug, it) }) { actor, reason, patch ->
                 service.update(actor, reason, slug, patch)
             }
         }
         action("/products/{slug}/archive", Permission.PRODUCTS_MANAGE) {
             val slug = pathSlug() ?: return@action notFound()
-            val fields = read(ProductForm.REASON_FIELDS) ?: return@action
+            val fields = read(ProductForm.REASON_FIELDS) { archiveForm(slug, it) } ?: return@action
             conclude(ProductForm.reasonOnly(fields), fields, ProductForm.FORM, { archiveForm(slug, it) }) { actor, reason, _ ->
                 service.archive(actor, reason, slug)
             }
         }
         action("/products/{slug}/listings", Permission.PRODUCTS_MANAGE) {
             val slug = pathSlug() ?: return@action notFound()
-            val fields = read(ProductForm.LISTING_FIELDS) ?: return@action
+            val fields = read(ProductForm.LISTING_FIELDS) { listingForm(slug, it) } ?: return@action
             val marketplace = ProductForm.marketplace(fields[ProductForm.MARKETPLACE].orEmpty())
             val parsed = ProductForm.listing(marketplace ?: Marketplace.entries.first(), fields)
             val checked = if (marketplace == null) markUnknownMarketplace(parsed) else parsed
@@ -101,7 +101,7 @@ class ProductsScreen(private val service: ProductService, private val catalog: P
         action("/products/{slug}/listings/{marketplace}/remove", Permission.PRODUCTS_MANAGE) {
             val slug = pathSlug() ?: return@action notFound()
             val marketplace = call.parameters["marketplace"]?.let(ProductForm::marketplace) ?: return@action notFound()
-            val fields = read(ProductForm.REASON_FIELDS) ?: return@action
+            val fields = read(ProductForm.REASON_FIELDS) { removeForm(slug, marketplace, it) } ?: return@action
             conclude(ProductForm.reasonOnly(fields), fields, ProductForm.FORM, { removeForm(slug, marketplace, it) }) { actor, reason, _ ->
                 service.removeListing(actor, reason, slug, marketplace)
             }
@@ -114,14 +114,21 @@ class ProductsScreen(private val service: ProductService, private val catalog: P
         return ProductForm.Result.Invalid(mapOf(ProductForm.MARKETPLACE to "Choose a marketplace.") + others)
     }
 
-    private suspend fun StaffCall.read(names: Set<String>): Map<String, String>? =
+    /** A body that cannot be read answers like any other refusal, because the panel's htmx swaps only a 422. */
+    private suspend fun StaffCall.read(names: Set<String>, form: FlowContent.(FormState) -> Unit): Map<String, String>? =
         when (val parsed = FormBody.read(call, names)) {
             is FormBody.Parsed.Fields -> parsed.values
             is FormBody.Parsed.Refused -> {
-                call.respondText("Request rejected", status = HttpStatusCode.fromValue(parsed.refusal.status))
+                refuse(form, FormState(emptyMap(), mapOf(ProductForm.FORM to unreadable(parsed.refusal))))
                 null
             }
         }
+
+    private fun unreadable(refusal: FormBody.Refusal): String = when (refusal) {
+        FormBody.Refusal.TOO_LARGE -> "The form is too large."
+        FormBody.Refusal.NOT_A_FORM -> "The request was not a form."
+        FormBody.Refusal.MALFORMED -> "The form could not be read."
+    }
 
     private suspend fun StaffCall.notFound() = call.respondText("Not found", status = HttpStatusCode.NotFound)
 
@@ -142,8 +149,7 @@ class ProductsScreen(private val service: ProductService, private val catalog: P
                     call.response.header("HX-Redirect", "/panel/products/${result.value.slug}")
                     call.respondText("")
                 }
-                is ProductResult.Rejected ->
-                    if (result.error is ProductError.NotFound) notFound() else refuse(form, FormState(fields, rejection(result.error, slugField)))
+                is ProductResult.Rejected -> refuse(form, FormState(fields, rejection(result.error, slugField)))
             }
         }
     }
@@ -241,7 +247,7 @@ class ProductsScreen(private val service: ProductService, private val catalog: P
     private fun price(minor: Int): String = "${minor / 100}.${(minor % 100).toString().padStart(2, '0')}"
 
     private fun FlowContent.createForm(state: FormState) = productForm(CREATE_FORM, "/panel/products", "Create", state) {
-        text(CREATE_FORM, ProductForm.SLUG, "Slug", state, required = true, maxLength = 32)
+        text(CREATE_FORM, ProductForm.SLUG, "Slug", state, required = true, maxLength = ProductRules.MAX_SLUG)
         text(CREATE_FORM, ProductForm.NAME, "Name", state, required = true, maxLength = ProductRules.MAX_NAME)
         text(CREATE_FORM, ProductForm.VERSION_SOURCE, "Version source (https URL)", state, maxLength = ProductRules.MAX_URL)
         text(CREATE_FORM, ProductForm.SUPPORTED_VERSIONS, "Supported versions", state, maxLength = ProductRules.MAX_SUPPORTED_VERSIONS)
@@ -249,7 +255,7 @@ class ProductsScreen(private val service: ProductService, private val catalog: P
 
     private fun FlowContent.editForm(slug: String, state: FormState) = productForm(EDIT_FORM, "/panel/products/$slug/edit", "Save", state) {
         p { +"Leave a field empty to keep it." }
-        text(EDIT_FORM, ProductForm.NEW_SLUG, "New slug", state, maxLength = 32)
+        text(EDIT_FORM, ProductForm.NEW_SLUG, "New slug", state, maxLength = ProductRules.MAX_SLUG)
         text(EDIT_FORM, ProductForm.NAME, "Name", state, maxLength = ProductRules.MAX_NAME)
         text(EDIT_FORM, ProductForm.VERSION_SOURCE, "Version source (https URL)", state, maxLength = ProductRules.MAX_URL)
         clearBox(EDIT_FORM, ProductForm.CLEAR_VERSION_SOURCE, "Remove the version source", state)

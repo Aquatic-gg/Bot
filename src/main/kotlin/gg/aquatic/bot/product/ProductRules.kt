@@ -6,19 +6,20 @@ import java.net.URISyntaxException
 
 /** Validation of everything staff type about a product. Input is trimmed; the first problem found is reported. */
 object ProductRules {
+    const val MAX_SLUG = 32
     const val MAX_NAME = 100
     const val MAX_URL = 300
     const val MAX_SUPPORTED_VERSIONS = 100
     const val MAX_PRICE = 10_000
 
-    private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")
+    private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,${MAX_SLUG - 2}}[a-z0-9]")
     private val SUPPORTED_VERSIONS = Regex("[0-9][0-9.x ,+-]{0,${MAX_SUPPORTED_VERSIONS - 1}}")
     private val PRICE = Regex("[0-9]{1,5}(\\.[0-9]{1,2})?")
 
     fun slug(raw: String): Validation<String> {
         val slug = raw.trim()
         return if (SLUG.matches(slug)) Validation.Valid(slug) else {
-            Validation.Invalid("The slug must be 2 to 32 characters: lower-case letters, digits and dashes, not starting or ending with a dash.")
+            Validation.Invalid("The slug must be 2 to $MAX_SLUG characters: lower-case letters, digits and dashes, not starting or ending with a dash.")
         }
     }
 

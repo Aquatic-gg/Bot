@@ -197,20 +197,41 @@ class ProductsScreenIT {
     }
 
     @Test
-    fun `a missing CSRF token writes nothing and a bad slug or product is a 404`() = testApplication {
+    fun `a missing CSRF token writes nothing and a bad slug or product page is a 404`() = testApplication {
         val client = kit.start(this)
 
         val rejected = client.send("/panel/products", createForm("crates"), csrf = false)
         val badSlug = client.send("/panel/products/Bad_Slug/edit", mapOf("name" to "x", "reason" to "because"))
-        val missing = client.send("/panel/products/ghost/archive", mapOf("reason" to "because"))
         val page = kit.get(client, "/panel/products/ghost", sessionCookie(kit.loggedIn(roleIds = setOf(MANAGER_ROLE)).cookie))
 
         assertEquals(HttpStatusCode.Forbidden, rejected.status)
         assertEquals(HttpStatusCode.NotFound, badSlug.status)
-        assertEquals(HttpStatusCode.NotFound, missing.status)
         assertEquals(HttpStatusCode.NotFound, page.status)
         assertTrue(catalog.adminList().isEmpty())
         assertEquals(0, committed.get())
+    }
+
+    @Test
+    fun `a write to a product that is gone answers the form fragment htmx swaps`() = testApplication {
+        val client = kit.start(this)
+
+        val missing = client.send("/panel/products/ghost/archive", mapOf("reason" to "because"))
+
+        assertEquals(HttpStatusCode.UnprocessableEntity, missing.status)
+        assertContains(missing.bodyAsText(), "No such product.")
+        assertEquals(0, committed.get())
+    }
+
+    @Test
+    fun `a body that cannot be read answers the form fragment with a form error`() = testApplication {
+        val client = kit.start(this)
+
+        val tooLarge = client.send("/panel/products", createForm("crates") + ("reason" to "x".repeat(9000)))
+
+        assertEquals(HttpStatusCode.UnprocessableEntity, tooLarge.status)
+        assertContains(tooLarge.bodyAsText(), "The form is too large.")
+        assertContains(tooLarge.bodyAsText(), "role=\"alert\"")
+        assertTrue(catalog.adminList().isEmpty())
     }
 
     @Test

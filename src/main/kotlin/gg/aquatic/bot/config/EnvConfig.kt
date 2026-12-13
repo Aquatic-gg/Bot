@@ -19,8 +19,8 @@ object EnvConfig {
 
     private const val JDBC_PREFIX = "jdbc:postgresql://"
     private val CREDENTIAL_PARAMETERS = listOf("user", "password", "sslpassword")
-    private val ROLE_NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,62}")
-    private val PORTS =1..65535
+    internal val ROLE_NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,62}")
+    private val PORTS = 1..65535
     private val POOL_SIZES = 1..50
     private val SOCKET_TIMEOUTS = 1..3600
     private val RETENTION_DAYS = 30..3650
