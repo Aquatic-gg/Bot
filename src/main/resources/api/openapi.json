@@ -713,7 +713,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Internal": {
-        "description": "The catalog could not be loaded",
+        "description": "Internal error: the call failed inside the bot and was logged; retry later.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "ProductWritten": {
