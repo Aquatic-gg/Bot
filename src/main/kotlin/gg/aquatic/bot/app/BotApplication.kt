@@ -35,6 +35,7 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseSync
+import gg.aquatic.bot.lookup.LookupCommand
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.panel.Panel
@@ -307,6 +308,7 @@ class BotApplication(private val config: BotConfig) {
         }
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
+        userLookup?.let { register(LookupCommand(it)) }
         register(LicenseCommand(licenseService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
         register(PunishCommand(punishmentService, productCatalog))
         register(PardonCommand(punishmentService))
