@@ -14,6 +14,9 @@ import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.license.LicenseStore
+import gg.aquatic.bot.panel.Panel
+import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
+import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductCommand
@@ -29,6 +32,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
+import java.time.Clock
 import kotlin.concurrent.thread
 
 /**
@@ -42,7 +46,12 @@ class BotApplication(private val config: BotConfig) {
 
     // The health check and /health reach the Discord service through lambdas: it is built after them, from the registry they feed.
     private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
-    private val routes: List<HttpRoutes> = listOf(HealthRoutes(healthCheck))
+
+    // Off unless the panel environment group is set. The audit trail is the one place to plug in a persistent writer.
+    private val panel: Panel? = config.panel?.let {
+        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, LoggingPanelAuditTrail(), Clock.systemUTC())
+    }
+    private val routes: List<HttpRoutes> = listOfNotNull(HealthRoutes(healthCheck), panel?.routes)
 
     private val productCatalog = ProductCatalog(database)
 
@@ -64,16 +73,23 @@ class BotApplication(private val config: BotConfig) {
     private val jobs: List<ScheduledJob> = listOfNotNull(
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
+        panel?.sweepJob,
     )
 
-    private val services: List<Service> = listOf(
+    // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
+    private val services: List<Service> = listOfNotNull(
         database,
+        panel,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
         roleReconciler,
         JobScheduler(jobs),
     )
     private val lifecycle = Lifecycle(services)
+
+    init {
+        if (panel == null) logger.info("Panel disabled")
+    }
 
     /**
      * Blocks until SIGTERM / SIGINT (returns 0) or a failed start (returns 1). The work runs in a child job that the

@@ -1,0 +1,15 @@
+package gg.aquatic.bot.panel.audit
+
+import org.slf4j.LoggerFactory
+
+class LoggingPanelAuditTrail : PanelAuditTrail {
+    private val logger = LoggerFactory.getLogger("gg.aquatic.bot.panel.audit")
+
+    override suspend fun record(event: PanelAuditEvent) {
+        logger.info(
+            "at={} actor={} roles={} action={} outcome={} path={} detail={}",
+            event.at, event.actorId ?: "-", event.roleIds.sorted().joinToString(","), event.action.key,
+            event.outcome, event.path, event.detail,
+        )
+    }
+}

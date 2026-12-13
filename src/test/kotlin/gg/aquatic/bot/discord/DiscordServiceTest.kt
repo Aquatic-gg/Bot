@@ -1,16 +1,22 @@
 package gg.aquatic.bot.discord
 
 import gg.aquatic.bot.command.CommandRegistry
+import gg.aquatic.bot.panel.auth.MemberRoles
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.JDA
 import net.dv8tion.jda.api.entities.Guild
+import net.dv8tion.jda.api.entities.Member
+import net.dv8tion.jda.api.requests.restaction.CacheRestAction
 import net.dv8tion.jda.api.exceptions.InvalidTokenException
 import net.dv8tion.jda.api.interactions.commands.build.CommandData
 import net.dv8tion.jda.api.requests.restaction.CommandListUpdateAction
 import java.util.concurrent.CompletableFuture
+import kotlin.time.Duration.Companion.seconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -26,6 +32,30 @@ class DiscordServiceTest {
         every { client.awaitReady() } returns client
         every { client.getGuildById(guildId) } returns guild
         return client
+    }
+
+    @Test
+    fun `a role lookup that never answers is unavailable after 10 seconds`() = runTest {
+        val sync = mockk<CommandListUpdateAction>()
+        every { sync.addCommands(any<Collection<CommandData>>()) } returns sync
+        every { sync.submit() } returns CompletableFuture.completedFuture(emptyList())
+        val lookup = mockk<CacheRestAction<Member>>()
+        every { lookup.useCache(false) } returns lookup
+        every { lookup.submit() } returns CompletableFuture<Member>()
+        val guild = mockk<Guild>()
+        every { guild.updateCommands() } returns sync
+        every { guild.retrieveMemberById(77L) } returns lookup
+        val client = readyClient(guild)
+        every { client.status } returns JDA.Status.CONNECTED
+        val service = DiscordService(token, guildId, CommandRegistry()) { client }
+        service.start()
+
+        val result = async { service.memberRoles(77L) }
+        advanceTimeBy(9.seconds)
+        assertFalse(result.isCompleted)
+        advanceTimeBy(2.seconds)
+
+        assertEquals(MemberRoles.Unavailable, result.await())
     }
 
     @Test

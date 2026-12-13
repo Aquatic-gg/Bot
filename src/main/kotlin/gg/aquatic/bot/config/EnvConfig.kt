@@ -77,6 +77,8 @@ object EnvConfig {
         if (customerRaw != null && customerRoleId == null) problems += "$CUSTOMER_ROLE_ID must be a positive whole number"
         val logLevel = logLevel()
 
+        val panel = PanelEnvConfig.load(env, guildId, problems)
+
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
             discordToken = token.orEmpty(),
@@ -92,6 +94,7 @@ object EnvConfig {
             auditRetentionDays = auditRetentionDays,
             reconcileIntervalMinutes = reconcileMinutes,
             customerRoleId = customerRoleId,
+            panel = panel,
         )
     }
 
