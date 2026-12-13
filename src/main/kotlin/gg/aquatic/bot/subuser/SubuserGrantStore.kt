@@ -34,6 +34,11 @@ class SubuserGrantStore(private val clock: Clock = Clock.systemUTC()) : SubuserG
             .where { SubuserGrantTable.status eq SubuserStatus.ACTIVE.name }
             .map { SubuserGrant(it[SubuserGrantTable.licenseId], it[SubuserGrantTable.subuserDiscordId]) }
 
+    override fun of(userId: Long): List<SubuserGrant> =
+        SubuserGrantTable.selectAll()
+            .where { (SubuserGrantTable.status eq SubuserStatus.ACTIVE.name) and (SubuserGrantTable.subuserDiscordId eq userId) }
+            .map { SubuserGrant(it[SubuserGrantTable.licenseId], it[SubuserGrantTable.subuserDiscordId]) }
+
     /**
      * Ends every open grant of [licenseId], pending invitations included, one `subuser.end` entry each, and returns
      * the users who had access (were ACTIVE) so the caller can reconcile and tell them. The caller holds the license

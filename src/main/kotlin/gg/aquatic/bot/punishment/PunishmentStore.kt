@@ -60,6 +60,14 @@ class PunishmentStore(
             .mapNotNull { row -> PunishmentType.valueOf(row[PunishmentTable.type]).block(row[PunishmentTable.userDiscordId], row[PunishmentTable.productId]) }
     }
 
+    override fun of(userIds: Collection<Long>): List<AccessBlock> {
+        if (userIds.isEmpty()) return emptyList()
+        val now = clock.instant()
+        return PunishmentTable.selectAll()
+            .where { PunishmentTable.type.inList(WITHHOLDING) and active(now) and (PunishmentTable.userDiscordId inList userIds) }
+            .mapNotNull { row -> PunishmentType.valueOf(row[PunishmentTable.type]).block(row[PunishmentTable.userDiscordId], row[PunishmentTable.productId]) }
+    }
+
     /**
      * The active punishment of [type] on [userId] that covers [productId] (a global one always does), or the global one
      * when [productId] is null. The seam for a ticket system: tickets are not part of this bot yet.

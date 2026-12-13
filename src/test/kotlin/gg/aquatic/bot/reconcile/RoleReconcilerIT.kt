@@ -56,8 +56,13 @@ class RoleReconcilerIT {
         }
     }
 
-    private fun reconciler(gateway: GuildRoleGateway, grants: SubuserGrants = SubuserGrants.None, clock: Clock = Clock.systemUTC()): RoleReconciler =
-        RoleReconciler(database, store, gateway, CUSTOMER_ROLE, grants, limiter = RoleChangeLimiter(changes = 1_000), now = clock::instant)
+    private fun reconciler(
+        gateway: GuildRoleGateway,
+        grants: SubuserGrants = SubuserGrants.None,
+        clock: Clock = Clock.systemUTC(),
+        blocks: AccessBlocks = AccessBlocks.None,
+    ): RoleReconciler =
+        RoleReconciler(database, store, gateway, CUSTOMER_ROLE, grants, blocks, limiter = RoleChangeLimiter(changes = 1_000), now = clock::instant)
             .also { runBlocking { it.start() } }
 
     private suspend fun eventually(condition: () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(10) }
@@ -364,6 +369,31 @@ class RoleReconcilerIT {
 
         assertEquals(setOf(SUBUSER_ROLE), gateway.members.getValue(9L))
         assertEquals(setOf(TAGS_ROLE, CUSTOMER_ROLE), gateway.members.getValue(100L))
+    }
+
+    @Test
+    fun `reconciling one member asks the seams for that member only and the holder's block still reaches a subuser`() = runBlocking {
+        val shared = license(crates, 1L)
+        policy(crates, AccessPolicy(subuserRoleId = SUBUSER_ROLE, subuserLimit = 2))
+        val grants = object : SubuserGrants {
+            override fun all(): List<SubuserGrant> = error("a single member's reconcile must not read every grant")
+            override fun of(userId: Long): List<SubuserGrant> =
+                listOf(SubuserGrant(shared.id, 9L), SubuserGrant(shared.id, 10L)).filter { it.userId == userId }
+        }
+        val asked = mutableListOf<Collection<Long>>()
+        val blocks = object : AccessBlocks {
+            override fun all(): List<AccessBlock> = error("a single member's reconcile must not read every block")
+            override fun of(userIds: Collection<Long>): List<AccessBlock> {
+                asked += userIds
+                return listOf(AccessBlock(1L, null), AccessBlock(500L, null)).filter { it.userId in userIds }
+            }
+        }
+        val gateway = FakeGuildRoleGateway(mapOf(9L to emptySet()))
+
+        reconciler(gateway, grants, blocks = blocks).reconcile(9L)
+
+        assertEquals(setOf(1L, 9L), asked.single().toSet())
+        assertEquals(emptySet(), gateway.members.getValue(9L))
     }
 
     @Test

@@ -182,20 +182,21 @@ class RoleReconciler(
         return result
     }
 
-    /** With [userId] only that member's own and shared licenses are read; without it, all of them. */
+    /** With [userId] only that member's own and shared licenses, grants and the blocks that reach them are read; without it, all of them. */
     private suspend fun loadState(userId: Long? = null): RoleState = database.transaction {
-        val shared = grants.all()
+        val shared = if (userId == null) grants.all() else grants.of(userId)
         val relevant = if (userId == null) {
             licenses.all(this)
         } else {
-            licenses.relevantTo(this, userId, shared.filter { it.userId == userId }.map { it.licenseId })
+            licenses.relevantTo(this, userId, shared.map { it.licenseId })
         }
+        val blocked = if (userId == null) blocks.all() else blocks.of(relevant.mapTo(HashSet()) { it.holderDiscordId } + userId)
         val policy = policies.all(this)
         RoleState(
             ProductQueries.roleIds(this),
             relevant,
             shared,
-            blocks.all(),
+            blocked,
             ProductQueries.retiredRoles(this),
             policy.mapValues { it.value.grace },
             policy.mapNotNull { (productId, p) -> p.subuserRoleId?.let { productId to it } }.toMap(),
