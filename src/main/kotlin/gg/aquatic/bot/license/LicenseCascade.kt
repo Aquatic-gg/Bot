@@ -6,7 +6,6 @@ import gg.aquatic.bot.discord.DirectMessages
 import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.subuser.SubuserEndKind
 import gg.aquatic.bot.subuser.SubuserGrantStore
-import kotlinx.coroutines.CancellationException
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.slf4j.LoggerFactory
@@ -14,7 +13,7 @@ import java.time.Clock
 
 /**
  * What follows a license that stops granting for good (a staff revocation, or a marketplace revocation or refund): the
- * subuser grants behind it end, those subusers are told and reconciled, and [inactive] hears of it once. Every path that
+ * subuser grants behind it end, those subusers are told and reconciled, and [inactive] hears of it (again, when a suspension or blacklist had announced it already). Every path that
  * ends a license this way calls [end], so they cannot drift apart.
  */
 class LicenseCascade(
@@ -42,7 +41,7 @@ class LicenseCascade(
         scope.afterCommit {
             ended.forEach { trigger.enqueue(it) }
             ended.forEach { tell(before.id, it, "Your shared access to $product ended because the license behind it was revoked or refunded.") }
-            if (wasGranting) notify(before)
+            if (wasGranting) inactive.announce(before, logger)
         }
         return ended.size
     }
@@ -55,13 +54,4 @@ class LicenseCascade(
         }
     }
 
-    private suspend fun notify(license: License) {
-        try {
-            inactive.inactive(license.id, license.holderDiscordId, license.productId)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Exception) {
-            logger.error("The inactive-license listener failed for license {}", license.id, failure)
-        }
-    }
 }
