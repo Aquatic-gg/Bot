@@ -1,0 +1,195 @@
+package gg.aquatic.bot.marketplace
+
+import gg.aquatic.bot.audit.AuditScope
+import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.product.Marketplace
+import gg.aquatic.bot.punishment.PaymentRef
+import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.update
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+
+/**
+ * The stored marketplace purchases and the poll state of each marketplace. A write takes the [AuditScope] of its caller and
+ * commits with the caller's audit entry; a caller whose only change is here declares it with [AuditScope.noChange]. A
+ * payment links to one license: [insert] answers [PurchaseInsert.AlreadyClaimed] for a payment that is stored.
+ */
+class PurchaseLinks(private val database: Database) {
+    /** Stores a purchase of [productId] that gave [licenseId]; a license holds at most one purchase, so a second row for it fails. */
+    fun insert(
+        scope: AuditScope,
+        payment: PaymentRef,
+        buyerRef: String,
+        productId: Long,
+        licenseId: Long,
+        expiresAt: Instant?,
+    ): PurchaseInsert = scope.tx.run {
+        val stored = MarketplacePurchaseTable.insertIgnore {
+            it[marketplace] = payment.marketplace.name
+            it[paymentRef] = payment.reference
+            it[MarketplacePurchaseTable.buyerRef] = buyerRef
+            it[MarketplacePurchaseTable.productId] = productId
+            it[MarketplacePurchaseTable.licenseId] = licenseId
+            it[state] = PurchaseLinkStatus.ACTIVE.name
+            it[lastExpiresAt] = expiresAt?.utc()
+        }.insertedCount > 0
+        val row = checkNotNull(MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()) {
+            "License $licenseId already holds a purchase, so ${payment.marketplace} payment ${payment.reference} was not stored"
+        }
+        if (stored) PurchaseInsert.Inserted(row.toRecord()) else PurchaseInsert.AlreadyClaimed(row[MarketplacePurchaseTable.licenseId])
+    }
+
+    /** The purchase of [payment], read without locking. */
+    suspend fun find(payment: PaymentRef): PurchaseRecord? = database.transaction {
+        MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()?.toRecord()
+    }
+
+    /** The row [id] locked until the transaction ends, or null when it is gone. */
+    fun lockRow(scope: AuditScope, id: Long): PurchaseRecord? = scope.tx.run {
+        MarketplacePurchaseTable.selectAll().where { MarketplacePurchaseTable.id eq id }.forUpdate().singleOrNull()?.toRecord()
+    }
+
+    /** At most [limit] active purchases of [marketplace] with an id above [afterId], in id order, read without locking. */
+    suspend fun batchAfter(marketplace: Marketplace, afterId: Long, limit: Int): List<PurchaseRecord> = database.transaction {
+        MarketplacePurchaseTable.selectAll()
+            .where {
+                (MarketplacePurchaseTable.marketplace eq marketplace.name) and
+                    (MarketplacePurchaseTable.state eq PurchaseLinkStatus.ACTIVE.name) and
+                    (MarketplacePurchaseTable.id greater afterId)
+            }
+            .orderBy(MarketplacePurchaseTable.id, SortOrder.ASC)
+            .limit(limit)
+            .map { it.toRecord() }
+    }
+
+    /** At most [limit] refunded purchases of [marketplace] whose payment is not blacklisted yet, oldest first. */
+    suspend fun pendingBlacklist(marketplace: Marketplace, limit: Int): List<PurchaseRecord> = database.transaction {
+        MarketplacePurchaseTable.selectAll()
+            .where {
+                (MarketplacePurchaseTable.marketplace eq marketplace.name) and
+                    (MarketplacePurchaseTable.state eq PurchaseLinkStatus.REFUNDED.name) and
+                    MarketplacePurchaseTable.blacklistedAt.isNull()
+            }
+            .orderBy(MarketplacePurchaseTable.id, SortOrder.ASC)
+            .limit(limit)
+            .map { it.toRecord() }
+    }
+
+    /** True when [buyerRef] bought [productId] on [marketplace] and the purchase was not refunded; an ended temporary license still counts. */
+    suspend fun isVerifiedBuyer(marketplace: Marketplace, buyerRef: String, productId: Long): Boolean = database.transaction {
+        MarketplacePurchaseTable.selectAll()
+            .where {
+                (MarketplacePurchaseTable.marketplace eq marketplace.name) and
+                    (MarketplacePurchaseTable.buyerRef eq buyerRef) and
+                    (MarketplacePurchaseTable.productId eq productId) and
+                    (MarketplacePurchaseTable.state inList VERIFYING)
+            }
+            .limit(1)
+            .any()
+    }
+
+    /** A sighting of an active purchase: clears the misses and keeps the expiry reported. */
+    fun recordSeen(scope: AuditScope, id: Long, expiresAt: Instant?, at: Instant) {
+        scope.tx.run {
+            MarketplacePurchaseTable.update({ MarketplacePurchaseTable.id eq id }) {
+                it[misses] = 0
+                it[firstMissedAt] = null
+                it[lastSeenAt] = at.utc()
+                it[lastExpiresAt] = expiresAt?.utc()
+            }
+        }
+    }
+
+    /** A complete answer that did not list the purchase: [misses] so far, the first at [firstMissedAt]. */
+    fun recordMiss(scope: AuditScope, id: Long, misses: Int, firstMissedAt: Instant) {
+        scope.tx.run {
+            MarketplacePurchaseTable.update({ MarketplacePurchaseTable.id eq id }) {
+                it[MarketplacePurchaseTable.misses] = misses.coerceIn(0, MAX_MISSES).toShort()
+                it[MarketplacePurchaseTable.firstMissedAt] = firstMissedAt.utc()
+            }
+        }
+    }
+
+    fun setStatus(scope: AuditScope, id: Long, status: PurchaseLinkStatus) {
+        scope.tx.run {
+            MarketplacePurchaseTable.update({ MarketplacePurchaseTable.id eq id }) { it[state] = status.name }
+        }
+    }
+
+    fun markBlacklisted(scope: AuditScope, id: Long, at: Instant) {
+        scope.tx.run {
+            MarketplacePurchaseTable.update({ MarketplacePurchaseTable.id eq id }) { it[blacklistedAt] = at.utc() }
+        }
+    }
+
+    /** The poll state of [marketplace] read without locking; a marketplace never polled starts at cursor 0, unpaused. */
+    suspend fun pollState(marketplace: Marketplace): PollState = database.transaction {
+        MarketplacePollStateTable.selectAll().where { MarketplacePollStateTable.marketplace eq marketplace.name }
+            .singleOrNull()?.toPollState() ?: PollState(0L, null)
+    }
+
+    /** Creates the poll state of [marketplace] on first use and locks it until the transaction ends, so two pollers take turns. */
+    fun lockPollState(scope: AuditScope, marketplace: Marketplace): PollState = scope.tx.run {
+        MarketplacePollStateTable.insertIgnore { it[MarketplacePollStateTable.marketplace] = marketplace.name }
+        checkNotNull(
+            MarketplacePollStateTable.selectAll().where { MarketplacePollStateTable.marketplace eq marketplace.name }.forUpdate().singleOrNull(),
+        ) { "Poll state of $marketplace vanished inside its own transaction" }.toPollState()
+    }
+
+    fun setCursor(scope: AuditScope, marketplace: Marketplace, cursorId: Long) {
+        scope.tx.run {
+            MarketplacePollStateTable.update({ MarketplacePollStateTable.marketplace eq marketplace.name }) {
+                it[MarketplacePollStateTable.cursorId] = cursorId
+                it[updatedAt] = CurrentTimestampWithTimeZone
+            }
+        }
+    }
+
+    fun pauseUntil(scope: AuditScope, marketplace: Marketplace, until: Instant?) {
+        scope.tx.run {
+            MarketplacePollStateTable.update({ MarketplacePollStateTable.marketplace eq marketplace.name }) {
+                it[pausedUntil] = until?.utc()
+                it[updatedAt] = CurrentTimestampWithTimeZone
+            }
+        }
+    }
+
+    private fun ofPayment(payment: PaymentRef) =
+        (MarketplacePurchaseTable.marketplace eq payment.marketplace.name) and (MarketplacePurchaseTable.paymentRef eq payment.reference)
+
+    private fun Instant.utc(): OffsetDateTime = atOffset(ZoneOffset.UTC)
+
+    private fun ResultRow.toRecord() = PurchaseRecord(
+        id = this[MarketplacePurchaseTable.id],
+        payment = PaymentRef(Marketplace.valueOf(this[MarketplacePurchaseTable.marketplace]), this[MarketplacePurchaseTable.paymentRef]),
+        buyerRef = this[MarketplacePurchaseTable.buyerRef],
+        productId = this[MarketplacePurchaseTable.productId],
+        licenseId = this[MarketplacePurchaseTable.licenseId],
+        status = PurchaseLinkStatus.valueOf(this[MarketplacePurchaseTable.state]),
+        lastExpiresAt = this[MarketplacePurchaseTable.lastExpiresAt]?.toInstant(),
+        misses = this[MarketplacePurchaseTable.misses].toInt(),
+        firstMissedAt = this[MarketplacePurchaseTable.firstMissedAt]?.toInstant(),
+        lastSeenAt = this[MarketplacePurchaseTable.lastSeenAt]?.toInstant(),
+        blacklistedAt = this[MarketplacePurchaseTable.blacklistedAt]?.toInstant(),
+    )
+
+    private fun ResultRow.toPollState() = PollState(
+        cursorId = this[MarketplacePollStateTable.cursorId],
+        pausedUntil = this[MarketplacePollStateTable.pausedUntil]?.toInstant(),
+    )
+
+    private companion object {
+        const val MAX_MISSES = 10
+        val VERIFYING = listOf(PurchaseLinkStatus.ACTIVE.name, PurchaseLinkStatus.EXPIRED.name)
+    }
+}

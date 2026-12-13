@@ -5,6 +5,8 @@ import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.expiry.LicenseNoticeTable
 import gg.aquatic.bot.license.AccessPolicyTable
 import gg.aquatic.bot.license.LicenseTable
+import gg.aquatic.bot.marketplace.MarketplacePollStateTable
+import gg.aquatic.bot.marketplace.MarketplacePurchaseTable
 import gg.aquatic.bot.product.ProductListingTable
 import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.product.RetiredRoleTable
@@ -28,6 +30,7 @@ class SchemaDriftIT {
         SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable,
         AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
         TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable, ReleaseClaimTable,
+        MarketplacePurchaseTable, MarketplacePollStateTable,
     )
 
     @Test
