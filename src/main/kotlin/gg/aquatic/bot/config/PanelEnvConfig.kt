@@ -1,6 +1,5 @@
 package gg.aquatic.bot.config
 
-import gg.aquatic.bot.staff.Permission
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -8,23 +7,29 @@ object PanelEnvConfig {
     const val PANEL_BASE_URL = "PANEL_BASE_URL"
     const val DISCORD_CLIENT_ID = "DISCORD_CLIENT_ID"
     const val DISCORD_CLIENT_SECRET = "DISCORD_CLIENT_SECRET"
-    const val PANEL_ROLE_PERMISSIONS = "PANEL_ROLE_PERMISSIONS"
     const val PANEL_TRUST_PROXY = "PANEL_TRUST_PROXY"
 
-    private const val WILDCARD = "*"
-    private const val MAX_ROLES = 50
     private const val MAX_SECRET_LENGTH = 128
     private val LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "[::1]")
-    private val GROUP = listOf(PANEL_BASE_URL, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, PANEL_ROLE_PERMISSIONS)
+    private val GROUP = listOf(PANEL_BASE_URL, DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET)
 
-    /** Returns null when none of the panel variables is set; a partly set group adds a problem per missing name. */
-    fun load(env: Map<String, String>, guildId: Long?, problems: MutableList<String>): PanelConfig? {
+    /**
+     * Returns null when none of the panel variables is set; a partly set group adds a problem per missing name.
+     * Signing in checks the roles of [staff], so a panel without it is a problem.
+     */
+    fun load(env: Map<String, String>, staff: StaffConfig?, problems: MutableList<String>): PanelConfig? {
         fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
 
         if (GROUP.all { value(it) == null }) return null
         val missing = GROUP.filter { value(it) == null }
         if (missing.isNotEmpty()) {
             missing.forEach { problems += "$it is required when the panel is configured" }
+            return null
+        }
+        if (staff == null) {
+            // A mapping that is set but unreadable has already reported its own problem.
+            val mappingSet = listOf(StaffEnvConfig.STAFF_ROLE_PERMISSIONS, StaffEnvConfig.PANEL_ROLE_PERMISSIONS).any { value(it) != null }
+            if (!mappingSet) problems += "${StaffEnvConfig.STAFF_ROLE_PERMISSIONS} is required when the panel is configured"
             return null
         }
 
@@ -36,11 +41,10 @@ object PanelEnvConfig {
         if (secret.length > MAX_SECRET_LENGTH || secret.any { it.isWhitespace() || it.isISOControl() }) {
             problems += "$DISCORD_CLIENT_SECRET must be 1 to $MAX_SECRET_LENGTH characters without whitespace"
         }
-        val roles = rolePermissions(value(PANEL_ROLE_PERMISSIONS).orEmpty(), guildId, problems)
         val trustProxy = trustProxy(value(PANEL_TRUST_PROXY), problems)
 
         if (problems.size > before || baseUrl == null || clientId == null) return null
-        return PanelConfig(baseUrl, clientId, secret, roles, trustProxy)
+        return PanelConfig(baseUrl, clientId, secret, staff.rolePermissions, trustProxy)
     }
 
     private fun baseUrl(raw: String, problems: MutableList<String>): String? {
@@ -73,47 +77,6 @@ object PanelEnvConfig {
             scheme == "http" && host !in LOCAL_HOSTS -> "must use https unless it points to localhost"
             else -> null
         }
-    }
-
-    private fun rolePermissions(raw: String, guildId: Long?, problems: MutableList<String>): Map<Long, Set<Permission>> {
-        val entries = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
-        if (entries.isEmpty()) {
-            problems += "$PANEL_ROLE_PERMISSIONS lists no role"
-            return emptyMap()
-        }
-        if (entries.size > MAX_ROLES) {
-            problems += "$PANEL_ROLE_PERMISSIONS must not list more than $MAX_ROLES roles"
-            return emptyMap()
-        }
-        val roles = linkedMapOf<Long, Set<Permission>>()
-        entries.forEachIndexed { index, entry ->
-            fun problem(text: String) {
-                problems += "$PANEL_ROLE_PERMISSIONS entry ${index + 1} $text"
-            }
-
-            val roleRaw = entry.substringBefore(':').trim()
-            val role = roleRaw.toLongOrNull()?.takeIf { it > 0 }
-            val keys = entry.substringAfter(':', "").split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            when {
-                ':' !in entry || role == null -> problem("must start with a numeric role id followed by ':'")
-                role == guildId -> problem("must not use the guild id, that is the @everyone role")
-                role in roles -> problem("repeats a role id")
-                keys.isEmpty() -> problem("lists no permission")
-                else -> {
-                    val permissions = permissions(keys)
-                    if (permissions == null) problem("lists an unknown permission") else roles[role] = permissions
-                }
-            }
-        }
-        return roles
-    }
-
-    private fun permissions(keys: List<String>): Set<Permission>? {
-        val result = linkedSetOf<Permission>()
-        for (key in keys) {
-            if (key == WILDCARD) result += Permission.entries else result += Permission.fromKey(key) ?: return null
-        }
-        return result
     }
 
     internal fun trustProxy(raw: String?, problems: MutableList<String>): Boolean =

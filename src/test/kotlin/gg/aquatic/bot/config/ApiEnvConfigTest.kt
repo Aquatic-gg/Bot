@@ -97,11 +97,28 @@ class ApiEnvConfigTest {
     }
 
     @Test
-    fun `service keys without the panel variables stop the start naming BOT_API_KEYS`() {
+    fun `service keys without the staff mapping stop the start naming BOT_API_KEYS`() {
         val found = problems(keys)
 
         assertEquals(1, found.size)
-        assertTrue(found.single().startsWith("BOT_API_KEYS requires the panel variables"))
+        assertTrue(found.single().startsWith("BOT_API_KEYS requires STAFF_ROLE_PERMISSIONS"))
+    }
+
+    @Test
+    fun `service keys load with the staff mapping and no panel variables`() {
+        val config = EnvConfig.load(base + keys + ("STAFF_ROLE_PERMISSIONS" to "111:products.manage"))
+
+        assertNull(config.panel)
+        assertEquals(setOf("site", "next"), assertNotNull(config.api.serviceKeys).ids)
+        assertTrue(config.warnings.isEmpty())
+    }
+
+    @Test
+    fun `service keys still load with only the deprecated mapping and warn once`() {
+        val config = EnvConfig.load(base + keys + ("PANEL_ROLE_PERMISSIONS" to "111:products.manage"))
+
+        assertNotNull(config.api.serviceKeys)
+        assertEquals(1, config.warnings.size)
     }
 
     @Test

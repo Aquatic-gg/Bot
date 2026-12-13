@@ -50,11 +50,36 @@ class PanelEnvConfigTest {
 
     @Test
     fun `a partly set group names exactly the missing variables`() {
-        for (missing in panel.keys) {
+        for (missing in panel.keys - "PANEL_ROLE_PERMISSIONS") {
             val problems = problems(valid - missing)
 
             assertEquals(listOf(missing), problems.map { it.substringBefore(' ') }, missing)
         }
+    }
+
+    @Test
+    fun `a panel without the staff mapping names STAFF_ROLE_PERMISSIONS`() {
+        assertEquals(
+            listOf("STAFF_ROLE_PERMISSIONS is required when the panel is configured"),
+            problems(valid - "PANEL_ROLE_PERMISSIONS"),
+        )
+    }
+
+    @Test
+    fun `the staff mapping alone leaves the panel disabled`() {
+        val config = EnvConfig.load(base + ("STAFF_ROLE_PERMISSIONS" to "111:products.manage"))
+
+        assertNull(config.panel)
+        assertNotNull(config.staff)
+    }
+
+    @Test
+    fun `the panel takes its roles from the staff mapping`() {
+        val env = valid - "PANEL_ROLE_PERMISSIONS" + ("STAFF_ROLE_PERMISSIONS" to "111:dashboard.view")
+
+        val config = EnvConfig.load(env)
+
+        assertEquals(setOf(Permission.DASHBOARD_VIEW), assertNotNull(config.panel).rolePermissions.getValue(111))
     }
 
     @Test
