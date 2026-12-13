@@ -109,7 +109,7 @@ class PunishmentStore(
     /** Ends the active punishment [punishmentId] before its expiry. */
     suspend fun pardon(actor: Actor, reason: Reason, punishmentId: Long): PunishResult =
         audited.write(actor, reason) { scope ->
-            val punishment = lock(punishmentId)
+            val punishment = lock(scope, punishmentId)
             when {
                 punishment == null -> unchanged(scope, PunishResult.NotFound)
                 actor is Actor.Staff && actor.discordUserId == punishment.userId -> unchanged(scope, PunishResult.SelfPardon)
@@ -130,7 +130,7 @@ class PunishmentStore(
     /** Marks [punishmentId] LAPSED under its row lock; false when a pardon got there first or its expiry has not passed. */
     suspend fun lapse(punishmentId: Long): Boolean =
         audited.write(SWEEP_ACTOR, LAPSE_REASON) { scope ->
-            val punishment = lock(punishmentId)
+            val punishment = lock(scope, punishmentId)
             val now = clock.instant()
             if (punishment == null || punishment.endedAt != null || punishment.expiresAt == null || punishment.expiresAt.isAfter(now)) {
                 scope.noChange()
@@ -146,16 +146,16 @@ class PunishmentStore(
         if (request.productId != null && ProductTable.selectAll().where { ProductTable.id eq request.productId }.empty()) {
             return unchanged(scope, PunishResult.UnknownProduct)
         }
-        serialise(scope, "punishment_user:${request.userId}")
+        serialise(scope, userKey(request.userId))
         if (payment != null) serialise(scope, "punishment_payment:${payment.marketplace.name}:${payment.reference}")
         if (newPaymentOnly && payment != null && paymentKnown(payment)) return unchanged(scope, PunishResult.PaymentKnown)
         if (request.type != PunishmentType.WARN) {
             val existing = openOf(request)
             if (existing != null) {
                 if (payment == null) return unchanged(scope, PunishResult.AlreadyActive(existing))
-                blacklistPayment(payment, existing)
+                if (!blacklistPayment(payment, existing)) return unchanged(scope, PunishResult.AlreadyActive(existing))
                 scope.record(PAYMENT, target(scope, request.userId), null, Snapshot(mapOf("id" to existing.toString(), "payments" to "1")), affected = request.userId)
-                return PunishResult.AlreadyActive(existing)
+                return PunishResult.PaymentAdded(existing)
             }
         }
         val stopped = if (request.type.withholdsAccess) newlyInactive(scope, request, now) else emptyList()
@@ -229,8 +229,14 @@ class PunishmentStore(
 
     private fun target(scope: AuditScope, userId: Long) = AuditTarget(AuditTargetKind.USER, scope.subject(userId))
 
-    private fun lock(punishmentId: Long): Punishment? =
-        PunishmentTable.selectAll().where { PunishmentTable.id eq punishmentId }.forUpdate().singleOrNull()?.toPunishment()
+    /** Locks [punishmentId]'s user first, as [add] does, so a payment is never attached to a punishment that ends meanwhile. */
+    private fun lock(scope: AuditScope, punishmentId: Long): Punishment? {
+        val userId = PunishmentTable.selectAll().where { PunishmentTable.id eq punishmentId }.singleOrNull()?.get(PunishmentTable.userDiscordId) ?: return null
+        serialise(scope, userKey(userId))
+        return PunishmentTable.selectAll().where { PunishmentTable.id eq punishmentId }.forUpdate().singleOrNull()?.toPunishment()
+    }
+
+    private fun userKey(userId: Long) = "punishment_user:$userId"
 
     private fun openOf(request: PunishmentRequest): Long? {
         val product = request.productId?.let { PunishmentTable.productId eq it } ?: PunishmentTable.productId.isNull()
@@ -240,13 +246,13 @@ class PunishmentStore(
             ?.get(PunishmentTable.id)
     }
 
-    private fun blacklistPayment(payment: PaymentRef, punishmentId: Long) {
+    /** True when the row was stored, false when this payment was already blacklisted. */
+    private fun blacklistPayment(payment: PaymentRef, punishmentId: Long): Boolean =
         BlacklistedPaymentTable.insertIgnore {
             it[marketplace] = payment.marketplace.name
             it[paymentRef] = payment.reference
             it[BlacklistedPaymentTable.punishmentId] = punishmentId
-        }
-    }
+        }.insertedCount > 0
 
     /** Serialises the writers of one [key] until the transaction ends; the user lock is always taken before the payment lock. */
     private fun serialise(scope: AuditScope, key: String) {
@@ -280,7 +286,7 @@ class PunishmentStore(
     private companion object {
         val CREATE = AuditAction("punishment.create")
         val PAYMENT = AuditAction("punishment.payment")
-        val PARDON =AuditAction("punishment.pardon")
+        val PARDON = AuditAction("punishment.pardon")
         val LAPSE = AuditAction("punishment.lapse")
         val SWEEP_ACTOR = Actor.System("punishment-sweep")
         val LAPSE_REASON = checkNotNull(Reason.parse("punishment expired"))

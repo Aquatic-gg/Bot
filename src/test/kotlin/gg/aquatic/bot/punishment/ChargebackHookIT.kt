@@ -11,9 +11,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -100,7 +104,7 @@ class ChargebackHookIT {
         val reason = checkNotNull(Reason.parse("abuse"))
         val existing = assertIs<PunishResult.Created>(runBlocking { store.create(staff, reason, PunishmentRequest(holder, PunishmentType.BLACKLIST)) }).punishment.id
 
-        assertEquals(PunishResult.AlreadyActive(existing), runBlocking { hook.chargeback(payment, holder) })
+        assertEquals(PunishResult.PaymentAdded(existing), runBlocking { hook.chargeback(payment, holder) })
 
         assertEquals(1, punishments())
         assertEquals(VerificationVerdict.BlacklistedPayment, runBlocking { guard.check(holder + 5, payment) })
@@ -138,6 +142,40 @@ class ChargebackHookIT {
             assertEquals(3, results.count { it == PunishResult.PaymentKnown }, results.toString())
         }
         assertEquals(5, punishments())
+    }
+
+    @Test
+    fun `a pardon waits for the member's lock, so a chargeback never leaves a payment on an ended blacklist`() = runBlocking {
+        val staff = Actor.Staff(111L)
+        val reason = checkNotNull(Reason.parse("abuse"))
+        val existing = assertIs<PunishResult.Created>(store.create(staff, reason, PunishmentRequest(holder, PunishmentType.BLACKLIST))).punishment.id
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val chargeback = async(Dispatchers.IO) {
+            fixture.audited.write(staff, reason) { scope ->
+                scope.tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(160) to "punishment_user:$holder")) { it.next() }
+                scope.noChange()
+                locked.countDown()
+                assertTrue(release.await(10, TimeUnit.SECONDS))
+            }
+        }
+        assertTrue(locked.await(10, TimeUnit.SECONDS))
+
+        val pardon = async(Dispatchers.IO) { store.pardon(staff, reason, existing) }
+        fixture.awaitLockWait()
+        val report = async(Dispatchers.IO) { hook.chargeback(payment, holder) }
+        release.countDown()
+        chargeback.await()
+        val results = listOf(pardon.await(), report.await())
+
+        assertTrue(results.any { it is PunishResult.Pardoned }, results.toString())
+        assertEquals(0, paymentsOnEndedBlacklists(), results.toString())
+    }
+
+    private fun paymentsOnEndedBlacklists(): Int = runBlocking {
+        fixture.database.transaction {
+            (BlacklistedPaymentTable innerJoin PunishmentTable).selectAll().where { PunishmentTable.endedAt.isNotNull() }.count().toInt()
+        }
     }
 
     @Test

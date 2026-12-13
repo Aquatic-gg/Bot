@@ -9,6 +9,9 @@ sealed interface PunishResult {
     /** The same type is already active on the user for the same scope. */
     data class AlreadyActive(val punishmentId: Long) : PunishResult
 
+    /** The same blacklist was already active; the payment was stored under it. */
+    data class PaymentAdded(val punishmentId: Long) : PunishResult
+
     /** The payment is already blacklisted; nothing was written. */
     data object PaymentKnown : PunishResult
 

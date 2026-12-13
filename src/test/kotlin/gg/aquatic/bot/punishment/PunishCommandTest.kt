@@ -224,6 +224,22 @@ class PunishCommandTest {
     }
 
     @Test
+    fun `a payment added to a blacklist that was already active says so, and one that was known says only already active`() = runTest {
+        asStaffInvoking(options("BLACKLIST", "marketplace" to text("BUILTBYBIT"), "payment-ref" to text("pay_42")))
+        coEvery { store.create(any(), any(), any(), any()) } returns PunishResult.PaymentAdded(7)
+
+        command.execute(event)
+
+        assertTrue("payment was added" in sent.captured, sent.captured)
+
+        coEvery { store.create(any(), any(), any(), any()) } returns PunishResult.AlreadyActive(7)
+
+        command.execute(event)
+
+        assertTrue("already has this punishment active" in sent.captured, sent.captured)
+    }
+
+    @Test
     fun `a malformed payment, half a payment, a payment on another type and an unknown product are refused`() = runTest {
         val format = "A payment reference is 1 to 64 letters, digits, underscores or dashes."
         val both = "Give both the marketplace and the payment reference."

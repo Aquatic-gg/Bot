@@ -78,6 +78,7 @@ class PunishCommand(
         return when (val result = store.create(staff, reason, request)) {
             is PunishResult.Created -> created(result, request, event)
             is PunishResult.AlreadyActive -> "<@${user.idLong}> already has this punishment active (#${result.punishmentId})."
+            is PunishResult.PaymentAdded -> "<@${user.idLong}> is already blacklisted (#${result.punishmentId}); the payment was added to it."
             PunishResult.UnknownProduct -> "Unknown product."
             else -> "Nothing was recorded."
         }
