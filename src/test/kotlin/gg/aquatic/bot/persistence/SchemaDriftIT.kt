@@ -11,6 +11,8 @@ import gg.aquatic.bot.product.RetiredRoleTable
 import gg.aquatic.bot.punishment.BlacklistedPaymentTable
 import gg.aquatic.bot.punishment.PunishmentTable
 import gg.aquatic.bot.subuser.SubuserGrantTable
+import gg.aquatic.bot.ticket.TicketTable
+import gg.aquatic.bot.ticket.TicketTranscriptTable
 import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
 import io.github.mrlarkyy.exposedshift.testing.SchemaDrift
 import org.junit.jupiter.api.Tag
@@ -22,6 +24,7 @@ class SchemaDriftIT {
     private val allTables = listOf(
         SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable,
         AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
+        TicketTable, TicketTranscriptTable,
     )
 
     @Test

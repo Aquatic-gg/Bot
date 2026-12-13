@@ -15,6 +15,7 @@ import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.AuditRetentionJob
 import gg.aquatic.bot.config.BotConfig
+import gg.aquatic.bot.command.ButtonHandler
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.command.HealthCommand
 import gg.aquatic.bot.discord.DiscordService
@@ -60,10 +61,14 @@ import gg.aquatic.bot.subuser.SubuserGrantStore
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
+import gg.aquatic.bot.ticket.TicketCustomId
+import gg.aquatic.bot.ticket.TicketGate
+import gg.aquatic.bot.ticket.TicketModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import kotlin.concurrent.thread
@@ -152,6 +157,11 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
+    // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
+    private val tickets: TicketModule? = config.tickets?.let {
+        TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll)
+    }
+
     // A committed product write drops the cached catalog first, then tells the website.
     private val productService = ProductService(
         AuditedTransactions(database),
@@ -188,6 +198,14 @@ class BotApplication(private val config: BotConfig) {
     )
 
     private val commands: CommandRegistry = CommandRegistry().apply {
+        tickets?.let { module ->
+            register(module.command)
+            buttons.register(object : ButtonHandler {
+                override val prefix: String = TicketCustomId.PREFIX
+
+                override suspend fun handle(event: ButtonInteractionEvent, payload: String) = module.interactions.onButton(event)
+            })
+        }
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
         register(LicenseCommand(licenseService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
@@ -198,7 +216,15 @@ class BotApplication(private val config: BotConfig) {
         register(FaqCommand(faq, productCatalog::publicProducts))
         register(ProductCommand(productService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
     }
-    private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
+    private val discord: DiscordService = DiscordService(
+        config.discordToken,
+        config.guildId,
+        commands,
+        onMemberJoin = roleReconciler::enqueue,
+        onModal = { tickets?.interactions?.onModal(it) },
+        onGuildMessage = { tickets?.interactions?.onMessage(it) },
+        readMessages = tickets != null,
+    )
 
     private val jobs: List<ScheduledJob> = listOfNotNull(
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
@@ -221,7 +247,7 @@ class BotApplication(private val config: BotConfig) {
         panel?.sweepJob,
         panelAuditTrail,
         rejectionAudit,
-    )
+    ) + tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
@@ -231,6 +257,7 @@ class BotApplication(private val config: BotConfig) {
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
+        tickets,
         roleReconciler,
         JobScheduler(jobs),
     )
