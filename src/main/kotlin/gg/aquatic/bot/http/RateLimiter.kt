@@ -9,8 +9,8 @@ import kotlin.concurrent.withLock
 /** Fixed-window limit per key plus one global limit. A full key table denies unknown keys (fail closed). */
 class RateLimiter(
     private val clock: Clock,
-    private val perKeyLimit: Int = PER_KEY_LIMIT,
-    private val globalLimit: Int = GLOBAL_LIMIT,
+    private val perKeyLimit: Int,
+    private val globalLimit: Int,
     private val maxKeys: Int = MAX_KEYS,
     private val windowMillis: Long = WINDOW_MILLIS,
 ) {
@@ -63,8 +63,6 @@ class RateLimiter(
     }
 
     companion object {
-        const val PER_KEY_LIMIT = 10
-        const val GLOBAL_LIMIT = 300
         const val MAX_KEYS = 10_000
         const val WINDOW_MILLIS = 60_000L
     }

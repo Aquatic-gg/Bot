@@ -3,7 +3,7 @@ package gg.aquatic.bot.staff.audit
 import java.time.Instant
 
 /**
- * One panel event. [path] has no query string and no control characters, [detail] is a short reason code; neither
+ * One staff access event. [path] has no query string and no control characters, [detail] is a short reason code; neither
  * ever holds a token, code or secret. Build it through [of], which enforces that. [subjectId] is the Discord user id the
  * event is about when that is not the actor; it goes into the audit's affected subject, never into the free text.
  */

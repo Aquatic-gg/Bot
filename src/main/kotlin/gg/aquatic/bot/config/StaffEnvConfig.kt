@@ -4,44 +4,17 @@ import gg.aquatic.bot.staff.Permission
 
 object StaffEnvConfig {
     const val STAFF_ROLE_PERMISSIONS = "STAFF_ROLE_PERMISSIONS"
-    const val PANEL_ROLE_PERMISSIONS = "PANEL_ROLE_PERMISSIONS"
 
     private const val WILDCARD = "*"
     private const val MAX_ROLES = 50
 
-    /** True when either mapping variable is set, readable or not: an unreadable one has already reported its own problem. */
-    fun isSet(env: Map<String, String>): Boolean =
-        listOf(STAFF_ROLE_PERMISSIONS, PANEL_ROLE_PERMISSIONS).any { env[it]?.trim().orEmpty().isNotEmpty() }
+    /** True when the mapping variable is set, readable or not: an unreadable one has already reported its own problem. */
+    fun isSet(env: Map<String, String>): Boolean = env[STAFF_ROLE_PERMISSIONS]?.trim().orEmpty().isNotEmpty()
 
-    /**
-     * Returns null when neither variable is set. [PANEL_ROLE_PERMISSIONS] is the deprecated name of the same mapping:
-     * read when it is the only one set, ignored when both are.
-     */
-    fun load(
-        env: Map<String, String>,
-        guildId: Long?,
-        problems: MutableList<String>,
-        warnings: MutableList<String>,
-    ): StaffConfig? {
-        fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
-
-        val current = value(STAFF_ROLE_PERMISSIONS)
-        val deprecated = value(PANEL_ROLE_PERMISSIONS)
-        val name: String
-        val raw: String
-        when {
-            current != null -> {
-                if (deprecated != null) warnings += "$PANEL_ROLE_PERMISSIONS is ignored because $STAFF_ROLE_PERMISSIONS is set, remove it"
-                name = STAFF_ROLE_PERMISSIONS
-                raw = current
-            }
-            deprecated != null -> {
-                warnings += "$PANEL_ROLE_PERMISSIONS is deprecated, rename it to $STAFF_ROLE_PERMISSIONS"
-                name = PANEL_ROLE_PERMISSIONS
-                raw = deprecated
-            }
-            else -> return null
-        }
+    /** Returns null when the variable is not set. */
+    fun load(env: Map<String, String>, guildId: Long?, problems: MutableList<String>): StaffConfig? {
+        val raw = env[STAFF_ROLE_PERMISSIONS]?.trim().takeUnless { it.isNullOrEmpty() } ?: return null
+        val name = STAFF_ROLE_PERMISSIONS
         val before = problems.size
         val roles = rolePermissions(name, raw, guildId, problems)
         return if (problems.size > before) null else StaffConfig(roles)

@@ -26,16 +26,15 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Writes staff access events (panel and API) into the audit log. The write runs in this service's own scope and the caller waits at most
- * [wait] for it: `Database.transaction` cannot be cut short from outside, so a stuck database must not hold a login or
- * logout. An event whose write failed or is still running after [wait] goes to [fallback] (a log line) and a warning.
+ * Writes staff access events (API) into the audit log. The write runs in this service's own scope and the caller waits at most
+ * [wait] for it: `Database.transaction` cannot be cut short from outside, so a stuck database must not hold a request.
+ * An event whose write failed or is still running after [wait] goes to [fallback] (a log line) and a warning.
  * A write that is merely slow can still land afterwards, so such an event may appear in both places.
  *
- * Events that carry no staff member and every refused or failed login (also one of a signed-in non-staff Discord user,
- * who has an id but no staff role) are written at most [ANONYMOUS_LIMIT] a minute together, because anybody can cause
+ * Events that carry no staff member are written at most [ANONYMOUS_LIMIT] a minute together, because anybody can cause
  * them and each row is permanent; the rest are counted and the count is logged by the periodic [run]. Events of a staff
- * member, such as sessions and revocations, are not capped. Refused API calls (write and read) have their own limit in
- * the rejection audit and are not counted twice.
+ * member are not capped. Refused API calls (write and read) have their own limit in the rejection audit and are not
+ * counted twice.
  */
 class DatabaseStaffAuditTrail internal constructor(
     private val persist: suspend (StaffAuditEvent) -> Unit,
@@ -47,7 +46,7 @@ class DatabaseStaffAuditTrail internal constructor(
     constructor(audited: AuditedTransactions, fallback: StaffAuditTrail, wait: Duration = DEFAULT_WAIT) :
         this({ event -> write(audited, event) }, fallback, wait, Dispatchers.Default)
 
-    override val name = "panel-audit"
+    override val name = "staff-audit"
     override val interval: Duration = 30.seconds
 
     private val logger = LoggerFactory.getLogger(DatabaseStaffAuditTrail::class.java)
@@ -88,7 +87,6 @@ class DatabaseStaffAuditTrail internal constructor(
         private const val NO_TARGET = 0L
 
         private fun isCapped(event: StaffAuditEvent): Boolean = when (event.action) {
-            StaffAuditAction.LOGIN_DENIED -> true
             StaffAuditAction.API_WRITE_REJECTED, StaffAuditAction.API_READ_REJECTED -> false
             else -> event.actorId == null
         }

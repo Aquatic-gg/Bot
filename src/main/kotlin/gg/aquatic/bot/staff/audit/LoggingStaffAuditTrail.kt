@@ -3,7 +3,7 @@ package gg.aquatic.bot.staff.audit
 import org.slf4j.LoggerFactory
 
 class LoggingStaffAuditTrail : StaffAuditTrail {
-    private val logger = LoggerFactory.getLogger("gg.aquatic.bot.panel.audit")
+    private val logger = LoggerFactory.getLogger("gg.aquatic.bot.staff.audit")
 
     override suspend fun record(event: StaffAuditEvent) {
         logger.info(

@@ -34,7 +34,7 @@ class ApiEnvConfigTest {
 
     @Test
     fun `a full hook group and proxy trust load`() {
-        val api = EnvConfig.load(base + hook + ("PANEL_TRUST_PROXY" to "TRUE")).api
+        val api = EnvConfig.load(base + hook + ("API_TRUST_PROXY" to "TRUE")).api
 
         assertTrue(api.trustProxy)
         assertEquals("https://site.example/hooks/rebuild?token=q", assertNotNull(api.rebuildHook).url)
@@ -65,35 +65,25 @@ class ApiEnvConfigTest {
 
     @Test
     fun `an unreadable proxy flag is refused`() {
-        assertEquals(listOf("PANEL_TRUST_PROXY must be true or false"), problems(mapOf("PANEL_TRUST_PROXY" to "yes")))
+        assertEquals(listOf("API_TRUST_PROXY must be true or false"), problems(mapOf("API_TRUST_PROXY" to "yes")))
     }
 
     @Test
-    fun `one proxy setting serves the panel and the API, and an unreadable value is reported once`() {
-        val withPanel = EnvConfig.load(base + panel + ("PANEL_TRUST_PROXY" to "true"))
-
-        assertTrue(withPanel.api.trustProxy)
-        assertTrue(assertNotNull(withPanel.panel).trustProxy)
-        assertEquals(listOf("PANEL_TRUST_PROXY must be true or false"), problems(panel + ("PANEL_TRUST_PROXY" to "yes")))
-        assertFalse(EnvConfig.load(base + ("HTTP_TRUST_PROXY" to "true")).api.trustProxy)
+    fun `an unreadable value is reported once when both proxy names are set`() {
+        assertEquals(listOf("API_TRUST_PROXY must be true or false"), problems(staff + ("API_TRUST_PROXY" to "yes") + ("PANEL_TRUST_PROXY" to "yes")))
     }
 
-    private val panel = mapOf(
-        "PANEL_BASE_URL" to "https://panel.example",
-        "DISCORD_CLIENT_ID" to "987654321",
-        "DISCORD_CLIENT_SECRET" to "s3cr3t-value",
-        "PANEL_ROLE_PERMISSIONS" to "111:products.manage",
-    )
+    private val staff = mapOf("STAFF_ROLE_PERMISSIONS" to "111:products.manage")
     private val keySecret = "c2VjcmV0LXNlbnRpbmVsLTAxMjM0NTY3ODlhYmNkZWY"
     private val keys = mapOf("BOT_API_KEYS" to "site:$keySecret; next:${"A".repeat(43)}")
 
     @Test
-    fun `service keys load next to the panel, several at once, and the secret decodes`() {
-        val serviceKeys = assertNotNull(EnvConfig.load(base + panel + keys).api.serviceKeys)
+    fun `service keys load several at once and the secret decodes`() {
+        val serviceKeys = assertNotNull(EnvConfig.load(base + staff + keys).api.serviceKeys)
 
         assertEquals(setOf("site", "next"), serviceKeys.ids)
         assertContentEquals("secret-sentinel-0123456789abcdef".toByteArray(), serviceKeys.secret("site"))
-        assertNull(EnvConfig.load(base + panel).api.serviceKeys)
+        assertNull(EnvConfig.load(base + staff).api.serviceKeys)
     }
 
     @Test
@@ -106,29 +96,18 @@ class ApiEnvConfigTest {
 
     @Test
     fun `an unreadable staff mapping is the only problem next to service keys`() {
-        for (name in listOf("STAFF_ROLE_PERMISSIONS", "PANEL_ROLE_PERMISSIONS")) {
-            val found = problems(keys + (name to "111:unknown.key"))
+        val found = problems(keys + ("STAFF_ROLE_PERMISSIONS" to "111:unknown.key"))
 
-            assertEquals(1, found.size, name)
-            assertTrue(found.single().startsWith("$name "), name)
-        }
+        assertEquals(1, found.size)
+        assertTrue(found.single().startsWith("STAFF_ROLE_PERMISSIONS "))
     }
 
     @Test
-    fun `service keys load with the staff mapping and no panel variables`() {
-        val config = EnvConfig.load(base + keys + ("STAFF_ROLE_PERMISSIONS" to "111:products.manage"))
+    fun `service keys load with the staff mapping`() {
+        val config = EnvConfig.load(base + keys + staff)
 
-        assertNull(config.panel)
         assertEquals(setOf("site", "next"), assertNotNull(config.api.serviceKeys).ids)
         assertTrue(config.warnings.isEmpty())
-    }
-
-    @Test
-    fun `service keys still load with only the deprecated mapping and warn once`() {
-        val config = EnvConfig.load(base + keys + ("PANEL_ROLE_PERMISSIONS" to "111:products.manage"))
-
-        assertNotNull(config.api.serviceKeys)
-        assertEquals(1, config.warnings.size)
     }
 
     @Test
@@ -143,7 +122,7 @@ class ApiEnvConfigTest {
             (1..6).joinToString(";") { "k$it:$keySecret" } to "must not list more than 5 keys",
         )
         cases.forEach { (value, expected) ->
-            val found = problems(panel + ("BOT_API_KEYS" to value))
+            val found = problems(staff + ("BOT_API_KEYS" to value))
 
             assertEquals(1, found.size, value)
             assertContains(found.single(), expected)
@@ -153,7 +132,7 @@ class ApiEnvConfigTest {
 
     @Test
     fun `the printed configuration shows the key ids but never a secret`() {
-        val printed = EnvConfig.load(base + panel + keys).toString()
+        val printed = EnvConfig.load(base + staff + keys).toString()
 
         assertContains(printed, "site")
         assertFalse(keySecret in printed)

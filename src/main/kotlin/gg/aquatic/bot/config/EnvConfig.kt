@@ -95,8 +95,8 @@ object EnvConfig {
         val logLevel = logLevel()
 
         val warnings = mutableListOf<String>()
-        val staff = StaffEnvConfig.load(env, guildId, problems, warnings)
-        val panel = PanelEnvConfig.load(env, staff, problems)
+        LegacyEnvKeys.warning(env)?.let { warnings += it }
+        val staff = StaffEnvConfig.load(env, guildId, problems)
         val tickets = TicketEnvConfig.load(env, problems)
         val api = ApiEnvConfig.load(env, problems, StaffEnvConfig.isSet(env))
         val stats = StatsEnvConfig.load(env, problems)
@@ -122,7 +122,6 @@ object EnvConfig {
             reconcileIntervalMinutes = reconcileMinutes,
             customerRoleId = customerRoleId,
             staff = staff,
-            panel = panel,
             tickets = tickets,
             api = api,
             warnings = warnings,

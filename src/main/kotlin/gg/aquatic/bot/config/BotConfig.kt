@@ -17,7 +17,6 @@ data class BotConfig(
     val reconcileIntervalMinutes: Int = DEFAULT_RECONCILE_INTERVAL_MINUTES,
     val customerRoleId: Long? = null,
     val staff: StaffConfig? = null,
-    val panel: PanelConfig? = null,
     val tickets: TicketConfig? = null,
     val api: ApiConfig = ApiConfig(),
     val warnings: List<String> = emptyList(),
@@ -33,5 +32,5 @@ data class BotConfig(
 
     override fun toString(): String =
         "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, migrationUser=$migrationUser, " +
-            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, staff=${staff?.rolePermissions?.size}, panel=$panel, tickets=$tickets, api=$api, stats=$stats, showcase=$showcase, release=$release, marketplace=$marketplace, discordToken=<redacted>, databasePassword=<redacted>, migrationPassword=<redacted>)"
+            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, staff=${staff?.rolePermissions?.size}, tickets=$tickets, api=$api, stats=$stats, showcase=$showcase, release=$release, marketplace=$marketplace, discordToken=<redacted>, databasePassword=<redacted>, migrationPassword=<redacted>)"
 }
