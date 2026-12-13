@@ -32,12 +32,13 @@ class MarketplaceModule(
     punishments: PunishmentStore,
     products: suspend () -> List<Product>,
     clock: Clock = Clock.systemUTC(),
+    otherClaims: OtherClaims = OtherClaims.None,
 ) {
     private val listings = ListingRefs(products)
 
     val providers = MarketplaceProviders(listOf(BuiltByBitProvider(BuiltByBitClient(fetcher, token, config.authScheme))))
     val links = PurchaseLinks(database)
-    val linker = PurchaseLinker(audited, VerificationGuard(punishments), licenses, sync, links, clock)
+    val linker = PurchaseLinker(audited, VerificationGuard(punishments), licenses, sync, links, clock, otherClaims)
 
     val pollJob = PurchasePollJob(
         PurchasePoller(
