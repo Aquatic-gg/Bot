@@ -8,6 +8,8 @@ object ApiEnvConfig {
     const val REBUILD_HOOK_URL = "REBUILD_HOOK_URL"
     const val REBUILD_HOOK_SECRET = "REBUILD_HOOK_SECRET"
     const val BOT_API_KEYS = "BOT_API_KEYS"
+    const val API_TRUST_PROXY = "API_TRUST_PROXY"
+    internal const val LEGACY_TRUST_PROXY = "PANEL_TRUST_PROXY"
 
     const val MIN_SECRET_BYTES = 32
     private const val MAX_KEYS = 5
@@ -23,22 +25,37 @@ object ApiEnvConfig {
     fun load(env: Map<String, String>, problems: MutableList<String>, staffMappingSet: Boolean): ApiConfig {
         fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
 
-        // One setting for the panel login limit and the API limits; the panel group may already have reported an unreadable value.
-        val trustProblems = mutableListOf<String>()
-        val trustProxy = PanelEnvConfig.trustProxy(value(PanelEnvConfig.PANEL_TRUST_PROXY), trustProblems)
-        problems += trustProblems.filterNot { it in problems }
+        val trustName = if (value(API_TRUST_PROXY) != null) API_TRUST_PROXY else LEGACY_TRUST_PROXY
+        val trustProxy = trustProxy(trustName, value(trustName), problems)
         return ApiConfig(
             trustProxy,
             hook(value(REBUILD_HOOK_URL), value(REBUILD_HOOK_SECRET), problems),
-            serviceKeys(value(BOT_API_KEYS), staffMappingSet, problems),
+            serviceKeys(env, value(BOT_API_KEYS), staffMappingSet, problems),
         )
     }
 
+    private fun trustProxy(name: String, raw: String?, problems: MutableList<String>): Boolean =
+        when (raw?.lowercase()) {
+            null, "false" -> false
+            "true" -> true
+            else -> {
+                problems += "$name must be true or false"
+                false
+            }
+        }
+
     /** `id:secret;id:secret`, the secret in base64url. A problem names the entry by position, never by content. */
-    private fun serviceKeys(raw: String?, staffMappingSet: Boolean, problems: MutableList<String>): ServiceKeys? {
+    private fun serviceKeys(env: Map<String, String>, raw: String?, staffMappingSet: Boolean, problems: MutableList<String>): ServiceKeys? {
         if (raw == null) return null
         val before = problems.size
-        if (!staffMappingSet) problems += "$BOT_API_KEYS requires ${StaffEnvConfig.STAFF_ROLE_PERMISSIONS}: writers are checked against its roles"
+        if (!staffMappingSet) {
+            val hint = if (env[LegacyEnvKeys.PANEL_ROLE_PERMISSIONS].isNullOrBlank()) {
+                ""
+            } else {
+                " (${LegacyEnvKeys.PANEL_ROLE_PERMISSIONS} is no longer read, rename it to ${StaffEnvConfig.STAFF_ROLE_PERMISSIONS})"
+            }
+            problems += "$BOT_API_KEYS requires ${StaffEnvConfig.STAFF_ROLE_PERMISSIONS}: writers are checked against its roles$hint"
+        }
         val entries = raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         if (entries.isEmpty()) problems += "$BOT_API_KEYS lists no key"
         if (entries.size > MAX_KEYS) problems += "$BOT_API_KEYS must not list more than $MAX_KEYS keys"

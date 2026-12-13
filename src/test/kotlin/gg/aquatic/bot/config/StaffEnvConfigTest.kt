@@ -2,7 +2,6 @@ package gg.aquatic.bot.config
 
 import gg.aquatic.bot.staff.Permission
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -12,13 +11,12 @@ import kotlin.test.assertTrue
 class StaffEnvConfigTest {
     private val guild = 123456789L
 
-    private class Loaded(val config: StaffConfig?, val problems: List<String>, val warnings: List<String>)
+    private class Loaded(val config: StaffConfig?, val problems: List<String>)
 
     private fun load(vararg env: Pair<String, String>): Loaded {
         val problems = mutableListOf<String>()
-        val warnings = mutableListOf<String>()
-        val config = StaffEnvConfig.load(mapOf(*env), guild, problems, warnings)
-        return Loaded(config, problems, warnings)
+        val config = StaffEnvConfig.load(mapOf(*env), guild, problems)
+        return Loaded(config, problems)
     }
 
     @Test
@@ -26,48 +24,37 @@ class StaffEnvConfigTest {
         val loaded = load()
 
         assertNull(loaded.config)
-        assertTrue(loaded.problems.isEmpty() && loaded.warnings.isEmpty())
+        assertTrue(loaded.problems.isEmpty())
     }
 
     @Test
-    fun `the mapping counts as set for either name, readable or not, and not for a blank value`() {
+    fun `the mapping counts as set when readable or not, and not for a blank value or the removed old name`() {
         assertTrue(StaffEnvConfig.isSet(mapOf("STAFF_ROLE_PERMISSIONS" to "nonsense")))
-        assertTrue(StaffEnvConfig.isSet(mapOf("PANEL_ROLE_PERMISSIONS" to "111:dashboard.view")))
+        assertFalse(StaffEnvConfig.isSet(mapOf("PANEL_ROLE_PERMISSIONS" to "111:dashboard.view")))
         assertFalse(StaffEnvConfig.isSet(mapOf("STAFF_ROLE_PERMISSIONS" to "  ")))
         assertFalse(StaffEnvConfig.isSet(emptyMap()))
     }
 
     @Test
-    fun `the new variable alone loads without a warning`() {
+    fun `the variable loads its roles`() {
         val loaded = load("STAFF_ROLE_PERMISSIONS" to "111:dashboard.view,licenses.read")
 
         assertEquals(setOf(Permission.DASHBOARD_VIEW, Permission.LICENSES_READ), assertNotNull(loaded.config).rolePermissions.getValue(111))
-        assertTrue(loaded.warnings.isEmpty())
+        assertTrue(loaded.problems.isEmpty())
     }
 
     @Test
-    fun `the old variable alone is read and warns once`() {
-        val loaded = load("PANEL_ROLE_PERMISSIONS" to "111:products.manage")
+    fun `the removed old variable is not read, with or without the new one`() {
+        assertNull(load("PANEL_ROLE_PERMISSIONS" to "111:products.manage").config)
 
-        assertEquals(setOf(Permission.PRODUCTS_MANAGE), assertNotNull(loaded.config).rolePermissions.getValue(111))
-        assertEquals(1, loaded.warnings.size)
-        assertContains(loaded.warnings.single(), "PANEL_ROLE_PERMISSIONS is deprecated")
-    }
-
-    @Test
-    fun `both set means the new variable wins and one warning says the old one is ignored`() {
-        val loaded = load("STAFF_ROLE_PERMISSIONS" to "111:products.manage", "PANEL_ROLE_PERMISSIONS" to "222:dashboard.view")
-
-        val roles = assertNotNull(loaded.config).rolePermissions
+        val roles = assertNotNull(load("STAFF_ROLE_PERMISSIONS" to "111:products.manage", "PANEL_ROLE_PERMISSIONS" to "222:dashboard.view").config).rolePermissions
         assertEquals(setOf(111L), roles.keys)
-        assertEquals(1, loaded.warnings.size)
-        assertContains(loaded.warnings.single(), "ignored")
     }
 
     @Test
     fun `a problem names the variable that was read`() {
         assertTrue(load("STAFF_ROLE_PERMISSIONS" to "111:nope").problems.single().startsWith("STAFF_ROLE_PERMISSIONS entry 1"))
-        assertTrue(load("PANEL_ROLE_PERMISSIONS" to "111:nope").problems.single().startsWith("PANEL_ROLE_PERMISSIONS entry 1"))
+        assertTrue(load("PANEL_ROLE_PERMISSIONS" to "111:nope").problems.isEmpty())
     }
 
     @Test

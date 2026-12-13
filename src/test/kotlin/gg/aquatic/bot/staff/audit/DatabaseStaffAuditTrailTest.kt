@@ -23,7 +23,7 @@ import kotlin.time.Duration.Companion.seconds
 class DatabaseStaffAuditTrailTest {
     private val fallback = RecordingAuditTrail()
     private val event = StaffAuditEvent.of(
-        Instant.EPOCH, 111L, emptySet(), StaffAuditAction.LOGIN, StaffAuditOutcome.SUCCEEDED, "/panel/auth/callback",
+        Instant.EPOCH, 111L, emptySet(), StaffAuditAction.AUDIT_READ, StaffAuditOutcome.SUCCEEDED, "/api/service/audit",
     )
 
     private fun TestScope.trail(persist: suspend (StaffAuditEvent) -> Unit) =
@@ -51,7 +51,7 @@ class DatabaseStaffAuditTrailTest {
     }
 
     @Test
-    fun `events without a staff member are written 20 a minute and the rest only counted and logged`() = runTest {
+    fun `events without a staff member are written 20 a minute and the rest only counted and logged, staff events never`() = runTest {
         val logger = LoggerFactory.getLogger(DatabaseStaffAuditTrail::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().also { it.start() }
         logger.addAppender(appender)
@@ -59,45 +59,22 @@ class DatabaseStaffAuditTrailTest {
         val written = mutableListOf<StaffAuditEvent>()
         val trail = DatabaseStaffAuditTrail({ written += it }, fallback, 2.seconds, StandardTestDispatcher(testScheduler), clock)
         val stranger = StaffAuditEvent.of(
-            Instant.EPOCH, null, emptySet(), StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.DENIED, "/panel/auth/callback", "oauth_failed",
+            Instant.EPOCH, null, emptySet(), StaffAuditAction.AUDIT_READ, StaffAuditOutcome.DENIED, "/api/service/audit", "anonymous",
         )
         try {
             repeat(50) { trail.record(stranger) }
-            trail.record(event)
-            assertEquals(21, written.size)
+            repeat(3) { trail.record(event) }
+            assertEquals(23, written.size)
+            assertEquals(3, written.count { it.actorId == 111L })
             assertTrue(fallback.events.isEmpty())
 
             clock.advance(Duration.ofSeconds(61))
             trail.run()
             trail.record(stranger)
 
-            assertEquals(22, written.size)
+            assertEquals(24, written.size)
             val counts = appender.list.filter { "were not audited" in it.formattedMessage }.map { it.formattedMessage }
             assertEquals(listOf("30 staff access events anybody can cause were not audited in the last minute"), counts)
-        } finally {
-            logger.detachAppender(appender)
-            trail.stop()
-        }
-    }
-
-    @Test
-    fun `refused logins of a signed-in non-staff user are capped like anonymous ones while staff events are not`() = runTest {
-        val logger = LoggerFactory.getLogger(DatabaseStaffAuditTrail::class.java) as Logger
-        val appender = ListAppender<ILoggingEvent>().also { it.start() }
-        logger.addAppender(appender)
-        val written = mutableListOf<StaffAuditEvent>()
-        val trail = DatabaseStaffAuditTrail({ written += it }, fallback, 2.seconds, StandardTestDispatcher(testScheduler), MutableClock())
-        val denied = StaffAuditEvent.of(
-            Instant.EPOCH, 222L, emptySet(), StaffAuditAction.LOGIN_DENIED, StaffAuditOutcome.DENIED, "/panel/auth/callback", "not_member",
-        )
-        try {
-            repeat(21) { trail.record(denied) }
-            trail.record(event)
-
-            assertEquals(21, written.size)
-            assertEquals(1, written.count { it.action == StaffAuditAction.LOGIN })
-            assertEquals(20, written.count { it.action == StaffAuditAction.LOGIN_DENIED })
-            assertTrue(appender.list.any { "More than 20 staff access events anybody can cause in a minute" in it.formattedMessage })
         } finally {
             logger.detachAppender(appender)
             trail.stop()

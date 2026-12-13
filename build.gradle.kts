@@ -18,7 +18,6 @@ dependencies {
     implementation(libs.jda.ktx)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
-    implementation(libs.ktor.server.html.builder)
     implementation(libs.ktor.client.cio)
     implementation(libs.exposed.core)
     implementation(libs.exposed.jdbc)
