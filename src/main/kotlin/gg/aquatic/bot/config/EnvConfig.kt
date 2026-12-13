@@ -78,7 +78,7 @@ object EnvConfig {
         val logLevel = logLevel()
 
         val panel = PanelEnvConfig.load(env, guildId, problems)
-        val api = ApiEnvConfig.load(env, problems)
+        val api = ApiEnvConfig.load(env, problems, panelEnabled = panel != null)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
