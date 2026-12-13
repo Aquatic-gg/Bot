@@ -1,0 +1,142 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Aquatic Bot public API",
+    "version": "1",
+    "description": "Read-only product catalog of active products. No personal or license data is served."
+  },
+  "paths": {
+    "/api/v1/products": {
+      "get": {
+        "operationId": "listProducts",
+        "summary": "All active products, ordered by slug",
+        "parameters": [{ "$ref": "#/components/parameters/IfNoneMatch" }],
+        "responses": {
+          "200": {
+            "description": "The catalog",
+            "headers": {
+              "ETag": { "$ref": "#/components/headers/ETag" },
+              "Cache-Control": { "$ref": "#/components/headers/CacheControl" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductList" } } }
+          },
+          "304": { "description": "The If-None-Match tag still matches" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/products/{slug}": {
+      "get": {
+        "operationId": "getProduct",
+        "summary": "One active product; an archived or unknown slug answers the same 404",
+        "parameters": [
+          { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/IfNoneMatch" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The product",
+            "headers": {
+              "ETag": { "$ref": "#/components/headers/ETag" },
+              "Cache-Control": { "$ref": "#/components/headers/CacheControl" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Product" } } }
+          },
+          "304": { "description": "The If-None-Match tag still matches" },
+          "404": {
+            "description": "No active product with this slug",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenApi",
+        "summary": "This document",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "schema": { "type": "string" } }
+    },
+    "headers": {
+      "ETag": { "description": "Strong validator of the body", "schema": { "type": "string" } },
+      "CacheControl": { "description": "public, max-age=60, stale-if-error=86400", "schema": { "type": "string" } }
+    },
+    "responses": {
+      "RateLimited": {
+        "description": "Too many requests; Retry-After gives the seconds to wait",
+        "headers": { "Retry-After": { "schema": { "type": "string" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Internal": {
+        "description": "The catalog could not be loaded",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string", "description": "Stable error code" },
+          "field": { "type": "string", "description": "The request field the error is about" }
+        }
+      },
+      "ProductList": {
+        "type": "object",
+        "required": ["products"],
+        "properties": {
+          "products": { "type": "array", "items": { "$ref": "#/components/schemas/Product" } }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "required": ["slug", "name", "versions", "listings"],
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "versions": { "$ref": "#/components/schemas/Versions" },
+          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/Listing" } }
+        }
+      },
+      "Versions": {
+        "type": "object",
+        "required": ["supported", "source"],
+        "properties": {
+          "supported": { "type": "string", "nullable": true },
+          "source": { "type": "string", "nullable": true }
+        }
+      },
+      "Listing": {
+        "type": "object",
+        "required": ["marketplace", "url", "price"],
+        "properties": {
+          "marketplace": { "type": "string", "description": "Lower-case marketplace key, for example spigotmc" },
+          "url": { "type": "string" },
+          "price": { "$ref": "#/components/schemas/Price" }
+        }
+      },
+      "Price": {
+        "type": "object",
+        "required": ["amountMinor", "currency"],
+        "properties": {
+          "amountMinor": { "type": "integer", "format": "int64", "description": "Minor currency units, 1999 is 19.99" },
+          "currency": { "type": "string" }
+        }
+      }
+    }
+  }
+}

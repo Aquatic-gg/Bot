@@ -4,4 +4,5 @@ package gg.aquatic.bot.api
 enum class ApiEndpoint(val method: String, val path: String) {
     LIST_PRODUCTS("GET", "/api/v1/products"),
     GET_PRODUCT("GET", "/api/v1/products/{slug}"),
+    OPENAPI("GET", "/api/v1/openapi.json"),
 }

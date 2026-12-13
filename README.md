@@ -34,6 +34,12 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `PANEL_ROLE_PERMISSIONS` | with the panel | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys below |
 | `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors apart for the login rate limit |
 
+| `HTTP_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; used only to tell clients apart for the public API rate limit |
+| `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
+| `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
+
+`REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` work as a group: none set means no hook, one without the other stops the start naming the missing variable.
+
 The four panel variables work as a group: none set means no panel, a partly set group stops the start naming the missing variables.
 
 The bot requests one privileged gateway intent, `GUILD_MEMBERS` (for member joins and for finding who holds a product role). Enable **Server Members Intent** in the developer portal under Bot, Privileged Gateway Intents. Without it Discord refuses the login and the bot stops at start with an error naming the Server Members Intent. Members are not cached; the bot reads them from Discord when needed.
@@ -94,6 +100,25 @@ Security model:
 - Every login, denied login, logout, denied permission, rejected CSRF check, ended session and state-changing action goes through the `PanelAuditTrail` interface with the actor, roles, action, outcome and path, never a token. `DatabasePanelAuditTrail` writes each into the audit log (see Audit); a login or logout waits at most 2 seconds for that write, and when it fails or takes longer the event is logged as one line instead, so an audit outage never blocks staff.
 - **Two staff definitions**: slash commands (`/audit`, `/product`, `/health`) use Discord's Manage Server permission, checked by `StaffGate`; the panel uses the guild roles in `PANEL_ROLE_PERMISSIONS`. They are not the same check, so map the same people in both: a member who can run `/product` is not thereby allowed into the panel, and the other way round.
 
+## Public API
+
+Read-only, unauthenticated, no personal or license data. Only active products; an archived and an unknown slug both answer `404 {"error":"not_found"}`. Errors are `{"error":"<code>"}`. The machine-readable description is `GET /api/v1/openapi.json` (source `src/main/resources/api/openapi.json`, checked against the routes by a test).
+
+- `GET /api/v1/products`: `{"products":[P]}` ordered by slug.
+- `GET /api/v1/products/{slug}`: one `P`.
+- `P` is `{"slug","name","versions":{"supported","source"},"listings":[{"marketplace","url","price":{"amountMinor","currency"}}]}`; `versions` values may be `null`, listings are sorted by the lower-case marketplace key, prices are minor units.
+- **Caching**: strong `ETag` (SHA-256 of the body); `If-None-Match` answers `304`. `Cache-Control: public, max-age=60, stale-if-error=86400`. The bot keeps the rendered catalog for 60 seconds and drops it at once on a product write.
+- **Rate limit**: 120 requests per minute per client and 3000 in total, then `429` with `Retry-After`. Behind a reverse proxy set `HTTP_TRUST_PROXY=true`, otherwise every client counts as the proxy.
+- The shape stays compatible once released: fields are only added, never renamed or removed.
+
+### Rebuild hook
+
+With `REBUILD_HOOK_URL` and `REBUILD_HOOK_SECRET` set, the bot POSTs to the URL after a committed product write so the website can refresh.
+
+- **Request**: `POST` with `Content-Type: application/json`, body exactly `{"event":"registry.changed"}`, headers `X-Bot-Timestamp` (unix seconds) and `X-Bot-Signature` (lower-case hex HMAC-SHA256 over the text `<timestamp>\n<body>`, the key being the UTF-8 bytes of the secret).
+- **Receiver**: recompute the signature over the raw body, compare in constant time, and refuse a timestamp more than a minute from its clock. The body carries no data; refetch the API.
+- **Delivery**: a burst of writes is one POST (the bot waits 2 seconds after the first change); a change during a send triggers one more. 5 second timeout, up to 3 attempts with 1 s then 5 s backoff on a timeout, a connection failure, `429` or `5xx`; other statuses, redirects included, are not retried and redirects are not followed. A change that is still waiting at shutdown is dropped, so the website refreshes through its own cache expiry. Logs name the host and a status or exception class only, never the URL, secret or signature.
+
 ## Layout
 
 ```
@@ -107,6 +132,7 @@ src/main/kotlin/gg/aquatic/bot
   command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
+  api/               public API: read/ (catalog routes, cache, ETags), hook/ (rebuild hook), OpenApiRoutes, ApiEndpoint
   http/              HttpServer, HttpRoutes, HealthRoutes
   health/            HealthCheck and its probes
   persistence/       Database (Hikari + Exposed), Migrations
@@ -116,7 +142,7 @@ src/main/resources/db/migration   SQL migrations
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, panel, HTTP, Discord, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
+Services start in order (database, panel, rebuild hook, HTTP, Discord, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
 
 ## Extending
 

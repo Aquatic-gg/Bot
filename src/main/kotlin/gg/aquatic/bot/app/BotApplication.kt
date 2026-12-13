@@ -1,5 +1,11 @@
 package gg.aquatic.bot.app
 
+import gg.aquatic.bot.api.ApiRateGuard
+import gg.aquatic.bot.api.OpenApiRoutes
+import gg.aquatic.bot.api.hook.KtorHookTransport
+import gg.aquatic.bot.api.hook.RebuildHook
+import gg.aquatic.bot.api.read.CatalogCache
+import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditedTransactions
@@ -20,6 +26,7 @@ import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductCommand
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.RoleGuard
@@ -56,9 +63,10 @@ class BotApplication(private val config: BotConfig) {
     private val panel: Panel? = config.panel?.let {
         Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, checkNotNull(panelAuditTrail), Clock.systemUTC())
     }
-    private val routes: List<HttpRoutes> = listOfNotNull(HealthRoutes(healthCheck), panel?.routes)
 
     private val productCatalog = ProductCatalog(database)
+    private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
+    private val rebuildHook = config.api.rebuildHook?.let { RebuildHook(it, KtorHookTransport(), Clock.systemUTC()) }
 
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
     // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
@@ -69,16 +77,28 @@ class BotApplication(private val config: BotConfig) {
         config.customerRoleId,
     )
 
+    // A committed product write drops the cached catalog first, then tells the website.
+    private val productService = ProductService(
+        AuditedTransactions(database),
+        roleReconciler,
+        ProductChangeListener {
+            catalogCache.invalidate()
+            rebuildHook?.changed()
+        },
+    )
+
+    private val apiGuard = ApiRateGuard(Clock.systemUTC(), config.api.trustProxy, ApiRateGuard.READ_PER_CLIENT, ApiRateGuard.READ_TOTAL)
+    private val routes: List<HttpRoutes> = listOfNotNull(
+        HealthRoutes(healthCheck),
+        panel?.routes,
+        PublicProductRoutes(catalogCache, apiGuard),
+        OpenApiRoutes(apiGuard),
+    )
+
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
-        register(
-            ProductCommand(
-                ProductService(AuditedTransactions(database), roleReconciler),
-                productCatalog,
-                RoleGuard(setOfNotNull(config.customerRoleId)),
-            ),
-        )
+        register(ProductCommand(productService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
     }
     private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
 
@@ -93,6 +113,7 @@ class BotApplication(private val config: BotConfig) {
         database,
         panelAuditTrail,
         panel,
+        rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
         roleReconciler,
