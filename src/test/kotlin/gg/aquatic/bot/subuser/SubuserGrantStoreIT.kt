@@ -85,6 +85,21 @@ class SubuserGrantStoreIT {
     }
 
     @Test
+    fun `the per-member seam reads only that member's active grants among other members' rows`() {
+        val first = license()
+        val second = license(2L)
+        grant(first, 10L, SubuserStatus.ACTIVE)
+        grant(second, 10L, SubuserStatus.ACTIVE)
+        grant(first, 11L, SubuserStatus.ACTIVE)
+        grant(second, 12L, SubuserStatus.PENDING)
+
+        val seen = runBlocking { database.transaction { store.of(10L).toSet() to store.of(12L) } }
+
+        assertEquals(setOf(SubuserGrant(first, 10L), SubuserGrant(second, 10L)), seen.first)
+        assertEquals(emptyList(), seen.second)
+    }
+
+    @Test
     fun `endAll ends open grants at the clock time with the kind and returns only the users who had access`() {
         val shared = license()
         grant(shared, 10L, SubuserStatus.ACTIVE)

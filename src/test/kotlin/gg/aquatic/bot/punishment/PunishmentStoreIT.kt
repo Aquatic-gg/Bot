@@ -78,6 +78,20 @@ class PunishmentStoreIT {
     }
 
     @Test
+    fun `the per-member seam reads only the asked members' active withholding punishments among other members' rows`() {
+        create(PunishmentType.LICENSE_SUSPEND, user = holder)
+        create(PunishmentType.BLACKLIST, user = holder + 1)
+        create(PunishmentType.BLACKLIST, product = fixture.product(), user = holder + 2)
+        create(PunishmentType.WARN, user = holder + 3)
+
+        val seen = runBlocking { fixture.database.transaction { store.of(listOf(holder, holder + 3)) to store.of(listOf(holder + 1, holder + 2)).toSet() } }
+
+        assertEquals(listOf(AccessBlock(holder, null)), seen.first)
+        assertEquals(2, seen.second.size)
+        assertEquals(emptyList(), runBlocking { fixture.database.transaction { store.of(listOf(holder + 9)) } })
+    }
+
+    @Test
     fun `a suspension or blacklist announces each granting license once, never one that was blocked or not granting already`() {
         val crates = fixture.product("crates")
         val menus = fixture.product("menus")
