@@ -42,7 +42,7 @@ class SessionsScreen(private val store: SessionStore, private val auditor: Panel
                 call.respondText("Not found", status = HttpStatusCode.NotFound)
                 return@action
             }
-            auditor.record(PanelAuditAction.SESSION_REVOKED, PanelAuditOutcome.SUCCEEDED, call.request.path(), staff, "target=${target.userId}")
+            auditor.record(PanelAuditAction.SESSION_REVOKED, PanelAuditOutcome.SUCCEEDED, call.request.path(), staff, "session_revoked", target.userId)
             call.respondHtmlFragment { sessionsTable(store.list(), staff.handle) }
         }
     }

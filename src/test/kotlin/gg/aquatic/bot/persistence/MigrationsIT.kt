@@ -40,7 +40,7 @@ class MigrationsIT {
         val first = Migrations.migrate(database)
         val second = Migrations.migrate(database)
 
-        assertEquals(5, first.applied.size)
+        assertEquals(6, first.applied.size)
         assertTrue(second.applied.isEmpty(), "second run applied ${second.applied}")
     }
 

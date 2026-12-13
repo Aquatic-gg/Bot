@@ -116,7 +116,7 @@ object PanelEnvConfig {
         return result
     }
 
-    private fun trustProxy(raw: String?, problems: MutableList<String>): Boolean =
+    internal fun trustProxy(raw: String?, problems: MutableList<String>): Boolean =
         when (raw?.lowercase()) {
             null, "false" -> false
             "true" -> true

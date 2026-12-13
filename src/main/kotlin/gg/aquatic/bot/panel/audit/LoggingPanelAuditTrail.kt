@@ -7,9 +7,9 @@ class LoggingPanelAuditTrail : PanelAuditTrail {
 
     override suspend fun record(event: PanelAuditEvent) {
         logger.info(
-            "at={} actor={} roles={} action={} outcome={} path={} detail={}",
+            "at={} actor={} roles={} action={} outcome={} path={} detail={} subject={}",
             event.at, event.actorId ?: "-", event.roleIds.sorted().joinToString(","), event.action.key,
-            event.outcome, event.path, event.detail,
+            event.outcome, event.path, event.detail, event.subjectId ?: "-",
         )
     }
 }

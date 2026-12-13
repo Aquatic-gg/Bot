@@ -22,6 +22,7 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.jdbc.upsert
 import org.postgresql.util.PSQLException
+import org.slf4j.LoggerFactory
 
 /**
  * Every product write: it locks the product row, changes it and records who did what and why in the same transaction.
@@ -32,7 +33,10 @@ import org.postgresql.util.PSQLException
 class ProductService(
     private val audited: AuditedTransactions,
     private val roleListener: ProductRoleListener = ProductRoleListener.None,
+    private val changeListener: ProductChangeListener = ProductChangeListener.None,
 ) {
+    private val logger = LoggerFactory.getLogger(ProductService::class.java)
+
     suspend fun create(actor: Actor, reason: Reason, input: ProductInput): ProductResult<Product> =
         write(actor, reason) { scope ->
             val id = guarded(input.slug, input.discordRoleId) {
@@ -137,10 +141,18 @@ class ProductService(
 
     private suspend fun <T> write(actor: Actor, reason: Reason, block: JdbcTransaction.(AuditScope) -> T): ProductResult<T> =
         try {
-            ProductResult.Ok(audited.write(actor, reason) { scope -> scope.tx.block(scope) })
+            ProductResult.Ok(audited.write(actor, reason) { scope -> scope.tx.block(scope) }).also { announceChange() }
         } catch (refusal: Refusal) {
             ProductResult.Rejected(refusal.error)
         }
+
+    private fun announceChange() {
+        try {
+            changeListener.changed()
+        } catch (e: Exception) {
+            logger.warn("A product change listener failed after the write committed", e)
+        }
+    }
 
     private fun JdbcTransaction.lock(slug: String): ResultRow =
         ProductTable.selectAll().where { ProductTable.slug eq slug }.forUpdate().singleOrNull()

@@ -16,8 +16,9 @@ class PanelAuditor(private val trail: PanelAuditTrail, private val clock: Clock)
         actorId: Long? = null,
         roleIds: Set<Long> = emptySet(),
         detail: String = "",
+        subjectId: Long? = null,
     ) {
-        val event = PanelAuditEvent.of(clock.instant(), actorId, roleIds, action, outcome, path, detail)
+        val event = PanelAuditEvent.of(clock.instant(), actorId, roleIds, action, outcome, path, detail, subjectId)
         try {
             trail.record(event)
         } catch (failure: CancellationException) {
@@ -33,5 +34,6 @@ class PanelAuditor(private val trail: PanelAuditTrail, private val clock: Clock)
         path: String,
         staff: StaffSession,
         detail: String = "",
-    ) = record(action, outcome, path, staff.userId, staff.roleIds, detail)
+        subjectId: Long? = null,
+    ) = record(action, outcome, path, staff.userId, staff.roleIds, detail, subjectId)
 }
