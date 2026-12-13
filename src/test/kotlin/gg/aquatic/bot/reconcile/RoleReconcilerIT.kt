@@ -276,12 +276,19 @@ class RoleReconcilerIT {
         val reconciler = reconciler(gateway)
         changeRole("crates", null)
 
+        fun removals() = gateway.changes().count { it.startsWith("remove") && it.endsWith(" $CRATES_ROLE") }
+
+        // One release attempt, then the queue reconciles each of the two holders once.
         reconciler.fullPass()
-        assertEquals(1, gateway.changes().count { it.startsWith("remove") && it.endsWith(" $CRATES_ROLE") })
+        eventually { removals() >= 3 }
+        delay(200)
+        assertEquals(3, removals())
         assertEquals(setOf(CRATES_ROLE), retired())
 
         reconciler.fullPass()
-        assertEquals(2, gateway.changes().count { it.startsWith("remove") && it.endsWith(" $CRATES_ROLE") })
+        eventually { removals() >= 6 }
+        delay(200)
+        assertEquals(6, removals())
         assertEquals(setOf(CRATES_ROLE), retired())
         reconciler.stop()
     }
