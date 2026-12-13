@@ -1,5 +1,6 @@
 package gg.aquatic.bot.api.write
 
+import gg.aquatic.bot.audit.AuditBurstLimit
 import gg.aquatic.bot.panel.audit.PanelAuditAction
 import gg.aquatic.bot.panel.audit.PanelAuditEvent
 import gg.aquatic.bot.panel.audit.PanelAuditOutcome
@@ -21,9 +22,7 @@ class RejectionAudit(private val trail: PanelAuditTrail, private val clock: Cloc
     override val interval: Duration = 30.seconds
 
     private val logger = LoggerFactory.getLogger(RejectionAudit::class.java)
-    private var windowStart = Long.MIN_VALUE / 2
-    private var written = 0
-    private var dropped = 0
+    private val limit = AuditBurstLimit(clock, LIMIT, "refused write calls", logger)
 
     /** A call whose signature, timestamp or key did not check out; the sender is unknown, so the entry has no staff actor. */
     suspend fun rejected(path: String, code: String) = record(PanelAuditAction.API_WRITE_REJECTED, null, path, code)
@@ -32,7 +31,7 @@ class RejectionAudit(private val trail: PanelAuditTrail, private val clock: Cloc
     suspend fun denied(path: String, actorId: Long, code: String) = record(PanelAuditAction.API_WRITE_DENIED, actorId, path, code)
 
     private suspend fun record(action: PanelAuditAction, actorId: Long?, path: String, code: String) {
-        if (!admit()) return
+        if (!limit.admit()) return
         try {
             trail.record(PanelAuditEvent.of(clock.instant(), actorId, emptySet(), action, PanelAuditOutcome.DENIED, path, code))
         } catch (e: CancellationException) {
@@ -43,30 +42,9 @@ class RejectionAudit(private val trail: PanelAuditTrail, private val clock: Cloc
     }
 
     /** Logs the count of a window that has closed even when no further refusal arrives to close it. */
-    override suspend fun run() = closeWindowIfOver(clock.millis())
-
-    @Synchronized
-    private fun closeWindowIfOver(now: Long) {
-        if (now - windowStart < WINDOW_MILLIS) return
-        if (dropped > 0) logger.warn("{} refused write calls were not audited in the last minute", dropped)
-        windowStart = now
-        written = 0
-        dropped = 0
-    }
-
-    @Synchronized
-    private fun admit(): Boolean {
-        closeWindowIfOver(clock.millis())
-        if (written < LIMIT) {
-            written++
-            return true
-        }
-        if (dropped++ == 0) logger.warn("More than {} refused write calls in a minute; the rest are only counted", LIMIT)
-        return false
-    }
+    override suspend fun run() = limit.closeWindowIfOver()
 
     companion object {
         const val LIMIT = 20
-        private const val WINDOW_MILLIS = 60_000L
     }
 }

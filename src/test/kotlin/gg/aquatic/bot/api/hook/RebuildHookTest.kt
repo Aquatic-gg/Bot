@@ -7,6 +7,7 @@ import gg.aquatic.bot.config.RebuildHookConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -20,6 +21,7 @@ import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -169,6 +171,55 @@ class RebuildHookTest {
         assertEquals(2, transport.posts.size)
         assertEquals(2_000 + 5_000 + 1_000, currentTime.toInt())
         hook.stop()
+    }
+
+    @Test
+    fun `a send on the wire at stop gets one second to be answered`() = runTest {
+        var answered = false
+        val transport = ScriptedTransport {
+            delay(600)
+            answered = true
+            200
+        }
+        val hook = hook(transport)
+        hook.start()
+        hook.changed()
+        advanceTimeBy(2_100.milliseconds)
+        assertEquals(1, transport.posts.size)
+
+        var stoppedAt = -1L
+        val stopping = launch {
+            hook.stop()
+            stoppedAt = currentTime
+        }
+        advanceUntilIdle()
+        stopping.join()
+
+        assertTrue(answered)
+        assertEquals(2_000 + 600L, stoppedAt)
+    }
+
+    @Test
+    fun `a send that is still unanswered after the grace does not hold the stop longer than that`() = runTest {
+        val transport = ScriptedTransport {
+            delay(60_000)
+            200
+        }
+        val hook = hook(transport)
+        hook.start()
+        hook.changed()
+        advanceTimeBy(2_100.milliseconds)
+
+        var stoppedAt = -1L
+        val stopping = launch {
+            hook.stop()
+            stoppedAt = currentTime
+        }
+        advanceUntilIdle()
+        stopping.join()
+
+        assertEquals(2_100 + RebuildHook.STOP_GRACE.inWholeMilliseconds, stoppedAt)
+        assertTrue(hook.stopTimeout > RebuildHook.STOP_GRACE)
     }
 
     @Test

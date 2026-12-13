@@ -19,19 +19,20 @@ class CatalogCache(
 
     class Rendered(val list: Entry, val bySlug: Map<String, Entry>)
 
-    private class Stored(val rendered: Rendered, val loadedAt: Long)
+    private class Stored(val rendered: Rendered, val loadedAt: Long, val generation: Long)
 
     private val stored = AtomicReference<Stored?>(null)
     private val generation = AtomicLong()
 
     suspend fun get(): Rendered {
-        stored.get()?.let { if (clock.millis() - it.loadedAt < ttlMillis) return it.rendered }
+        stored.get()?.let { if (it.generation == generation.get() && clock.millis() - it.loadedAt < ttlMillis) return it.rendered }
         val startedAt = generation.get()
         val loadedAt = clock.millis()
         val rendered = render(load().filter { it.status == ProductStatus.ACTIVE })
-        val fresh = Stored(rendered, loadedAt)
+        val fresh = Stored(rendered, loadedAt, startedAt)
         stored.set(fresh)
-        // Checked after the store: an invalidation between the two is seen here and removes what was just stored.
+        // Checked after the store: an invalidation between the two removes what was just stored; until it does,
+        // readers skip the render because it carries an older generation.
         if (generation.get() != startedAt) stored.compareAndSet(fresh, null)
         return rendered
     }

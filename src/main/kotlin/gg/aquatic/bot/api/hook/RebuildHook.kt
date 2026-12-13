@@ -8,10 +8,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.time.Clock
@@ -32,7 +34,7 @@ class RebuildHook(
     private val backoff: List<Duration> = BACKOFF,
 ) : Service, ProductChangeListener {
     override val name = "rebuild-hook"
-    override val stopTimeout: Duration = 6.seconds
+    override val stopTimeout: Duration = STOP_GRACE + 1.seconds
 
     private val logger = LoggerFactory.getLogger(RebuildHook::class.java)
     private val signals = Channel<Unit>(Channel.CONFLATED)
@@ -53,10 +55,14 @@ class RebuildHook(
         }
     }
 
+    /**
+     * Cancels the waiting and the retries at once. A POST already on the wire is shielded from that and gets
+     * [STOP_GRACE] to be answered; closing the transport then ends it, so the stop never takes longer than [stopTimeout].
+     */
     override suspend fun stop() {
         signals.close()
         scope.coroutineContext[Job]?.cancel()
-        worker?.join()
+        withTimeoutOrNull(STOP_GRACE) { worker?.join() }
         transport.close()
     }
 
@@ -96,7 +102,7 @@ class RebuildHook(
             HookSignature.TIMESTAMP_HEADER to timestamp.toString(),
             HookSignature.SIGNATURE_HEADER to HookSignature.sign(config.secret, timestamp, BODY),
         )
-        val status = withTimeoutOrNull(TIMEOUT) { transport.post(config.url, headers, BODY) }
+        val status = withContext(NonCancellable) { withTimeoutOrNull(TIMEOUT) { transport.post(config.url, headers, BODY) } }
             ?: return Outcome.Failed("timeout")
         return when {
             status in 200..299 -> Outcome.Delivered(status)
@@ -115,6 +121,7 @@ class RebuildHook(
         const val BODY = """{"event":"registry.changed"}"""
         val QUIET = 2.seconds
         val TIMEOUT = 5.seconds
+        val STOP_GRACE = 1.seconds
         val BACKOFF = listOf(1.seconds, 5.seconds)
     }
 }

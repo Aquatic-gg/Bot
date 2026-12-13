@@ -134,6 +134,7 @@ class BotApplication(private val config: BotConfig) {
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
         panel?.sweepJob,
+        panelAuditTrail,
         rejectionAudit,
     )
 

@@ -1,5 +1,9 @@
 package gg.aquatic.bot.panel.audit
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import gg.aquatic.bot.testkit.MutableClock
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -7,6 +11,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,6 +48,36 @@ class DatabasePanelAuditTrailTest {
 
         assertEquals(listOf(event), fallback.events)
         trail.stop()
+    }
+
+    @Test
+    fun `events without a staff member are written 20 a minute and the rest only counted and logged`() = runTest {
+        val logger = LoggerFactory.getLogger(DatabasePanelAuditTrail::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        val clock = MutableClock()
+        val written = mutableListOf<PanelAuditEvent>()
+        val trail = DatabasePanelAuditTrail({ written += it }, fallback, 2.seconds, StandardTestDispatcher(testScheduler), clock)
+        val stranger = PanelAuditEvent.of(
+            Instant.EPOCH, null, emptySet(), PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, "/panel/auth/callback", "oauth_failed",
+        )
+        try {
+            repeat(50) { trail.record(stranger) }
+            trail.record(event)
+            assertEquals(21, written.size)
+            assertTrue(fallback.events.isEmpty())
+
+            clock.advance(Duration.ofSeconds(61))
+            trail.run()
+            trail.record(stranger)
+
+            assertEquals(22, written.size)
+            val counts = appender.list.filter { "were not audited" in it.formattedMessage }.map { it.formattedMessage }
+            assertEquals(listOf("30 panel events without a staff member were not audited in the last minute"), counts)
+        } finally {
+            logger.detachAppender(appender)
+            trail.stop()
+        }
     }
 
     @Test

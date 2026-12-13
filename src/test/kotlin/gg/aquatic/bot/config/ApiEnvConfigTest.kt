@@ -34,7 +34,7 @@ class ApiEnvConfigTest {
 
     @Test
     fun `a full hook group and proxy trust load`() {
-        val api = EnvConfig.load(base + hook + ("HTTP_TRUST_PROXY" to "TRUE")).api
+        val api = EnvConfig.load(base + hook + ("PANEL_TRUST_PROXY" to "TRUE")).api
 
         assertTrue(api.trustProxy)
         assertEquals("https://site.example/hooks/rebuild?token=q", assertNotNull(api.rebuildHook).url)
@@ -65,7 +65,17 @@ class ApiEnvConfigTest {
 
     @Test
     fun `an unreadable proxy flag is refused`() {
-        assertEquals(listOf("HTTP_TRUST_PROXY must be true or false"), problems(mapOf("HTTP_TRUST_PROXY" to "yes")))
+        assertEquals(listOf("PANEL_TRUST_PROXY must be true or false"), problems(mapOf("PANEL_TRUST_PROXY" to "yes")))
+    }
+
+    @Test
+    fun `one proxy setting serves the panel and the API, and an unreadable value is reported once`() {
+        val withPanel = EnvConfig.load(base + panel + ("PANEL_TRUST_PROXY" to "true"))
+
+        assertTrue(withPanel.api.trustProxy)
+        assertTrue(assertNotNull(withPanel.panel).trustProxy)
+        assertEquals(listOf("PANEL_TRUST_PROXY must be true or false"), problems(panel + ("PANEL_TRUST_PROXY" to "yes")))
+        assertFalse(EnvConfig.load(base + ("HTTP_TRUST_PROXY" to "true")).api.trustProxy)
     }
 
     private val panel = mapOf(

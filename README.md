@@ -32,8 +32,7 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DISCORD_CLIENT_ID` | with the panel | OAuth2 client id of the Discord application |
 | `DISCORD_CLIENT_SECRET` | with the panel | OAuth2 client secret of the Discord application |
 | `PANEL_ROLE_PERMISSIONS` | with the panel | Staff roles, `roleId:permission,permission;roleId:*`; at most 50 roles, `*` means every permission, keys below |
-| `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors apart for the login rate limit |
-| `HTTP_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; used only to tell clients apart for the public API rate limit |
+| `PANEL_TRUST_PROXY` | no | `true` when a reverse proxy puts the client address into `X-Forwarded-For` (the last entry is used), default `false`; required behind a reverse proxy; used only to tell visitors and API clients apart for the login and API rate limits (one setting for both, also without the panel) |
 | `REBUILD_HOOK_URL` | with the hook | `https://` (or `http://`) URL the bot POSTs to after a product change, without credentials in the URL |
 | `REBUILD_HOOK_SECRET` | with the hook | HMAC key of the hook signature, at least 32 bytes without whitespace; never logged |
 | `BOT_API_KEYS` | for the write API | Service keys of the signed write API, `id:secret;id:secret`: id 1 to 32 characters of `a-z`, `0-9` and `-`, secret in base64url of at least 32 bytes, at most 5 keys; needs the panel variables; never logged (see Write API) |
@@ -129,7 +128,7 @@ Read-only, unauthenticated, no personal or license data. Only active products; a
 - `GET /api/v1/products/{slug}`: one `P`.
 - `P` is `{"slug","name","versions":{"supported","source"},"listings":[{"marketplace","url","price":{"amountMinor","currency"}}]}`; `versions` values may be `null`, listings are sorted by the lower-case marketplace key, prices are minor units.
 - **Caching**: strong `ETag` (SHA-256 of the body); `If-None-Match` answers `304`. `Cache-Control: public, max-age=60, stale-if-error=86400`. The bot keeps the rendered catalog for 60 seconds and drops it at once on a product write.
-- **Rate limit**: 120 requests per minute per client and 3000 in total, then `429` with `Retry-After`. Behind a reverse proxy set `HTTP_TRUST_PROXY=true`, otherwise every client counts as the proxy.
+- **Rate limit**: 120 requests per minute per client and 3000 in total, then `429` with `Retry-After`. Behind a reverse proxy set `PANEL_TRUST_PROXY=true`, otherwise every client counts as the proxy.
 - The shape stays compatible once released: fields are only added, never renamed or removed.
 
 ### Rebuild hook
@@ -209,7 +208,7 @@ Errors are `{"error":"<code>"}` (plus `"field"` for `invalid_field`):
 | 503 | `discord_unavailable` | The actor's roles could not be read from Discord |
 | 503 | `unavailable` | The replay memory is full |
 
-The per-client limit (30 a minute) counts every call, signed or not, before any check; the total (300 a minute) counts only calls whose signature verified, so unsigned traffic can exhaust its own client's budget but never the website's. Behind a reverse proxy set `HTTP_TRUST_PROXY=true`.
+The per-client limit (30 a minute) counts every call, signed or not, before any check; the total (300 a minute) counts only calls whose signature verified, so unsigned traffic can exhaust its own client's budget but never the website's. Behind a reverse proxy set `PANEL_TRUST_PROXY=true`.
 
 Rejection audit: a call refused for its signature, key, timestamp, actor or a replay writes an `api.write_rejected` entry (no actor, the route template such as `/api/v1/admin/products/{slug}`, never the path the caller sent, and a short reason code such as `bad_signature`, `stale_timestamp`, `replay`); a correctly signed call for a member without the permission writes `api.write_denied` with that member as actor (`not_staff` or `missing_permission`). Unsigned calls cost the sender nothing, so at most 20 entries are written a minute and the rest are counted; the count is logged when the minute ends. Accepted writes are audited like `/product` changes, with the reason. Neither the secret nor the signature is ever logged or stored.
 
@@ -240,7 +239,9 @@ src/main/resources/faq            FAQ entries, one <id>.md each
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, panel, rebuild hook, HTTP, Discord, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
+Services start in order (database, panel audit trail, panel, rebuild hook, HTTP, Discord, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit and all together within a 9 second budget, inside Docker's default 10 second grace. The rebuild hook cancels waiting and retries at once and gives a POST already on the wire one second to be answered. A failing or hanging stop never blocks the rest (a service that would run past the budget is cut off, one after it is skipped with a warning), and a failed start releases what already started.
+
+Panel events without a staff member (a refused or failed login at the callback) are written to the audit log at most 20 a minute; the rest are counted and the count is logged when the minute ends.
 
 ## Extending
 

@@ -5,7 +5,6 @@ import java.net.URISyntaxException
 import java.util.Base64
 
 object ApiEnvConfig {
-    const val HTTP_TRUST_PROXY = "HTTP_TRUST_PROXY"
     const val REBUILD_HOOK_URL = "REBUILD_HOOK_URL"
     const val REBUILD_HOOK_SECRET = "REBUILD_HOOK_SECRET"
     const val BOT_API_KEYS = "BOT_API_KEYS"
@@ -23,14 +22,10 @@ object ApiEnvConfig {
     fun load(env: Map<String, String>, problems: MutableList<String>, panelEnabled: Boolean): ApiConfig {
         fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
 
-        val trustProxy = when (value(HTTP_TRUST_PROXY)?.lowercase()) {
-            null, "false" -> false
-            "true" -> true
-            else -> {
-                problems += "$HTTP_TRUST_PROXY must be true or false"
-                false
-            }
-        }
+        // One setting for the panel login limit and the API limits; the panel group may already have reported an unreadable value.
+        val trustProblems = mutableListOf<String>()
+        val trustProxy = PanelEnvConfig.trustProxy(value(PanelEnvConfig.PANEL_TRUST_PROXY), trustProblems)
+        problems += trustProblems.filterNot { it in problems }
         return ApiConfig(
             trustProxy,
             hook(value(REBUILD_HOOK_URL), value(REBUILD_HOOK_SECRET), problems),

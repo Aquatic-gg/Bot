@@ -5,9 +5,11 @@ import gg.aquatic.bot.product.ProductView
 import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -37,6 +39,32 @@ class CatalogCacheTest {
 
         assertEquals(2, loads)
         assertEquals(setOf("round2"), second.bySlug.keys)
+    }
+
+    @Test
+    fun `a render of an older generation is never served to a reader that starts after the invalidation`() {
+        repeat(300) { round ->
+            val gate = CompletableDeferred<Unit>()
+            val staleLoad = AtomicBoolean(true)
+            val cache = CatalogCache(clock) {
+                if (staleLoad.compareAndSet(true, false)) {
+                    gate.await()
+                    listOf(view("stale"))
+                } else {
+                    listOf(view("current"))
+                }
+            }
+            val writer = Thread { runBlocking { cache.get() } }.also { it.start() }
+            while (staleLoad.get()) Thread.onSpinWait()
+
+            cache.invalidate()
+            gate.complete(Unit)
+            val seen = mutableSetOf<String>()
+            repeat(200) { runBlocking { seen += cache.get().bySlug.keys } }
+            writer.join()
+
+            assertEquals(setOf("current"), seen, "round $round")
+        }
     }
 
     @Test
