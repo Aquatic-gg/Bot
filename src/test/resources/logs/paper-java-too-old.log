@@ -1,0 +1,15 @@
+[10:15:01 INFO]: Starting minecraft server version 1.21.4
+[10:15:01 INFO]: Loading properties
+[10:15:02 INFO]: This server is running Paper version 1.21.4-100-main@1a2b3c4 (2025-01-10T10:00:00Z) (Implementing API version 1.21.4-R0.1-SNAPSHOT)
+[10:15:03 INFO]: [ExampleCore] Loading server plugin ExampleCore v2.3.0
+[10:15:03 INFO]: [ExampleShop] Loading server plugin ExampleShop v1.0.1
+[10:15:03 ERROR]: Could not load 'plugins/ExampleLegacy.jar' in folder 'plugins'
+org.bukkit.plugin.InvalidPluginException: java.lang.UnsupportedClassVersionError: com/example/legacy/LegacyPlugin has been compiled by a more recent version of the Java Runtime (class file version 69.0), this version of the Java Runtime only recognizes class file versions up to 65.0
+	at org.bukkit.plugin.java.JavaPluginLoader.loadPlugin(JavaPluginLoader.java:150) ~[paper-api-1.21.4.jar:?]
+	at org.bukkit.plugin.SimplePluginManager.loadPlugin(SimplePluginManager.java:420) ~[paper-api-1.21.4.jar:?]
+Caused by: java.lang.UnsupportedClassVersionError: com/example/legacy/LegacyPlugin has been compiled by a more recent version of the Java Runtime (class file version 69.0), this version of the Java Runtime only recognizes class file versions up to 65.0
+	at java.base/java.lang.ClassLoader.defineClass1(Native Method) ~[?:?]
+	at java.base/java.lang.ClassLoader.defineClass(ClassLoader.java:1017) ~[?:?]
+	at com.example.legacy.LoaderShim.define(LoaderShim.java:42) ~[ExampleLegacy.jar:?]
+	... 6 more
+[10:15:04 INFO]: Server permissions file permissions.yml is empty, ignoring it
