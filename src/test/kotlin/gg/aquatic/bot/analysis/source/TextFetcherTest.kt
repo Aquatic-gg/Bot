@@ -7,6 +7,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondRedirect
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -50,6 +51,18 @@ class TextFetcherTest {
         for (url in refused) assertNull(fetcher.fetch(attachment(url)), url)
 
         assertTrue(requested.isEmpty(), requested.toString())
+    }
+
+    @Test
+    fun `a closed fetcher asks nobody and the client it was given stays open`() = runBlocking {
+        val given = HttpClient(engine)
+        val closing = TextFetcher(given)
+
+        closing.close()
+        runCatching { closing.fetch(attachment("https://cdn.discordapp.com/attachments/1/2/latest.log")) }
+
+        assertTrue(requested.isEmpty(), requested.toString())
+        assertTrue(given.isActive)
     }
 
     @Test

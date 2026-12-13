@@ -14,11 +14,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Reads the texts of a message off the listener and answers in its thread. At most [PARALLELISM] analyses run at once and at
- * most [MAX_PENDING] wait for their turn; a submit beyond that is dropped, so a flood of messages costs a counter and nothing else.
+ * Reads the texts of a message off the listener and answers in its thread. At most [PARALLELISM] analyses run at once and
+ * at most [MAX_PENDING] are running or waiting for their turn, [MAX_PENDING_PER_THREAD] of them for one thread, so one ticket
+ * cannot take every place; a submit beyond that is dropped, so a flood of messages costs a counter and nothing else.
  * The work runs on [dispatcher], which must be small because analyzers use the processor. [stop] cancels everything in flight
  * and nothing is posted after it. Failures are logged by thread and exception class, never with the text, and never rethrown.
  */
@@ -32,13 +34,25 @@ class AnalysisRunner(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val permits = Semaphore(PARALLELISM)
     private val pending = AtomicInteger()
+    private val pendingByThread = ConcurrentHashMap<Long, Int>()
 
     /** Analyzes [sources] and posts the answer in [threadId]; returns at once, and does nothing when stopped or too busy. */
     fun submit(threadId: Long, sources: List<TextSource>) {
         if (sources.isEmpty() || !scope.isActive) return
+        var admitted = false
+        pendingByThread.compute(threadId) { _, count ->
+            val current = count ?: 0
+            admitted = current < MAX_PENDING_PER_THREAD
+            if (admitted) current + 1 else current
+        }
+        if (!admitted) {
+            logger.debug("Dropped the analysis for thread {}: {} of its own are already running or waiting", threadId, MAX_PENDING_PER_THREAD)
+            return
+        }
         if (pending.incrementAndGet() > MAX_PENDING) {
             pending.decrementAndGet()
-            logger.debug("Dropped the analysis for thread {}: {} are already waiting", threadId, MAX_PENDING)
+            release(threadId)
+            logger.debug("Dropped the analysis for thread {}: {} are already running or waiting", threadId, MAX_PENDING)
             return
         }
         scope.launch {
@@ -46,8 +60,13 @@ class AnalysisRunner(
                 permits.withPermit { process(threadId, sources) }
             } finally {
                 pending.decrementAndGet()
+                release(threadId)
             }
         }
+    }
+
+    private fun release(threadId: Long) {
+        pendingByThread.compute(threadId) { _, count -> if (count == null || count <= 1) null else count - 1 }
     }
 
     /** Cancels every analysis, running or waiting; nothing is posted afterwards. */
@@ -85,5 +104,6 @@ class AnalysisRunner(
     companion object {
         const val PARALLELISM = 2
         const val MAX_PENDING = 16
+        const val MAX_PENDING_PER_THREAD = 2
     }
 }

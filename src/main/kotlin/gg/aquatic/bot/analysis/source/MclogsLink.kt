@@ -6,7 +6,6 @@ import java.net.URISyntaxException
 /** Recognizes a mclo.gs log link strictly, so the address that is fetched is always built from a constant and the id. */
 object MclogsLink {
     const val RAW_BASE = "https://api.mclo.gs/1/raw/"
-    const val RAW_HOST = "api.mclo.gs"
 
     private val HOSTS = setOf("mclo.gs", "www.mclo.gs")
     private val PATH = Regex("/([A-Za-z0-9]{1,32})")

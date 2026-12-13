@@ -24,9 +24,11 @@ class DeadlineCharSequenceTest {
     }
 
     @Test
-    fun `a deadline that has not passed does not interrupt`() {
-        val deadline = Deadline(Long.MAX_VALUE / 2) { 0L }
-        deadline.check()
-        assertTrue(!deadline.expired())
+    fun `a part of the text taken for matching is still guarded by the deadline`() {
+        var now = 0L
+        val expired = Deadline(0L) { now++ }
+        val part = DeadlineCharSequence("a".repeat(5000), expired).subSequence(0, 4000)
+
+        assertFailsWith<AnalysisTimeout> { for (index in 0 until part.length) part[index] }
     }
 }

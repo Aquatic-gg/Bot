@@ -21,7 +21,7 @@ import java.time.Clock
 /**
  * Every part of the ticket feature, built from its configuration so [gg.aquatic.bot.app.BotApplication] lists it once.
  * As a service it checks, once Discord is connected, that the bot may use the ticket channel; until that check passes
- * and whenever it fails, nobody can open a ticket and the reason is logged. On stop it cancels the log analyses, then releases the lookups' client.
+ * and whenever it fails, nobody can open a ticket and the reason is logged. On stop it cancels the log analyses, then closes the text fetcher's derived client and the lookups' client.
  */
 class TicketModule(
     private val config: TicketConfig,
@@ -44,8 +44,9 @@ class TicketModule(
     private val discord = JdaTicketDiscord(config.channelId, guild)
     private val store = TicketStore(database, SupportPriority(LicenseStore(database)), config.maxOpen, clock)
     private val transcripts = TranscriptStore(database)
+    private val fetcher = TextFetcher(client)
     private val analysis = AnalysisRunner(
-        fetch = TextFetcher(client)::fetch,
+        fetch = fetcher::fetch,
         analyzers = listOf(LogAnalyzer(LogRuleCatalog.fromClasspath())),
         post = { threadId, text -> discord.post(threadId, text) },
     )
@@ -69,6 +70,7 @@ class TicketModule(
 
     override suspend fun stop() {
         analysis.stop()
+        fetcher.close()
         client.close()
     }
 

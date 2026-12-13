@@ -37,7 +37,7 @@ class AnalysisRunnerTest {
     private fun text() = AnalysisInput("log.log", listOf("[10:00:00 INFO]: hello"), truncated = false)
 
     @Test
-    fun `a submit beyond sixteen waiting is dropped and posts nothing`() = runTest {
+    fun `a submit beyond sixteen running or waiting is dropped and posts nothing`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val runner = runner({ gate.await(); text() })
 
@@ -50,6 +50,23 @@ class AnalysisRunnerTest {
         assertEquals((1L..16L).toSet(), posts.map { it.first }.toSet())
         assertEquals(16, posts.size)
         assertEquals(16, fetched.size)
+    }
+
+    @Test
+    fun `one thread cannot take more than two places and another thread is still accepted`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val runner = runner({ gate.await(); text() })
+
+        for (message in 1..10) runner.submit(1L, listOf(source(message)))
+        runner.submit(2L, listOf(source(11)))
+        runCurrent()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(1L, 1L, 2L), posts.map { it.first }.sorted())
+        runner.submit(1L, listOf(source(12)))
+        advanceUntilIdle()
+        assertEquals(4, posts.size)
     }
 
     @Test

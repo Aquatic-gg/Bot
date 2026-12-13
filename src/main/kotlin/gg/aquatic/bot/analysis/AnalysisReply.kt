@@ -10,12 +10,20 @@ object AnalysisReply {
     private const val MAX_VALUE = 200
     private const val MAX_TEXT = 500
     private const val MAX_NOTE = 100
-    private const val ZERO_WIDTH_SPACE = "​"
+    private val ZERO_WIDTH_SPACE = 0x200B.toChar()
+    private const val MORE = "There is more to find in this log; ask staff to take a look."
+    private val HEADERS = listOf(
+        "I read the log and found:",
+        "I found no problem I know how to fix. What the log shows:",
+        "I read it but found no problem I know how to fix.",
+    )
+    private val MARKDOWN = Regex("[\\\\*_~|\\[\\]()]")
     private val WHITESPACE = Regex("[\\s\\p{Cntrl}]+")
 
     /**
      * The reply for [results], with [notes] about what could not be done, or null when there is nothing to say: a pasted text
-     * that showed nothing stays silent, while a file or link ([explicit]) always gets an answer.
+     * that showed nothing stays silent, while a file or link ([explicit]) always gets an answer. The findings come first and
+     * the notes, then the facts, fill the room that is left, so a long log can never push the fix out of the message.
      */
     fun text(results: List<AnalysisResult>, notes: List<String>, explicit: Boolean): String? {
         val facts = results.flatMap { it.facts }.distinct()
@@ -24,30 +32,37 @@ object AnalysisReply {
             .sortedByDescending { it.severity }
             .take(MAX_FINDINGS)
         if (facts.isEmpty() && findings.isEmpty() && !explicit) return null
-        for (count in findings.size downTo 0) {
-            val text = render(facts, findings.take(count), notes, count < findings.size)
-            if (text.length <= MAX_LENGTH) return text
+
+        var used = HEADERS.maxOf { it.length }
+        fun fits(line: String): Boolean = (used + 1 + line.length <= MAX_LENGTH).also { if (it) used += 1 + line.length }
+
+        val shown = ArrayList<String>()
+        for ((index, finding) in findings.withIndex()) {
+            val reserve = if (index < findings.lastIndex) 1 + MORE.length else 0
+            val line = findingLine(finding)
+            if (used + 1 + line.length + reserve > MAX_LENGTH) break
+            fits(line)
+            shown += line
         }
-        return render(facts, emptyList(), notes, true).take(MAX_LENGTH)
+        val more = shown.size < findings.size && fits(MORE)
+        val noteLines = notes.mapNotNull { note -> "Note: ${escape(clean(note, MAX_NOTE))}".takeIf(::fits) }
+        val factLines = facts.mapNotNull { fact -> "${clean(fact.label, MAX_NOTE)}: `${clean(fact.value, MAX_VALUE)}`".takeIf(::fits) }
+
+        val header = when {
+            shown.isNotEmpty() -> HEADERS[0]
+            factLines.isNotEmpty() -> HEADERS[1]
+            else -> HEADERS[2]
+        }
+        return (listOf(header) + shown + listOfNotNull(MORE.takeIf { more }) + factLines + noteLines).joinToString("\n")
     }
 
-    private fun render(facts: List<Fact>, findings: List<Finding>, notes: List<String>, someDropped: Boolean): String {
-        val lines = ArrayList<String>()
-        lines += when {
-            findings.isNotEmpty() -> "I read the log and found:"
-            facts.isNotEmpty() -> "I found no problem I know how to fix. What the log shows:"
-            else -> "I read it but found no problem I know how to fix."
-        }
-        for (finding in findings) {
-            val line = StringBuilder("- **${label(finding.severity)}:** ${clean(finding.explanation, MAX_TEXT)}\n  Fix: ${clean(finding.fix, MAX_TEXT)}")
-            finding.evidence?.let { line.append("\n  Seen in the log: `${clean(it, MAX_VALUE)}`") }
-            lines += line.toString()
-        }
-        if (someDropped) lines += "There is more to find in this log; ask staff to take a look."
-        for (fact in facts) lines += "${clean(fact.label, MAX_NOTE)}: `${clean(fact.value, MAX_VALUE)}`"
-        for (note in notes) lines += "Note: ${clean(note, MAX_NOTE)}"
-        return lines.joinToString("\n")
+    private fun findingLine(finding: Finding): String {
+        val line = StringBuilder("- **${label(finding.severity)}:** ${clean(finding.explanation, MAX_TEXT)}\n  Fix: ${clean(finding.fix, MAX_TEXT)}")
+        finding.evidence?.let { line.append("\n  Seen in the log: `${clean(it, MAX_VALUE)}`") }
+        return line.toString()
     }
+
+    private fun escape(text: String): String = text.replace(MARKDOWN) { "\\" + it.value }
 
     private fun label(severity: Severity): String = severity.name.lowercase().replaceFirstChar(Char::uppercase)
 

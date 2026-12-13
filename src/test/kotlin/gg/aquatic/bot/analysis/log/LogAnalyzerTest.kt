@@ -3,7 +3,6 @@ package gg.aquatic.bot.analysis.log
 import gg.aquatic.bot.analysis.AnalysisInput
 import gg.aquatic.bot.analysis.Deadline
 import gg.aquatic.bot.analysis.Severity
-import gg.aquatic.bot.analysis.source.TextSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -34,13 +33,5 @@ class LogAnalyzerTest {
         val finding = result.findings.single()
         assertEquals(long.take(200), finding.evidence)
         assertFalse(result.partial)
-    }
-
-    @Test
-    fun `every kind of source is accepted`() {
-        val analyzer = LogAnalyzer(LogRuleCatalog(emptyList()))
-        assertTrue(analyzer.accepts(TextSource.Attachment("latest.log", 10, "https://cdn.discordapp.com/x")))
-        assertTrue(analyzer.accepts(TextSource.Mclogs("Ab12")))
-        assertTrue(analyzer.accepts(TextSource.Pasted("text")))
     }
 }

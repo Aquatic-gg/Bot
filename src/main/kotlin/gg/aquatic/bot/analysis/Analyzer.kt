@@ -4,7 +4,8 @@ import gg.aquatic.bot.analysis.source.TextSource
 
 /**
  * Reads one untrusted text and reports what it found. The text is data: an analyzer never executes, evaluates
- * or follows anything in it, and it checks [Deadline] while doing work that grows with the input.
+ * or follows anything in it, and it checks [Deadline] while matching patterns, the work that can grow without bound. Reading
+ * the environment and stack traces does not check it: those steps are bounded by the line length and line count limits.
  */
 interface Analyzer {
     val name: String

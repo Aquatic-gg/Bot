@@ -24,6 +24,11 @@ class TextFetcher(client: HttpClient) {
     private val client = client.config { followRedirects = false }
     private val logger = LoggerFactory.getLogger(TextFetcher::class.java)
 
+    /** Releases the client derived from the one given; the given client and its engine stay the caller's to close. */
+    fun close() {
+        client.close()
+    }
+
     /** The text of [source] within the limits, or null when it could not be read, was refused or is binary. */
     suspend fun fetch(source: TextSource): AnalysisInput? = when (source) {
         is TextSource.Pasted -> AnalysisInput.of(source.label, source.text.toByteArray(Charsets.UTF_8))
