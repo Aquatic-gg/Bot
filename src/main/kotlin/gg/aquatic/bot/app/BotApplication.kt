@@ -27,6 +27,8 @@ import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
+import gg.aquatic.bot.ticket.TicketGate
+import gg.aquatic.bot.ticket.TicketModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -64,7 +66,13 @@ class BotApplication(private val config: BotConfig) {
         config.customerRoleId,
     )
 
+    // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
+    private val tickets: TicketModule? = config.tickets?.let {
+        TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll)
+    }
+
     private val commands: CommandRegistry = CommandRegistry().apply {
+        tickets?.let { register(it.command) }
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
         register(
@@ -75,13 +83,22 @@ class BotApplication(private val config: BotConfig) {
             ),
         )
     }
-    private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
+    private val discord: DiscordService = DiscordService(
+        config.discordToken,
+        config.guildId,
+        commands,
+        onMemberJoin = roleReconciler::enqueue,
+        onButton = { tickets?.interactions?.onButton(it) },
+        onModal = { tickets?.interactions?.onModal(it) },
+        onGuildMessage = { tickets?.interactions?.onMessage(it) },
+        readMessages = tickets != null,
+    )
 
     private val jobs: List<ScheduledJob> = listOfNotNull(
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
         panel?.sweepJob,
-    )
+    ) + tickets?.jobs.orEmpty()
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
@@ -89,6 +106,7 @@ class BotApplication(private val config: BotConfig) {
         panel,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
+        tickets,
         roleReconciler,
         JobScheduler(jobs),
     )
