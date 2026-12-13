@@ -18,6 +18,9 @@ class AuditScope internal constructor(
     internal var recorded = 0
         private set
 
+    internal var declaredNoChange = false
+        private set
+
     private var staffSubject: Long? = null
 
     private val commitHooks = mutableListOf<suspend () -> Unit>()
@@ -25,6 +28,11 @@ class AuditScope internal constructor(
     /** Runs [action] once the transaction has committed; a rolled-back write never runs it. */
     fun afterCommit(action: suspend () -> Unit) {
         commitHooks += action
+    }
+
+    /** A write that found nothing to change says so, so that recording no entry is not mistaken for a caller's bug. */
+    fun noChange() {
+        declaredNoChange = true
     }
 
     internal fun commitActions(): List<suspend () -> Unit> = commitHooks.toList()

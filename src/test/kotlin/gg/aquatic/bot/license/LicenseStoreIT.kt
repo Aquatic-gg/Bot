@@ -1,7 +1,6 @@
 package gg.aquatic.bot.license
 
 import gg.aquatic.bot.audit.Actor
-import gg.aquatic.bot.audit.AuditAction
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
@@ -23,7 +22,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Tag("integration")
@@ -77,11 +75,11 @@ class LicenseStoreIT {
 
         audited.write(staff, reason) { store.setStatus(it, created.id, LicenseStatus.REVOKED) }
         audited.write(staff, reason) { store.setStaffSuspended(it, created.id, true) }
-        val updated = audited.write(staff, reason) { store.setExpiry(it, created.id, expiry) }
+        val updated = assertIs<LicenseChange.Changed>(audited.write(staff, reason) { store.setExpiry(it, created.id, expiry) }).license
 
-        assertEquals(LicenseStatus.REVOKED, updated?.status)
-        assertEquals(true, updated?.staffSuspended)
-        assertEquals(expiry, updated?.expiresAt)
+        assertEquals(LicenseStatus.REVOKED, updated.status)
+        assertEquals(true, updated.staffSuspended)
+        assertEquals(expiry, updated.expiresAt)
         assertEquals(listOf(holder, holder, holder, holder), triggered)
         val entries = history(created.id)
         assertEquals(listOf("license.create", "license.set_status", "license.set_staff_suspended", "license.set_expiry"), entries.map { it.action.value })
@@ -107,21 +105,33 @@ class LicenseStoreIT {
     }
 
     @Test
-    fun `a change to the value it already has records nothing, a missing license answers null`() = runBlocking {
+    fun `every writer answers unchanged for the value it already has and the write neither fails nor records`() = runBlocking {
         val productId = product()
         val created = audited.write(staff, reason) { store.create(it, productId, holder, LicenseSource.MANUAL) }
         triggered.clear()
 
-        val (same, missing) = audited.write(staff, reason) { scope ->
-            val same = store.setStatus(scope, created.id, LicenseStatus.ACTIVE)
-            val missing = store.setStatus(scope, 999L, LicenseStatus.REVOKED)
-            scope.record(AuditAction("license.noop"), AuditTarget(AuditTargetKind.LICENSE, created.id))
-            same to missing
+        val status = audited.write(staff, reason) { store.setStatus(it, created.id, LicenseStatus.ACTIVE) }
+        val suspended = audited.write(staff, reason) { store.setStaffSuspended(it, created.id, false) }
+        val expiry = audited.write(staff, reason) { store.setExpiry(it, created.id, null) }
+
+        assertEquals(LicenseChange.Unchanged(created), status)
+        assertEquals(LicenseChange.Unchanged(created), suspended)
+        assertEquals(LicenseChange.Unchanged(created), expiry)
+        assertEquals(listOf("license.create"), history(created.id).map { it.action.value })
+        assertEquals(emptyList(), triggered)
+    }
+
+    @Test
+    fun `every writer answers missing for an unknown license and the write neither fails nor records`() = runBlocking {
+        val results = audited.write(staff, reason) { scope ->
+            listOf(
+                store.setStatus(scope, 999L, LicenseStatus.REVOKED),
+                store.setStaffSuspended(scope, 999L, true),
+                store.setExpiry(scope, 999L, Instant.parse("2031-01-01T00:00:00Z")),
+            )
         }
 
-        assertEquals(created, same)
-        assertNull(missing)
-        assertEquals(listOf("license.create", "license.noop"), history(created.id).map { it.action.value })
+        assertEquals(listOf(LicenseChange.Missing, LicenseChange.Missing, LicenseChange.Missing), results)
         assertEquals(emptyList(), triggered)
     }
 

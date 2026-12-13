@@ -25,7 +25,8 @@ import java.time.ZoneOffset
 
 /**
  * Licenses and every change to them. A write takes the [AuditScope] of its caller, so it commits with its audit entry,
- * and asks [trigger] to reconcile the holder only after that commit. A write that changes nothing records nothing.
+ * and asks [trigger] to reconcile the holder only after that commit. A write that changes nothing records nothing and
+ * answers [LicenseChange.Unchanged] or [LicenseChange.Missing] instead of failing the transaction.
  */
 class LicenseStore(
     private val database: Database,
@@ -66,19 +67,18 @@ class LicenseStore(
         created
     }
 
-    /** Null when the license does not exist. */
-    fun setStatus(scope: AuditScope, id: Long, status: LicenseStatus): License? =
+    fun setStatus(scope: AuditScope, id: Long, status: LicenseStatus): LicenseChange =
         change(scope, id, SET_STATUS, "status", { it.status.name }, status.name) {
             it[LicenseTable.status] = status.name
         }
 
-    fun setStaffSuspended(scope: AuditScope, id: Long, suspended: Boolean): License? =
+    fun setStaffSuspended(scope: AuditScope, id: Long, suspended: Boolean): LicenseChange =
         change(scope, id, SET_STAFF_SUSPENDED, "staff_suspended", { it.staffSuspended.toString() }, suspended.toString()) {
             it[LicenseTable.staffSuspended] = suspended
         }
 
     /** A null [expiresAt] means the license does not expire. */
-    fun setExpiry(scope: AuditScope, id: Long, expiresAt: Instant?): License? =
+    fun setExpiry(scope: AuditScope, id: Long, expiresAt: Instant?): LicenseChange =
         change(scope, id, SET_EXPIRY, "expires_at", { it.expiresAt?.toString() }, expiresAt?.toString()) {
             it[LicenseTable.expiresAt] = expiresAt?.atOffset(ZoneOffset.UTC)
         }
@@ -120,18 +120,25 @@ class LicenseStore(
         current: (License) -> String?,
         next: String?,
         set: (UpdateStatement) -> Unit,
-    ): License? = scope.tx.run {
-        val row = LicenseTable.selectAll().where { LicenseTable.id eq id }.forUpdate().singleOrNull() ?: return@run null
+    ): LicenseChange = scope.tx.run {
+        val row = LicenseTable.selectAll().where { LicenseTable.id eq id }.forUpdate().singleOrNull()
+        if (row == null) {
+            scope.noChange()
+            return@run LicenseChange.Missing
+        }
         val license = row.toLicense()
         val before = current(license)
-        if (before == next) return@run license
+        if (before == next) {
+            scope.noChange()
+            return@run LicenseChange.Unchanged(license)
+        }
         LicenseTable.update({ LicenseTable.id eq id }) {
             set(it)
             it[updatedAt] = CurrentTimestampWithTimeZone
         }
         scope.record(action, target(id), Snapshot(mapOf(field to before)), Snapshot(mapOf(field to next)), affected = license.holderDiscordId)
         reconcileAfterCommit(scope, license.holderDiscordId)
-        checkNotNull(find(id)) { "License $id vanished inside its own transaction" }
+        LicenseChange.Changed(checkNotNull(find(id)) { "License $id vanished inside its own transaction" })
     }
 
     private fun find(id: Long): License? =
