@@ -13,6 +13,11 @@ import gg.aquatic.bot.health.HealthProbe
 import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
+import gg.aquatic.bot.discord.JdaDirectMessages
+import gg.aquatic.bot.expiry.ExpiryJob
+import gg.aquatic.bot.expiry.LicenseExpirySweep
+import gg.aquatic.bot.license.AccessPolicyStore
+import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
 import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
@@ -58,6 +63,8 @@ class BotApplication(private val config: BotConfig) {
 
     private val productCatalog = ProductCatalog(database)
 
+    private val subuserGrants = SubuserGrantStore(clock)
+
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
     // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
     private val roleReconciler = RoleReconciler(
@@ -65,7 +72,7 @@ class BotApplication(private val config: BotConfig) {
         LicenseStore(database),
         JdaGuildRoleGateway { discord.guild() },
         config.customerRoleId,
-        grants = SubuserGrantStore(clock),
+        grants = subuserGrants,
         now = clock::instant,
     )
 
@@ -85,6 +92,20 @@ class BotApplication(private val config: BotConfig) {
     private val jobs: List<ScheduledJob> = listOfNotNull(
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
+        ExpiryJob(
+            listOf(
+                LicenseExpirySweep(
+                    database,
+                    AuditedTransactions(database),
+                    AccessPolicyStore(),
+                    subuserGrants,
+                    JdaDirectMessages({ discord.guild()?.jda }),
+                    roleReconciler,
+                    LicenseInactiveListener.None,
+                    clock,
+                ),
+            ),
+        ),
         panel?.sweepJob,
     )
 

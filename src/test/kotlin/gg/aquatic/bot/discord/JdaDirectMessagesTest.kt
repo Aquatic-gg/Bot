@@ -1,0 +1,45 @@
+package gg.aquatic.bot.discord
+
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
+import net.dv8tion.jda.api.exceptions.ErrorResponseException
+import net.dv8tion.jda.api.requests.ErrorResponse
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class JdaDirectMessagesTest {
+    private fun discord(response: ErrorResponse): ErrorResponseException {
+        val failure = mockk<ErrorResponseException>()
+        every { failure.errorResponse } returns response
+        every { failure.errorCode } returns response.code
+        return failure
+    }
+
+    @Test
+    fun `a member who closed their DMs is Closed, not a failure`() {
+        assertEquals(DirectMessageResult.Closed, JdaDirectMessages.map(discord(ErrorResponse.CANNOT_SEND_TO_USER)))
+    }
+
+    @Test
+    fun `any other Discord refusal is Failed with the error name and no message text`() {
+        val result = JdaDirectMessages.map(discord(ErrorResponse.UNKNOWN_USER))
+
+        assertEquals(DirectMessageResult.Failed("Discord answered UNKNOWN_USER (10013)"), result)
+    }
+
+    @Test
+    fun `an unexpected failure is Failed without its message`() {
+        val result = JdaDirectMessages.map(IllegalStateException("token=secret-sentinel"))
+
+        assertEquals(DirectMessageResult.Failed("IllegalStateException"), result)
+    }
+
+    @Test
+    fun `without a connection nothing is sent and nothing is thrown`() = runTest {
+        val result = JdaDirectMessages({ null }).send(1L, "hello")
+
+        assertIs<DirectMessageResult.Failed>(result)
+    }
+}
