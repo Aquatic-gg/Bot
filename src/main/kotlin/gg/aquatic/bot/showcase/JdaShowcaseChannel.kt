@@ -81,7 +81,8 @@ class JdaShowcaseChannel(
                 .setEmbeds(embed.build())
                 .setAllowedMentions(emptySet())
                 .setSuppressedNotifications(true)
-            if (card.buttons.isNotEmpty()) builder.setComponents(ActionRow.of(card.buttons.map { Button.link(it.url, it.label) }))
+            val buttons = card.buttons.map { Button.link(it.url, it.label) } + listOfNotNull(card.action?.let { Button.primary(it.customId, it.label) })
+            if (buttons.isNotEmpty()) builder.setComponents(ActionRow.of(buttons))
             return builder.build()
         }
 

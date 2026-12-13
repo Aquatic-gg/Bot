@@ -58,6 +58,23 @@ class ShowcaseServiceTest {
     }
 
     @Test
+    fun `the ping menu message exists while an active product has a ping role and is deleted when none has`() {
+        registry = listOf(product(1, "Crates", pingRoleId = 70), product(2, "Weather"))
+
+        pass()
+
+        assertEquals(listOf("Crates", "Weather", "Release pings"), titles())
+        val menu = checkNotNull(runBlocking { store.find(ShowcaseSlot.PING_MENU) })
+        assertEquals("pings:open", channel.cardOf(menu.messageId)?.action?.customId)
+
+        registry = listOf(product(1, "Crates", pingRoleId = 70, status = ProductStatus.ARCHIVED), product(2, "Weather"))
+        pass()
+
+        assertEquals(listOf("Weather"), titles())
+        assertNull(runBlocking { store.find(ShowcaseSlot.PING_MENU) })
+    }
+
+    @Test
     fun `a second pass over unchanged products touches nothing`() {
         pass()
         channel.calls.clear()

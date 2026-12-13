@@ -17,8 +17,10 @@ object ShowcaseFixtures {
         status: ProductStatus = ProductStatus.ACTIVE,
         supportedVersions: String? = null,
         listings: List<Listing> = emptyList(),
+        pingRoleId: Long? = null,
     ) = Product(
         id, name.lowercase().replace(' ', '-'), name, null, null, null, supportedVersions, status, created, created, listings,
+        pingRoleId = pingRoleId,
     )
 
     fun listing(

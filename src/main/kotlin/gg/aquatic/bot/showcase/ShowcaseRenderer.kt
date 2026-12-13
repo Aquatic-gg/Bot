@@ -23,6 +23,13 @@ class ShowcaseRenderer {
         return ShowcaseCard(cut(product.name, MAX_TITLE), fields, buttons(product.listings))
     }
 
+    /** The message that carries the button opening the release ping menu; [openId] is the button's custom id. */
+    fun pingMenu(openId: String): ShowcaseCard = ShowcaseCard(
+        "Release pings",
+        listOf(ShowcaseField("Get notified", "Choose which products ping you when a new version is released. You can change it any time, or use /releases.")),
+        action = ShowcaseAction("Choose release pings", openId),
+    )
+
     private fun minecraft(product: Product, stats: ProductStats?): String? {
         product.supportedVersions?.let { return it }
         val versions = stats?.market?.mcVersions.orEmpty()

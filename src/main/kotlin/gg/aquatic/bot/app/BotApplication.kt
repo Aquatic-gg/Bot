@@ -41,6 +41,10 @@ import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
 import gg.aquatic.bot.panel.auth.RolePermissions
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.pings.PingButton
+import gg.aquatic.bot.pings.PingRoles
+import gg.aquatic.bot.pings.PingSelect
+import gg.aquatic.bot.pings.ReleasesCommand
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductCommand
@@ -52,6 +56,7 @@ import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
+import gg.aquatic.bot.reconcile.RoleChangeLimiter
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
 import gg.aquatic.bot.release.DatabaseReleaseClaims
@@ -252,7 +257,13 @@ class BotApplication(private val config: BotConfig) {
         },
     )
 
+    // Members opt in to a product's ping role themselves; the menu works without the showcase, which only carries its button.
+    private val pingRoles = PingRoles({ productCatalog.adminList() }, JdaGuildRoleGateway { discord.guild() }, RoleChangeLimiter())
+
     private val commands: CommandRegistry = CommandRegistry().apply {
+        register(ReleasesCommand(pingRoles))
+        buttons.register(PingButton(pingRoles))
+        selects.register(PingSelect(pingRoles))
         tickets?.let { module ->
             register(module.command)
             buttons.register(TicketButtons(module.interactions))

@@ -3,6 +3,7 @@ package gg.aquatic.bot.showcase
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductChangeListener
+import gg.aquatic.bot.pings.PingButton
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.reconcile.RoleChangeLimiter
 import gg.aquatic.bot.stats.StatsStore
@@ -22,7 +23,8 @@ import java.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Keeps exactly one message per active product in the showcase channel. A pass sends the missing messages, edits the
+ * Keeps exactly one message per active product in the showcase channel, plus the release ping menu message while any active
+ * product has a ping role. A pass sends the missing messages, edits the
  * ones whose card changed, deletes those of archived or unknown slots and sweeps the bot's own marked messages that no
  * slot refers to (a crash between sending and remembering leaves one). A message that was deleted is posted again.
  * The history is read once per pass; [refresh] trusts the stored message instead and lets an edit find out it is gone.
@@ -126,8 +128,9 @@ class ShowcaseService(
 
     private suspend fun cards(): Map<String, ShowcaseCard> {
         val numbers = stats.all()
-        return products().filter { it.status == ProductStatus.ACTIVE }
-            .associate { ShowcaseSlot.product(it.id) to renderer.render(it, numbers[it.id]) }
+        val active = products().filter { it.status == ProductStatus.ACTIVE }
+        val cards = active.associate { ShowcaseSlot.product(it.id) to renderer.render(it, numbers[it.id]) }
+        return if (active.any { it.pingRoleId != null }) cards + (ShowcaseSlot.PING_MENU to renderer.pingMenu(PingButton.OPEN_ID)) else cards
     }
 
     /** Makes [slot] show [card] and returns the id of its message. */

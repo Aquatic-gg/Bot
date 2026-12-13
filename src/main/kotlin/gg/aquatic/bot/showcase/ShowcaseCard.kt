@@ -11,6 +11,7 @@ data class ShowcaseCard(
     val fields: List<ShowcaseField> = emptyList(),
     val buttons: List<ShowcaseButton> = emptyList(),
     val footer: String = MARKER,
+    val action: ShowcaseAction? = null,
 ) {
     /** SHA-256 in hex over every part, each prefixed with its length so no two different cards share an encoding. */
     val hash: String by lazy {
@@ -22,6 +23,7 @@ data class ShowcaseCard(
         fields.forEach { part(it.name); part(it.value); part(it.inline.toString()) }
         part(buttons.size.toString())
         buttons.forEach { part(it.label); part(it.url) }
+        action?.let { part(it.label); part(it.customId) }
         digest.digest().joinToString("") { "%02x".format(it) }
     }
 

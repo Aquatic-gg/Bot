@@ -327,6 +327,14 @@ With `RELEASE_CHANNEL_ID` and `GITHUB_WEBHOOK_SECRET` set, a published GitHub re
 - **Permissions.** View Channel, Send Messages and Embed Links in the release channel. A post with a missing permission is not made, counts as a failed attempt and is logged.
 - **Data.** Claims live in `release_claims` (migration `V15`).
 
+### Release pings
+
+Members opt in to the pings of the products they care about. `/releases` (open to every member) and the **Choose release pings** button on the menu message in the showcase channel open a private multi-select that lists every active product with a ping role, ticked for the roles the member holds; submitting it adds and removes exactly those roles. The menu message is kept by the showcase while at least one active product has a ping role and deleted when none has, so it needs `SHOWCASE_CHANNEL_ID`; `/releases` works without it.
+
+- **Only ping roles.** The roles on offer are read from the registry on every click and submit: the ping role of an active product, at most 25. A submitted value that is not one of the roles the menu offered, or whose product was archived or lost its ping role meanwhile, is ignored and said so; no other role of the member is ever touched, and the license roles stay with the reconciler.
+- **Pacing.** A member can change their pings once every 10 seconds; the role changes go through the guild role gateway behind a rate limiter (5 per second). A change Discord refuses is named in the answer and the rest still applies.
+- **Permissions.** The bot needs Manage Roles, and its own role must sit above the ping roles.
+
 ## Layout
 
 ```
@@ -339,7 +347,8 @@ src/main/kotlin/gg/aquatic/bot
   license/           licenses: LicenseStore
   punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
   subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
-  command/           SlashCommand, CommandRegistry, ButtonRegistry, StaffGate, HealthCommand
+  command/           SlashCommand, CommandRegistry, ButtonRegistry, SelectRegistry, StaffGate, HealthCommand
+  pings/             release ping opt-in: PingRoles, PingMenuView, PingSelect, PingButton, ReleasesCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   ticket/            tickets: TicketService, TicketStore, TicketInteractions, TicketCommand, lifecycle jobs, VersionLookup
@@ -368,6 +377,7 @@ Panel events without a staff member (a refused or failed login at the callback) 
 
 - **Slash command**: implement `SlashCommand` and `register` it on the `CommandRegistry`. Names are unique (a duplicate fails at startup). A command that throws answers the user with an ephemeral error. Answer within three seconds, or defer.
 - **Button**: implement `ButtonHandler` (a `prefix` of lowercase letters, digits and dashes, and `handle`) and `register` it on `CommandRegistry.buttons`. A button's custom id is `<prefix>:<payload>` (100 characters at most); an unknown prefix or a throwing handler answers the clicker privately. The payload and the clicker come from Discord: parse the payload strictly (a positive number, a known word), check that the clicker is the member the button was meant for, acknowledge within three seconds and answer ephemerally. `ButtonMessages` sends a private message carrying buttons.
+- **Select menu**: implement `SelectHandler` (a `prefix` like a button's, and `handle`) and `register` it on `CommandRegistry.selects`. The custom id is `<prefix>:<payload>`, an unknown prefix or a throwing handler answers privately. The chosen values come from the client: check them against current state, never act on a value just because it was submitted, and acknowledge within three seconds.
 - **Autocomplete**: override `SlashCommand.complete` and mark the option `autoComplete`; the registry sends at most 25 choices and answers with none if it fails. Answer within three seconds, so bound any database read.
 - **FAQ entry**: add `src/main/resources/faq/<id>.md` (see FAQ above); no code or index change.
 - **HTTP route**: implement `HttpRoutes` and add it to the routes list. For a webhook (for example a marketplace) verify the signature over the raw body before parsing it, compare in constant time, and limit the body size.
