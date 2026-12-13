@@ -78,6 +78,7 @@ CREATE TABLE product_stats (
     market_fetched_at  TIMESTAMPTZ,
     market_failed_at   TIMESTAMPTZ,
     market_error       VARCHAR(64),
+    bstats_plugin_id   INTEGER,
     servers            INTEGER,
     players            INTEGER,
     bstats_fetched_at  TIMESTAMPTZ,

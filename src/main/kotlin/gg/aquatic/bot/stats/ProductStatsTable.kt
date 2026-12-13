@@ -15,6 +15,7 @@ internal object ProductStatsTable : Table("product_stats") {
     val marketFetchedAt = timestampWithTimeZone("market_fetched_at").nullable()
     val marketFailedAt = timestampWithTimeZone("market_failed_at").nullable()
     val marketError = varchar("market_error", 64).nullable()
+    val bstatsPluginId = integer("bstats_plugin_id").nullable()
     val servers = integer("servers").nullable()
     val players = integer("players").nullable()
     val bstatsFetchedAt = timestampWithTimeZone("bstats_fetched_at").nullable()
