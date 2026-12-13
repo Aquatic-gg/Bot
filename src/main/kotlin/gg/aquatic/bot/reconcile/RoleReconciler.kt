@@ -129,7 +129,11 @@ class RoleReconciler(
             for (userId in gateway.membersWithAnyRole(setOf(roleId))) {
                 if (isInUse(roleId)) break
                 val result = apply(userId, roleId, "remove") { gateway.remove(userId, roleId, REASON) }
-                if (result is RoleChangeResult.Denied || result is RoleChangeResult.Failed) kept++
+                if (result is RoleChangeResult.Denied) {
+                    logger.warn("Retired role {} stays retired: the bot cannot manage it; move it below the bot's highest role or delete it", roleId)
+                    return
+                }
+                if (result is RoleChangeResult.Failed) kept++
             }
         }
         if (kept > 0) {

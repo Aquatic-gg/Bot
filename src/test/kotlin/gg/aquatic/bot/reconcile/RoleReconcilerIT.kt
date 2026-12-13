@@ -269,6 +269,24 @@ class RoleReconcilerIT {
     }
 
     @Test
+    fun `a retired role the bot may not manage is tried once per pass, not once per holder, and stays retired`() = runBlocking {
+        val gateway = FakeGuildRoleGateway(mapOf(3L to setOf(CRATES_ROLE), 4L to setOf(CRATES_ROLE)))
+        gateway.results["remove 3 $CRATES_ROLE"] = RoleChangeResult.Denied("hierarchy")
+        gateway.results["remove 4 $CRATES_ROLE"] = RoleChangeResult.Denied("hierarchy")
+        val reconciler = reconciler(gateway)
+        changeRole("crates", null)
+
+        reconciler.fullPass()
+        assertEquals(1, gateway.changes().count { it.startsWith("remove") && it.endsWith(" $CRATES_ROLE") })
+        assertEquals(setOf(CRATES_ROLE), retired())
+
+        reconciler.fullPass()
+        assertEquals(2, gateway.changes().count { it.startsWith("remove") && it.endsWith(" $CRATES_ROLE") })
+        assertEquals(setOf(CRATES_ROLE), retired())
+        reconciler.stop()
+    }
+
+    @Test
     fun `a role given up and taken back while its move runs is not taken from the members the move has not reached`() = runBlocking {
         val inner = FakeGuildRoleGateway(mapOf(3L to setOf(CRATES_ROLE), 4L to setOf(CRATES_ROLE)))
         val gateway = ScriptedGuildRoleGateway(inner).also { it.removalGate = CompletableDeferred() }
