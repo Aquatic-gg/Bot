@@ -122,6 +122,25 @@ class LicenseCommandTest {
     }
 
     @Test
+    fun `staff cannot grant or extend their own license and the service is never reached`() = runTest {
+        val self = mockk<OptionMapping> {
+            every { asUser } returns mockk<User> {
+                every { isBot } returns false
+                every { idLong } returns STAFF_ID
+            }
+        }
+        listOf("grant", "extend").forEach { subcommand ->
+            asStaffInvoking(subcommand, options("because", "user" to self, "duration" to text("7d")))
+
+            command.execute(event)
+
+            assertEquals("You cannot grant or extend your own license; ask another staff member.", sent.captured)
+        }
+        coVerify(exactly = 0) { service.grant(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { service.extend(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `grant without a duration has no expiry`() = runTest {
         asStaffInvoking("grant", options())
         coEvery { service.grant(any(), any(), PRODUCT_ID, HOLDER_ID, null) } returns

@@ -78,12 +78,14 @@ class LicenseCommand(
 
     private suspend fun grant(event: SlashCommandInteractionEvent, staff: Actor.Staff, reason: Reason, product: Product): String {
         val holder = holder(event) ?: return HOLDER_PROBLEM
+        if (holder == staff.discordUserId) return SELF_PROBLEM
         val duration = string(event, DURATION)?.let { DurationInput.parse(it) ?: return DURATION_PROBLEM }
         return describe(service.grant(staff, reason, product.id, holder, duration), product, holder)
     }
 
     private suspend fun extend(event: SlashCommandInteractionEvent, staff: Actor.Staff, reason: Reason, product: Product): String {
         val holder = holder(event) ?: return HOLDER_PROBLEM
+        if (holder == staff.discordUserId) return SELF_PROBLEM
         val duration = DurationInput.parse(string(event, DURATION).orEmpty()) ?: return DURATION_PROBLEM
         return describe(service.extend(staff, reason, product.id, holder, duration), product, holder)
     }
@@ -166,6 +168,7 @@ class LicenseCommand(
         const val SWAP_LIMIT = "swap-limit"
         const val SWAP_WINDOW = "swap-window-days"
         const val HOLDER_PROBLEM = "Pick a member who is not a bot."
+        const val SELF_PROBLEM = "You cannot grant or extend your own license; ask another staff member."
         const val DURATION_PROBLEM = "The duration must look like 12h, 30d or 4w, between 1 hour and 3650 days."
     }
 }
