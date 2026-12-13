@@ -6,19 +6,20 @@ import java.net.URISyntaxException
 
 /** Validation of everything staff type about a product. Input is trimmed; the first problem found is reported. */
 object ProductRules {
+    const val MAX_SLUG = 32
     const val MAX_NAME = 100
     const val MAX_URL = 300
     const val MAX_SUPPORTED_VERSIONS = 100
     const val MAX_PRICE = 10_000
 
-    private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,30}[a-z0-9]")
+    private val SLUG = Regex("[a-z0-9][a-z0-9-]{0,${MAX_SLUG - 2}}[a-z0-9]")
     private val SUPPORTED_VERSIONS = Regex("[0-9][0-9.x ,+-]{0,${MAX_SUPPORTED_VERSIONS - 1}}")
     private val PRICE = Regex("[0-9]{1,5}(\\.[0-9]{1,2})?")
 
     fun slug(raw: String): Validation<String> {
         val slug = raw.trim()
         return if (SLUG.matches(slug)) Validation.Valid(slug) else {
-            Validation.Invalid("The slug must be 2 to 32 characters: lower-case letters, digits and dashes, not starting or ending with a dash.")
+            Validation.Invalid("The slug must be 2 to $MAX_SLUG characters: lower-case letters, digits and dashes, not starting or ending with a dash.")
         }
     }
 
@@ -83,19 +84,31 @@ object ProductRules {
 
     /** [price] is a decimal with at most two places, 0 to 10000, such as `9.99`. */
     fun listing(marketplace: Marketplace, url: String, price: String, currency: String): Validation<ListingInput> {
-        val checkedUrl = url.trim()
-        httpsUrl(checkedUrl, "The listing URL", marketplace)?.let { return Validation.Invalid(it) }
-        val priceMinor = priceMinor(price.trim()).valueOr { return it }
-        val listingCurrency = ListingCurrency.entries.firstOrNull { it.name == currency.trim().uppercase() }
-            ?: return Validation.Invalid("The currency must be one of ${ListingCurrency.entries.joinToString(", ")}.")
+        val checkedUrl = listingUrl(marketplace, url).valueOr { return it }
+        val priceMinor = price(price).valueOr { return it }
+        val listingCurrency = currency(currency).valueOr { return it }
         return Validation.Valid(ListingInput(Listing(marketplace, checkedUrl, priceMinor, listingCurrency)))
     }
 
-    private fun priceMinor(raw: String): Validation<Int> {
+    fun listingUrl(marketplace: Marketplace, raw: String): Validation<String> {
+        val url = raw.trim()
+        return httpsUrl(url, "The listing URL", marketplace)?.let { Validation.Invalid(it) } ?: Validation.Valid(url)
+    }
+
+    /** Gives the price in minor units. */
+    fun price(raw: String): Validation<Int> {
+        val trimmed = raw.trim()
         val invalid = Validation.Invalid("The price must be a number from 0 to $MAX_PRICE with at most two decimals, such as 9.99.")
-        if (!PRICE.matches(raw)) return invalid
-        val price = BigDecimal(raw)
+        if (!PRICE.matches(trimmed)) return invalid
+        val price = BigDecimal(trimmed)
         return if (price > BigDecimal(MAX_PRICE)) invalid else Validation.Valid(price.movePointRight(2).toInt())
+    }
+
+    fun currency(raw: String): Validation<ListingCurrency> {
+        val currency = ListingCurrency.entries.firstOrNull { it.name == raw.trim().uppercase() }
+        return if (currency != null) Validation.Valid(currency) else {
+            Validation.Invalid("The currency must be one of ${ListingCurrency.entries.joinToString(", ")}.")
+        }
     }
 
     private fun <T> checked(change: Change<T>, check: (T) -> Validation<T>): Validation<Change<T>> = when (change) {

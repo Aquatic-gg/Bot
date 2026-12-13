@@ -21,9 +21,12 @@ import gg.aquatic.bot.testkit.RecordingAuditTrail
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Parameters
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.util.concurrent.ConcurrentHashMap
@@ -90,10 +93,12 @@ class PanelTestKit(
         session: NewSession?,
         csrf: String? = session?.session?.csrfToken,
         origin: String? = null,
+        form: Map<String, String>? = null,
     ): HttpResponse = client.post(path) {
         session?.let { header(HttpHeaders.Cookie, sessionCookie(it.cookie)) }
         csrf?.let { header("X-CSRF-Token", it) }
         origin?.let { header(HttpHeaders.Origin, it) }
+        form?.let { fields -> setBody(FormDataContent(Parameters.build { fields.forEach { (name, value) -> append(name, value) } })) }
     }
 
     /** The full `Set-Cookie` line for [name], or null. */

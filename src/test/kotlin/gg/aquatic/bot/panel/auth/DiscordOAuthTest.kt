@@ -3,13 +3,18 @@ package gg.aquatic.bot.panel.auth
 import gg.aquatic.bot.config.PanelConfig
 import gg.aquatic.bot.testkit.FakeDiscord
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import java.security.MessageDigest
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+private const val VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 
 class DiscordOAuthTest {
     private val config = PanelConfig(
@@ -29,12 +34,13 @@ class DiscordOAuthTest {
         val discord = FakeDiscord()
         val oauth = withDiscord(discord)
 
-        val userId = oauth.userIdOf("code-abc")
+        val userId = oauth.userIdOf("code-abc", VERIFIER)
 
         assertEquals(123L, userId)
         val form = discord.lastTokenForm.get()
         assertEquals("authorization_code", form?.get("grant_type"))
         assertEquals("code-abc", form?.get("code"))
+        assertEquals(VERIFIER, form?.get("code_verifier"))
         assertEquals("https://panel.example/panel/auth/callback", form?.get("redirect_uri"))
         assertEquals("Bearer tok-1", discord.lastAuthorization.get())
     }
@@ -47,10 +53,11 @@ class DiscordOAuthTest {
         }
         val oauth = withDiscord(discord)
 
-        val failure = assertFailsWith<DiscordOAuthException> { oauth.exchange("code-abc") }
+        val failure = assertFailsWith<DiscordOAuthException> { oauth.exchange("code-abc", VERIFIER) }
 
         assertEquals(401, failure.status)
         assertFalse("code-abc" in failure.message.orEmpty())
+        assertFalse(VERIFIER in failure.message.orEmpty())
         assertEquals(0, discord.meCalls.get())
     }
 
@@ -59,7 +66,7 @@ class DiscordOAuthTest {
         val discord = FakeDiscord().apply { meBody = """{"id":"abc"}""" }
         val oauth = withDiscord(discord)
 
-        assertFailsWith<DiscordOAuthException> { oauth.userIdOf("code") }
+        assertFailsWith<DiscordOAuthException> { oauth.userIdOf("code", VERIFIER) }
     }
 
     @Test
@@ -67,7 +74,7 @@ class DiscordOAuthTest {
         val discord = FakeDiscord().apply { tokenBody = "<html>tok-leak</html>" }
         val oauth = withDiscord(discord)
 
-        val failure = assertFailsWith<DiscordOAuthException> { oauth.exchange("code") }
+        val failure = assertFailsWith<DiscordOAuthException> { oauth.exchange("code", VERIFIER) }
 
         assertFalse("tok-leak" in failure.message.orEmpty())
     }
@@ -77,14 +84,27 @@ class DiscordOAuthTest {
         val discord = FakeDiscord().apply { tokenBody = """{"access_token":"${"a".repeat(70 * 1024)}"}""" }
         val oauth = withDiscord(discord)
 
-        assertFailsWith<DiscordOAuthException> { oauth.exchange("code") }
+        assertFailsWith<DiscordOAuthException> { oauth.exchange("code", VERIFIER) }
+    }
+
+    @Test
+    fun `the authorize url carries the S256 challenge of the verifier`() = testApplication {
+        val oauth = withDiscord(FakeDiscord())
+        val challenge = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(VERIFIER.toByteArray(Charsets.US_ASCII)))
+
+        val url = Url(oauth.authorizeUrl("state-1", challenge))
+
+        assertEquals(challenge, url.parameters["code_challenge"])
+        assertEquals("S256", url.parameters["code_challenge_method"])
+        assertFalse(VERIFIER in url.toString())
     }
 
     @Test
     fun `the authorize url carries the identify scope, the redirect uri and the state`() = testApplication {
         val oauth = withDiscord(FakeDiscord())
 
-        val url = oauth.authorizeUrl("state-1")
+        val url = oauth.authorizeUrl("state-1", "challenge-1")
 
         assertTrue(url.startsWith("https://discord.com/oauth2/authorize?"))
         assertTrue("scope=identify" in url)

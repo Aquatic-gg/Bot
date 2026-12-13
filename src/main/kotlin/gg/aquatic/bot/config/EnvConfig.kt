@@ -6,6 +6,8 @@ object EnvConfig {
     const val DATABASE_URL = "DATABASE_URL"
     const val DATABASE_USER = "DATABASE_USER"
     const val DATABASE_PASSWORD = "DATABASE_PASSWORD"
+    const val DATABASE_MIGRATION_USER = "DATABASE_MIGRATION_USER"
+    const val DATABASE_MIGRATION_PASSWORD = "DATABASE_MIGRATION_PASSWORD"
     const val HTTP_HOST = "HTTP_HOST"
     const val HTTP_PORT = "HTTP_PORT"
     const val DATABASE_POOL_SIZE = "DATABASE_POOL_SIZE"
@@ -17,6 +19,7 @@ object EnvConfig {
 
     private const val JDBC_PREFIX = "jdbc:postgresql://"
     private val CREDENTIAL_PARAMETERS = listOf("user", "password", "sslpassword")
+    internal val ROLE_NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,62}")
     private val PORTS = 1..65535
     private val POOL_SIZES = 1..50
     private val SOCKET_TIMEOUTS = 1..3600
@@ -65,6 +68,20 @@ object EnvConfig {
         if (url != null) urlProblem(url)?.let { problems += "$DATABASE_URL $it" }
         val user = required(DATABASE_USER)
         val password = required(DATABASE_PASSWORD)
+        val migrationUser = env[DATABASE_MIGRATION_USER]?.trim().takeUnless { it.isNullOrEmpty() }
+        val migrationPassword = env[DATABASE_MIGRATION_PASSWORD]?.trim().takeUnless { it.isNullOrEmpty() }
+        if (migrationUser != null && migrationPassword == null) {
+            problems += "$DATABASE_MIGRATION_PASSWORD is required when $DATABASE_MIGRATION_USER is set"
+        }
+        if (migrationPassword != null && migrationUser == null) {
+            problems += "$DATABASE_MIGRATION_USER is required when $DATABASE_MIGRATION_PASSWORD is set"
+        }
+        if (migrationUser != null && migrationPassword != null && user != null) {
+            if (migrationUser == user) problems += "$DATABASE_MIGRATION_USER must differ from $DATABASE_USER"
+            if (!ROLE_NAME.matches(user)) {
+                problems += "$DATABASE_USER must match ${ROLE_NAME.pattern} when $DATABASE_MIGRATION_USER is set"
+            }
+        }
 
         val host = env[HTTP_HOST]?.trim().takeUnless { it.isNullOrEmpty() } ?: "0.0.0.0"
         val port = number(HTTP_PORT, 8080, PORTS)
@@ -88,6 +105,8 @@ object EnvConfig {
             databaseUrl = url.orEmpty(),
             databaseUser = user.orEmpty(),
             databasePassword = password.orEmpty(),
+            migrationUser = migrationUser,
+            migrationPassword = migrationPassword,
             httpHost = host,
             httpPort = port,
             poolSize = poolSize,

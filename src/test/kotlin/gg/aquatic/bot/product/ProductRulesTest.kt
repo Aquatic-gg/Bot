@@ -150,6 +150,23 @@ class ProductRulesTest {
     }
 
     @Test
+    fun `listing composes the field rules with unchanged messages`() {
+        val url = "https://polymart.org/p"
+        val badUrl = ProductRules.listingUrl(Marketplace.POLYMART, "http://polymart.org/p")
+        val badPrice = ProductRules.price("1.234")
+        val badCurrency = ProductRules.currency("GBP")
+        assertEquals(Validation.Invalid("The listing URL must be an https URL."), badUrl)
+        assertEquals(Validation.Invalid("The price must be a number from 0 to 10000 with at most two decimals, such as 9.99."), badPrice)
+        assertEquals(Validation.Invalid("The currency must be one of USD, EUR."), badCurrency)
+        assertEquals<Validation<Any?>>(badUrl, ProductRules.listing(Marketplace.POLYMART, "http://polymart.org/p", "1.234", "GBP"))
+        assertEquals<Validation<Any?>>(badPrice, ProductRules.listing(Marketplace.POLYMART, url, "1.234", "GBP"))
+        assertEquals<Validation<Any?>>(badCurrency, ProductRules.listing(Marketplace.POLYMART, url, "1", "GBP"))
+        assertEquals<Validation<String>>(Validation.Valid(url), ProductRules.listingUrl(Marketplace.POLYMART, " $url "))
+        assertEquals<Validation<Int>>(Validation.Valid(999), ProductRules.price(" 9.99 "))
+        assertEquals<Validation<ListingCurrency>>(Validation.Valid(ListingCurrency.EUR), ProductRules.currency(" eur "))
+    }
+
+    @Test
     fun `patch validates only what it changes and clearing is allowed`() {
         val cleared = ProductRules.patch(discordRoleId = Change.To(null), versionSource = Change.To(null))
         assertEquals(

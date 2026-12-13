@@ -43,6 +43,12 @@ object Pages {
             p { a(href = "/panel/login") { +"Start again" } }
         }
 
+    suspend fun loginRefused(call: ApplicationCall) =
+        show(call, HttpStatusCode.Forbidden, "Sign-in refused") {
+            p { +"The sign-in must be opened from the panel's own page." }
+            p { a(href = "/panel/login") { +"Open the sign-in page" } }
+        }
+
     suspend fun notFound(call: ApplicationCall) =
         show(call, HttpStatusCode.NotFound, "Not found") {
             p { +"There is nothing at this address." }
