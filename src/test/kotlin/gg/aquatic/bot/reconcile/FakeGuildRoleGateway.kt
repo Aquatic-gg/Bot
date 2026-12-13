@@ -30,8 +30,8 @@ class FakeGuildRoleGateway(members: Map<Long, Set<Long>> = emptyMap()) : GuildRo
         calls += key
         val forced = results[key]
         if (forced != null) return forced
-        val current = members[userId] ?: return RoleChangeResult.NotMember
-        members[userId] = apply(current)
+        // Discord applies one role change atomically; a read-then-write here lost a concurrent change of the same member.
+        members.computeIfPresent(userId) { _, current -> apply(current) } ?: return RoleChangeResult.NotMember
         return RoleChangeResult.Applied
     }
 }
