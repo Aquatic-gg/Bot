@@ -15,6 +15,7 @@ import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
+import gg.aquatic.bot.panel.audit.DatabasePanelAuditTrail
 import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.Database
@@ -47,9 +48,13 @@ class BotApplication(private val config: BotConfig) {
     // The health check and /health reach the Discord service through lambdas: it is built after them, from the registry they feed.
     private val healthCheck: HealthCheck = HealthCheck(mapOf("database" to database.probe, "gateway" to HealthProbe { discord.probe.check() }))
 
-    // Off unless the panel environment group is set. The audit trail is the one place to plug in a persistent writer.
+    // Panel events go to the audit log; the trail is a service so that it stops after the panel and finishes its writes.
+    private val panelAuditTrail: DatabasePanelAuditTrail? =
+        config.panel?.let { DatabasePanelAuditTrail(AuditedTransactions(database), LoggingPanelAuditTrail()) }
+
+    // Off unless the panel environment group is set.
     private val panel: Panel? = config.panel?.let {
-        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, LoggingPanelAuditTrail(), Clock.systemUTC())
+        Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, checkNotNull(panelAuditTrail), Clock.systemUTC())
     }
     private val routes: List<HttpRoutes> = listOfNotNull(HealthRoutes(healthCheck), panel?.routes)
 
@@ -86,6 +91,7 @@ class BotApplication(private val config: BotConfig) {
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
         database,
+        panelAuditTrail,
         panel,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
