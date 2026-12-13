@@ -22,7 +22,7 @@ import java.time.Clock
 /**
  * Every part of the ticket feature, built from its configuration so [gg.aquatic.bot.app.BotApplication] lists it once.
  * As a service it checks, once Discord is connected, that the bot may use the ticket channel; until that check passes
- * and whenever it fails, nobody can open a ticket and the reason is logged. The version hint reads the stored [stats]. On stop it cancels the log analyses, then closes the text fetcher\'s derived client and the analysis client.
+ * and whenever it fails, nobody can open a ticket and the reason is logged. The version hint reads the stored [stats]. On stop it cancels the log analyses, then closes the text fetcher's derived client and the analysis client.
  */
 class TicketModule(
     private val config: TicketConfig,
