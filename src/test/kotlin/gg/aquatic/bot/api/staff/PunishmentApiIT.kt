@@ -49,8 +49,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** The signed punishment routes on a real database with the store the application wires; Discord is a recorder. */
@@ -157,6 +159,10 @@ class PunishmentApiIT {
         assertEquals(HttpStatusCode.OK, response.status)
         val row = stored(TARGET).single()
         assertEquals(PunishmentEndKind.PARDONED, row.endKind)
+        val answered = json(response.bodyAsText()).getValue("punishment").jsonObject
+        assertEquals("PARDONED", answered.getValue("endKind").jsonPrimitive.content)
+        assertNotNull(row.endedAt)
+        assertEquals(row.endedAt?.truncatedTo(ChronoUnit.MILLIS), Instant.parse(answered.getValue("endedAt").jsonPrimitive.content).truncatedTo(ChronoUnit.MILLIS))
         val entry = trail(TARGET).single { it.action.value == "punishment.pardon" }
         assertEquals(Actor.Staff(STAFF), entry.actor)
         assertEquals("appeal accepted", entry.reason)

@@ -25,16 +25,19 @@ class RejectionAudit(private val trail: StaffAuditTrail, private val clock: Cloc
     private val logger = LoggerFactory.getLogger(RejectionAudit::class.java)
     private val limit = AuditBurstLimit(clock, LIMIT, "refused API calls", logger)
 
-    /** A call whose signature, timestamp or key did not check out; the sender is unknown, so the entry has no staff actor. */
+    /**
+     * A call refused before its sender is known (bad signature, stale timestamp, unknown key, a replay, `rate_limited` over a
+     * budget, `payload_too_large` over the body cap); the entry has no staff actor.
+     */
     suspend fun rejected(path: String, code: String) = record(StaffAuditAction.API_WRITE_REJECTED, null, path, code)
 
     /** A signed read call refused for its signature, timestamp, key or as a replay; same burst limit as [rejected]. */
     suspend fun readRejected(path: String, code: String) = record(StaffAuditAction.API_READ_REJECTED, null, path, code)
 
-    /** A correctly signed write call for a staff member who lacks the permission the route needs. */
+    /** A correctly signed write call for a staff member who lacks the permission the route needs (`missing_permission`) or has left the server (`not_staff`). */
     suspend fun denied(path: String, actorId: Long, code: String) = record(StaffAuditAction.API_WRITE_DENIED, actorId, path, code)
 
-    /** A correctly signed read call for a staff member who lacks the permission the route needs. */
+    /** A correctly signed read call refused for a staff member: the same codes as [denied], and `limit_exceeded` for a page over the limit. */
     suspend fun readDenied(path: String, actorId: Long, code: String) = record(StaffAuditAction.API_READ_DENIED, actorId, path, code)
 
     private suspend fun record(action: StaffAuditAction, actorId: Long?, path: String, code: String) {

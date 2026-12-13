@@ -84,7 +84,7 @@ class PunishmentRoutes(
         }
         post(ApiEndpoint.PARDON_PUNISHMENT.path) {
             serve(call, ApiEndpoint.PARDON_PUNISHMENT, Permission.PUNISHMENTS_MANAGE, StaffAuthorizer.Access.WRITE, hasBody = true) { caller, bytes ->
-                val reason = WriteBody.parse(bytes, emptySet()).reason()
+                val reason = WriteBody.parse(bytes, PARDON_FIELDS).reason()
                 val punishmentId = PathParams.id(call, PUNISHMENT_ID)
                 stored(service.pardon(caller.actor, reason, punishmentId))
             }
@@ -138,7 +138,7 @@ class PunishmentRoutes(
             is StandingLookup.Found -> found.standing
             StandingLookup.UnknownUser -> return Reply.Refused(ApiError.NOT_FOUND)
             StandingLookup.InvokerGone -> {
-                rejections.denied(endpoint.path, caller.actor.discordUserId, "not_member")
+                rejections.denied(endpoint.path, caller.actor.discordUserId, "not_staff")
                 return Reply.Refused(ApiError.FORBIDDEN)
             }
             StandingLookup.Unavailable -> return Reply.Refused(ApiError.DISCORD_UNAVAILABLE)
@@ -180,15 +180,20 @@ class PunishmentRoutes(
         PunishResult.SelfPardon -> Reply.Refused(ApiError.SELF_ACTION)
     }
 
-    private companion object {
-        const val USER_ID = "userId"
-        const val PUNISHMENT_ID = "punishmentId"
-        const val TYPE = "type"
-        const val PRODUCT = "product"
-        const val DURATION = "duration"
-        const val MARKETPLACE = "marketplace"
-        const val PAYMENT_REF = "paymentRef"
+    internal companion object {
+        private const val USER_ID = "userId"
+        private const val PUNISHMENT_ID = "punishmentId"
+        private const val TYPE = "type"
+        private const val PRODUCT = "product"
+        private const val DURATION = "duration"
+        private const val MARKETPLACE = "marketplace"
+        private const val PAYMENT_REF = "paymentRef"
+        private val NO_BODY = ByteArray(0)
+
+        /** The body fields the punish route reads besides the reason; the contract test holds the spec to them. */
         val PUNISH_FIELDS = setOf(TYPE, PRODUCT, DURATION, MARKETPLACE, PAYMENT_REF)
-        val NO_BODY = ByteArray(0)
+
+        /** A pardon reads the reason only. */
+        val PARDON_FIELDS = emptySet<String>()
     }
 }

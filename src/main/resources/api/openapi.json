@@ -641,7 +641,7 @@
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFoundWrite" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
           "413": { "$ref": "#/components/responses/TooLarge" },
           "429": { "$ref": "#/components/responses/RateLimited" },
           "500": { "$ref": "#/components/responses/Internal" },
@@ -869,6 +869,10 @@
         "description": "not_found (unknown product) or listing_missing",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
+      "NotFoundProduct": {
+        "description": "not_found (unknown product)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
       "Conflict": {
         "description": "slug_taken, slug_locked, already_archived or nothing_to_change",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
@@ -910,7 +914,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Unavailable": {
-        "description": "discord_unavailable (staff roles could not be read) or unavailable (replay guard full); sign the retry afresh",
+        "description": "discord_unavailable (staff roles, or the member a punishment targets, could not be read) or unavailable (replay guard full); sign the retry afresh",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       }
     },

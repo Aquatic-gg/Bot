@@ -253,7 +253,7 @@ class PunishmentRoutesTest {
         val entry = trail.events.single()
         assertEquals(StaffAuditAction.API_WRITE_DENIED, entry.action)
         assertEquals(STAFF, entry.actorId)
-        assertEquals("not_member", entry.detail)
+        assertEquals("not_staff", entry.detail)
         noServiceCalls()
     }
 

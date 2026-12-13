@@ -4,7 +4,10 @@ import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.staff.AuditRoutes
+import gg.aquatic.bot.api.staff.PunishmentRoutes
 import gg.aquatic.bot.api.staff.StaffJson
+import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.app.ServiceRoutes
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.license.License
@@ -259,9 +262,9 @@ class OpenApiContractTest {
 
     @Test
     fun `the audit search request schema lists exactly the fields the route reads`() {
-        assertEquals(setOf("userId", "actorId", "product", "limit", "before"), propertyNames("AuditSearchRequest"))
-        assertEquals(setOf("reason", "type", "product", "duration", "marketplace", "paymentRef"), propertyNames("PunishRequest"))
-        assertEquals(setOf("reason"), propertyNames("PardonRequest"))
+        assertEquals(AuditRoutes.FIELDS, propertyNames("AuditSearchRequest"))
+        assertEquals(PunishmentRoutes.PUNISH_FIELDS + WriteBody.REASON, propertyNames("PunishRequest"))
+        assertEquals(PunishmentRoutes.PARDON_FIELDS + WriteBody.REASON, propertyNames("PardonRequest"))
     }
 
     @Test

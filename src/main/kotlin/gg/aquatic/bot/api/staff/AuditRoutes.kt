@@ -89,13 +89,15 @@ class AuditRoutes(
         }
     }
 
-    private companion object {
-        const val USER_ID = "userId"
-        const val ACTOR_ID = "actorId"
-        const val PRODUCT = "product"
-        const val LIMIT = "limit"
-        const val BEFORE = "before"
-        const val DEFAULT_LIMIT = 25
+    internal companion object {
+        private const val USER_ID = "userId"
+        private const val ACTOR_ID = "actorId"
+        private const val PRODUCT = "product"
+        private const val LIMIT = "limit"
+        private const val BEFORE = "before"
+        private const val DEFAULT_LIMIT = 25
+
+        /** The body fields the search reads; the contract test holds the spec to them. */
         val FIELDS = setOf(USER_ID, ACTOR_ID, PRODUCT, LIMIT, BEFORE)
     }
 }
