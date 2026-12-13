@@ -78,6 +78,7 @@ object EnvConfig {
         val logLevel = logLevel()
 
         val panel = PanelEnvConfig.load(env, guildId, problems)
+        val tickets = TicketEnvConfig.load(env, problems)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
@@ -95,6 +96,7 @@ object EnvConfig {
             reconcileIntervalMinutes = reconcileMinutes,
             customerRoleId = customerRoleId,
             panel = panel,
+            tickets = tickets,
         )
     }
 
