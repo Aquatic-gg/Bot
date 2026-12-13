@@ -18,6 +18,7 @@ import gg.aquatic.bot.reconcile.AccessBlocks
 import gg.aquatic.bot.subuser.SubuserGrantStore
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -88,6 +89,21 @@ class PunishmentStore(
             .where { (PunishmentTable.userDiscordId eq userId) and active(clock.instant()) }
             .orderBy(PunishmentTable.id)
             .map { it.toPunishment() }
+    }
+
+    /**
+     * The newest [limit] punishments of [userId], ended or not, newest first, with how many exist in total. The open-user
+     * index is partial, so this reads the user's own rows only, which is bounded by what staff can impose on one member.
+     */
+    fun historyOf(tx: JdbcTransaction, userId: Long, limit: Int): Pair<List<Punishment>, Long> = tx.run {
+        require(limit > 0) { "limit must be positive: $limit" }
+        val rows = PunishmentTable.selectAll()
+            .where { PunishmentTable.userDiscordId eq userId }
+            .orderBy(PunishmentTable.id, SortOrder.DESC)
+            .limit(limit)
+            .map { it.toPunishment() }
+        val total = PunishmentTable.selectAll().where { PunishmentTable.userDiscordId eq userId }.count()
+        rows to total
     }
 
     override suspend fun blocks(userId: Long, productId: Long?): Boolean = database.transaction {

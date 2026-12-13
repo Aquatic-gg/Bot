@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -110,6 +111,99 @@ class AuditLogIT {
 
         assertEquals(emptyList(), log.historyOfUser(424242L))
         assertEquals(before, subjectCount())
+    }
+
+    private fun subjectOf(user: Long): Long = runBlocking {
+        database.transaction { exec("SELECT id FROM subjects WHERE discord_user_id = $user") { it.next(); it.getLong(1) } ?: error("no subject") }
+    }
+
+    @Test
+    fun `search by member returns what the user page returns, newest first`() = runBlocking {
+        val user = 555L
+        write(AuditTarget(AuditTargetKind.LICENSE, 1L), action = "license.create", affected = user)
+        write(AuditTarget(AuditTargetKind.LICENSE, 2L), action = "license.create", affected = 999L)
+        write(AuditTarget(AuditTargetKind.LICENSE, 3L), action = "license.revoke", affected = user)
+        write(AuditTarget(AuditTargetKind.USER, subjectOf(user)), action = "user.note")
+
+        val slice = log.search(AuditFilter(userId = user), 50)
+
+        assertEquals(log.pageOfUser(user).entries.map { it.id }.reversed(), slice.entries.map { it.id })
+        assertEquals(listOf("user.note", "license.revoke", "license.create"), slice.entries.map { it.action.value })
+        assertNull(slice.nextBefore)
+        assertEquals(mapOf(subjectOf(user) to user), slice.targetUsers)
+    }
+
+    @Test
+    fun `search by product and by actor each narrow to their own rows`() = runBlocking {
+        val other = Actor.Staff(222L)
+        write(AuditTarget(AuditTargetKind.PRODUCT, 7L), action = "product.create")
+        write(AuditTarget(AuditTargetKind.PRODUCT, 8L), action = "product.create", actor = other)
+        write(AuditTarget(AuditTargetKind.LICENSE, 7L), action = "license.create", actor = other)
+        write(AuditTarget(AuditTargetKind.PRODUCT, 7L), action = "product.update", actor = other)
+
+        assertEquals(listOf("product.update", "product.create"), log.search(AuditFilter(productId = 7L), 50).entries.map { it.action.value })
+        assertEquals(
+            listOf("product.update", "license.create", "product.create"),
+            log.search(AuditFilter(actorId = 222L), 50).entries.map { it.action.value },
+        )
+        assertEquals(listOf("product.update"), log.search(AuditFilter(productId = 7L, actorId = 222L), 50).entries.map { it.action.value })
+    }
+
+    @Test
+    fun `keyset pages walk every entry once with no gap and no duplicate, even when entries are appended between pages`() = runBlocking {
+        val product = AuditTarget(AuditTargetKind.PRODUCT, 7L)
+        repeat(5) { write(product, action = "product.update") }
+        val all = log.search(AuditFilter(productId = 7L), 50).entries.map { it.id }
+
+        val first = log.search(AuditFilter(productId = 7L), 2)
+        write(product, action = "product.update")
+        val second = log.search(AuditFilter(productId = 7L), 2, first.nextBefore)
+        val third = log.search(AuditFilter(productId = 7L), 2, second.nextBefore)
+
+        assertEquals(all, first.entries.map { it.id } + second.entries.map { it.id } + third.entries.map { it.id })
+        assertEquals(first.entries.last().id, first.nextBefore)
+        assertNull(third.nextBefore)
+    }
+
+    @Test
+    fun `a page that ends exactly on the last entry has no next page`() = runBlocking {
+        repeat(2) { write(AuditTarget(AuditTargetKind.PRODUCT, 7L)) }
+
+        assertNull(log.search(AuditFilter(productId = 7L), 2).nextBefore)
+    }
+
+    @Test
+    fun `search resolves product slugs and erased users, and refuses a page over fifty`() = runBlocking {
+        val user = 555L
+        database.transaction {
+            exec("INSERT INTO products (slug, name, status) VALUES ('crates', 'Crates', 'ACTIVE')")
+        }
+        val productId = database.transaction { exec("SELECT id FROM products WHERE slug = 'crates'") { it.next(); it.getLong(1) } ?: error("no product") }
+        write(AuditTarget(AuditTargetKind.PRODUCT, productId), action = "product.create")
+        write(AuditTarget(AuditTargetKind.LICENSE, 1L), affected = user)
+        write(AuditTarget(AuditTargetKind.USER, subjectOf(user)), action = "user.note")
+        database.transaction { exec("UPDATE subjects SET discord_user_id = NULL WHERE discord_user_id = $user") }
+
+        val bySubject = log.search(AuditFilter(actorId = 111L), 50)
+
+        assertEquals(mapOf(productId to "crates"), bySubject.productSlugs)
+        assertEquals(mapOf(subjectOf0(bySubject) to null), bySubject.targetUsers)
+        assertFailsWith<IllegalArgumentException> { log.search(AuditFilter(actorId = 111L), 51) }
+        assertFailsWith<IllegalArgumentException> { log.search(AuditFilter(actorId = 111L), 0) }
+    }
+
+    private fun subjectOf0(slice: AuditSlice): Long = slice.entries.single { it.target.kind == AuditTargetKind.USER }.target.id
+
+    @Test
+    fun `search for an unknown member or actor is empty and creates no subject, filters need one kind and not both member and product`() = runBlocking {
+        write(AuditTarget(AuditTargetKind.PRODUCT, 1L))
+        val before = subjectCount()
+
+        assertEquals(AuditSlice.EMPTY, log.search(AuditFilter(userId = 424242L), 50))
+        assertEquals(AuditSlice.EMPTY, log.search(AuditFilter(actorId = 424242L), 50))
+        assertEquals(before, subjectCount())
+        assertFailsWith<IllegalArgumentException> { AuditFilter() }
+        assertFailsWith<IllegalArgumentException> { AuditFilter(userId = 1L, productId = 2L) }
     }
 
     @Test

@@ -27,7 +27,7 @@ internal object AuditFormatter {
     }
 
     private fun line(entry: AuditEntry): String {
-        val changed = changedKeys(entry.before, entry.after)
+        val changed = entry.changedKeys()
         val keys = if (changed.isEmpty()) "" else " (${changed.joinToString(", ")})"
         val reason = MarkdownSanitizer.escape(entry.reason.replace(Regex("\\s+"), " "))
         val text = "<t:${entry.occurredAt.toEpochSecond()}:f> ${actor(entry.actor)} ${entry.action.value}: $reason$keys"
@@ -38,11 +38,5 @@ internal object AuditFormatter {
         is Actor.Staff -> "<@${actor.discordUserId}>"
         is Actor.System -> actor.source
         null -> "erased"
-    }
-
-    private fun changedKeys(before: Snapshot?, after: Snapshot?): List<String> {
-        val old = before?.values.orEmpty()
-        val new = after?.values.orEmpty()
-        return (old.keys + new.keys).filter { old[it] != new[it] || (it in old) != (it in new) }.sorted()
     }
 }

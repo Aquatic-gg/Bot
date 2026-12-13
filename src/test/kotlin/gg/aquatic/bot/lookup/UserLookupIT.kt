@@ -127,6 +127,54 @@ class UserLookupIT {
     }
 
     @Test
+    fun `the punishment history lists ended and active ones newest first, counts older ones, reads nobody else and is recorded`() {
+        val tags = fixture.product("tags")
+        val first = punish(member, PunishmentType.WARN, tags)
+        val pardoned = punish(member, PunishmentType.MUTE)
+        runBlocking { punishments.pardon(staff, reason, pardoned.id) }
+        val active = punish(member, PunishmentType.LICENSE_SUSPEND, duration = Duration.ofDays(2))
+        punish(other, PunishmentType.WARN)
+        repeat(50) { punish(member, PunishmentType.WARN) }
+        val path = "/api/v1/admin/users/{userId}/punishments"
+
+        val history = runBlocking { lookup().punishments(staff, roles, member, path) }
+
+        assertEquals(50, history.entries.size)
+        assertEquals(3L, history.older)
+        assertEquals(history.entries.map { it.id }.sortedDescending(), history.entries.map { it.id })
+        assertTrue(history.entries.none { it.id in listOf(first.id, pardoned.id, active.id) })
+        val small = runBlocking { lookup().punishments(staff, roles, other, path) }
+        assertEquals(1, small.entries.size)
+        assertEquals(0L, small.older)
+
+        val event = trail.of(StaffAuditAction.PUNISHMENT_LIST).first()
+        assertEquals(member, event.subjectId)
+        assertEquals(staff.discordUserId, event.actorId)
+        assertEquals(path, event.path)
+    }
+
+    @Test
+    fun `the history carries ended punishments with their product and end, and an unknown member has none`() {
+        val tags = fixture.product("tags")
+        val warn = punish(member, PunishmentType.WARN, tags)
+        val mute = punish(member, PunishmentType.MUTE)
+        runBlocking { punishments.pardon(staff, reason, mute.id) }
+        val before = subjects()
+
+        val history = runBlocking { lookup().punishments(staff, roles, member, "/p") }
+        val unknown = runBlocking { lookup().punishments(staff, roles, 9_999L, "/p") }
+
+        assertEquals(listOf(mute.id, warn.id), history.entries.map { it.id })
+        assertNotNull(history.entries.first().endedAt)
+        assertNotNull(history.entries.first().endKind)
+        assertNull(history.entries.last().endedAt)
+        assertEquals(UserProfile.ProductRef(tags, "tags", "Crates"), history.entries.last().product)
+        assertNull(history.entries.first().product)
+        assertEquals(PunishmentHistory(9_999L, emptyList(), 0L), unknown)
+        assertEquals(before, subjects())
+    }
+
+    @Test
     fun `a failing trail does not refuse the lookup, a cancelled one does`() {
         fixture.license(fixture.product(), member, null)
         val failing = StaffAuditTrail { throw IllegalStateException("audit down") }

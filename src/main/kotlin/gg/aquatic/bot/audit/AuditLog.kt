@@ -1,6 +1,7 @@
 package gg.aquatic.bot.audit
 
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.product.ProductTable
 import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
@@ -8,6 +9,8 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.alias
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -40,6 +43,62 @@ class AuditLog(private val database: Database) {
         }
     }
 
+    /**
+     * One keyset page of the entries matching [filter], newest first: the [limit] newest with an id below [before] (none
+     * means from the newest). The page costs at most [limit] + 1 rows and no count, and it stays stable while entries are
+     * appended or purged. A member or product search runs on the target and affected-subject indexes; a search by actor
+     * alone has no index, so it is page-bounded, not indexed: it walks the table backwards by id until [limit] rows
+     * match. An unknown member or actor has no entries and gets no subject.
+     */
+    suspend fun search(filter: AuditFilter, limit: Int, before: Long? = null): AuditSlice = database.transaction {
+        require(limit in 1..MAX_PAGE) { "limit must be 1..$MAX_PAGE: $limit" }
+        val conditions = mutableListOf<Op<Boolean>>()
+        if (filter.userId != null) {
+            val subject = subjectOf(filter.userId) ?: return@transaction AuditSlice.EMPTY
+            conditions += ((AuditTable.targetKind eq AuditTargetKind.USER.name) and (AuditTable.targetId eq subject)) or
+                (AuditTable.affectedSubject eq subject)
+        }
+        if (filter.productId != null) {
+            conditions += (AuditTable.targetKind eq AuditTargetKind.PRODUCT.name) and (AuditTable.targetId eq filter.productId)
+        }
+        if (filter.actorId != null) {
+            val subject = subjectOf(filter.actorId) ?: return@transaction AuditSlice.EMPTY
+            conditions += AuditTable.actorSubject eq subject
+        }
+        if (before != null) conditions += AuditTable.id less before
+
+        val staff = SubjectTable.alias("staff")
+        val rows = AuditTable
+            .join(staff, JoinType.LEFT, AuditTable.actorSubject, staff[SubjectTable.id])
+            .selectAll()
+            .where(conditions.reduce { all, next -> all and next })
+            .orderBy(AuditTable.id, SortOrder.DESC)
+            .limit(limit + 1)
+            .map { row -> row.toEntry(row[staff[SubjectTable.discordUserId]]) }
+        val entries = rows.take(limit)
+        AuditSlice(
+            entries = entries,
+            targetUsers = targetUsers(entries),
+            productSlugs = productSlugs(entries),
+            nextBefore = if (rows.size > limit) entries.last().id else null,
+        )
+    }
+
+    private fun JdbcTransaction.subjectOf(discordUserId: Long): Long? =
+        SubjectTable.selectAll().where { SubjectTable.discordUserId eq discordUserId }.singleOrNull()?.get(SubjectTable.id)
+
+    private fun JdbcTransaction.targetUsers(entries: List<AuditEntry>): Map<Long, Long?> {
+        val ids = entries.filter { it.target.kind == AuditTargetKind.USER }.map { it.target.id }.toSet()
+        if (ids.isEmpty()) return emptyMap()
+        return SubjectTable.selectAll().where { SubjectTable.id inList ids }.associate { it[SubjectTable.id] to it[SubjectTable.discordUserId] }
+    }
+
+    private fun JdbcTransaction.productSlugs(entries: List<AuditEntry>): Map<Long, String> {
+        val ids = entries.filter { it.target.kind == AuditTargetKind.PRODUCT }.map { it.target.id }.toSet()
+        if (ids.isEmpty()) return emptyMap()
+        return ProductTable.selectAll().where { ProductTable.id inList ids }.associate { it[ProductTable.id] to it[ProductTable.slug] }
+    }
+
     private fun JdbcTransaction.query(limit: Int, where: () -> Op<Boolean>): AuditPage {
         require(limit in 1..MAX_LIMIT) { "limit must be 1..$MAX_LIMIT: $limit" }
         val staff = SubjectTable.alias("staff")
@@ -70,5 +129,6 @@ class AuditLog(private val database: Database) {
     private companion object {
         const val DEFAULT_LIMIT = 25
         const val MAX_LIMIT = 500
+        const val MAX_PAGE = 50
     }
 }

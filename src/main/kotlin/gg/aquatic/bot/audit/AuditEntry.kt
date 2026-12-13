@@ -14,3 +14,10 @@ data class AuditEntry(
     val before: Snapshot?,
     val after: Snapshot?,
 )
+
+/** The names, sorted, of the snapshot keys that differ between before and after; never their values. */
+fun AuditEntry.changedKeys(): List<String> {
+    val old = before?.values.orEmpty()
+    val new = after?.values.orEmpty()
+    return (old.keys + new.keys).filter { old[it] != new[it] || (it in old) != (it in new) }.sorted()
+}

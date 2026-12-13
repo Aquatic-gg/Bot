@@ -71,6 +71,21 @@ class UserLookup(
         return profile
     }
 
+    /** The newest [HISTORY_LIMIT] punishments of [userId], recorded as an access like [profile]; empty for a member with none. */
+    suspend fun punishments(actor: Actor.Staff, roleIds: Set<Long>, userId: Long, path: String): PunishmentHistory {
+        val history = database.transaction {
+            val (rows, total) = punishments.historyOf(this, userId, HISTORY_LIMIT)
+            val refs = products(this, rows.mapNotNull { it.productId })
+            PunishmentHistory(
+                userId = userId,
+                entries = rows.map { PunishmentHistory.Past(it.id, it.type, it.productId?.let(refs::get), it.createdAt, it.expiresAt, it.endedAt, it.endKind) },
+                older = (total - rows.size).coerceAtLeast(0),
+            )
+        }
+        record(actor, roleIds, StaffAuditAction.PUNISHMENT_LIST, path, userId)
+        return history
+    }
+
     /** License [licenseId] with its holder and open grants, or null when there is none; a miss is not an access and is not recorded. */
     suspend fun license(actor: Actor.Staff, roleIds: Set<Long>, licenseId: Long, path: String): LicenseDetail? {
         val now = clock.instant()
@@ -119,5 +134,6 @@ class UserLookup(
     private companion object {
         const val GRANT_LIMIT = 50
         const val TICKET_LIMIT = 10
+        const val HISTORY_LIMIT = 50
     }
 }
