@@ -8,6 +8,15 @@ class ProductRulesTest {
     private fun accepted(validation: Validation<*>) = validation is Validation.Valid
 
     @Test
+    fun `a ping role equal to the product role is refused when both are given`() {
+        assertEquals(false, accepted(ProductRules.input("crates", "Crates", 5L, null, null, null, pingRoleId = 5L)))
+        assertEquals(true, accepted(ProductRules.input("crates", "Crates", 5L, null, null, null, pingRoleId = 6L)))
+        assertEquals(false, accepted(ProductRules.patch(discordRoleId = Change.To(5L), pingRoleId = Change.To(5L))))
+        assertEquals(true, accepted(ProductRules.patch(discordRoleId = Change.To(5L), pingRoleId = Change.To(6L))))
+        assertEquals(true, accepted(ProductRules.patch(discordRoleId = Change.To(5L), pingRoleId = Change.To(null))))
+    }
+
+    @Test
     fun `slug table`() {
         val cases = mapOf(
             "ab" to true,
@@ -135,6 +144,54 @@ class ProductRulesTest {
         listOf("http://example.com/v", "ftp://example.com/v", "javascript:1", "https://", "https://u:p@example.com/v", "").forEach {
             assertEquals(false, accepted(ProductRules.versionSource(it)), "source '$it'")
         }
+    }
+
+    @Test
+    fun `bstats plugin id table`() {
+        val cases = mapOf(1 to true, 3_456 to true, 9_999_999 to true, 10_000_000 to false, 0 to false, -5 to false)
+        cases.forEach { (id, expected) -> assertEquals(expected, accepted(ProductRules.bstatsId(id)), "id $id") }
+    }
+
+    @Test
+    fun `github repository is owner slash name, lower-cased, and a repository address is reduced to it`() {
+        val valid = mapOf(
+            "Aquatic-gg/Bot" to "aquatic-gg/bot",
+            "  owner/my.repo_1 " to "owner/my.repo_1",
+            "https://github.com/Aquatic-gg/Bot" to "aquatic-gg/bot",
+            "https://github.com/aquatic-gg/bot/" to "aquatic-gg/bot",
+            "https://www.github.com/a/b" to "a/b",
+            "https://github.com/Aquatic-gg/Crates.git" to "aquatic-gg/crates",
+            "aquatic-gg/crates.git" to "aquatic-gg/crates",
+        )
+        valid.forEach { (raw, expected) ->
+            assertEquals(expected, assertIs<Validation.Valid<String>>(ProductRules.githubRepo(raw), raw).value)
+        }
+        listOf(
+            "", "owner", "owner/", "/name", "a/b/c", "owner/na me", "owner/..", "owner/.", "-/x".repeat(2), "ow ner/x", "o/" + "n".repeat(101),
+            "https://github.com/a/b/releases", "http://github.com/a/b", "https://gitlab.com/a/b", "https://github.com/a", "a/b\nc", "../../etc/passwd",
+            "o".repeat(40) + "/x",
+        ).forEach { assertEquals(false, accepted(ProductRules.githubRepo(it)), "repo '$it'") }
+    }
+
+    @Test
+    fun `input and patch carry the source fields and refuse bad ones`() {
+        val good = ProductRules.input("crates", "Crates", null, null, null, null, bstatsPluginId = 77, githubRepo = "A/B", pingRoleId = 9L)
+        assertEquals(
+            ProductInput("crates", "Crates", null, null, null, null, 77, "a/b", 9L),
+            assertIs<Validation.Valid<ProductInput>>(good).value,
+        )
+        assertEquals(false, accepted(ProductRules.input("crates", "Crates", null, null, null, null, bstatsPluginId = 0)))
+        assertEquals(false, accepted(ProductRules.input("crates", "Crates", null, null, null, null, githubRepo = "nope")))
+        assertEquals(false, accepted(ProductRules.input("crates", "Crates", null, null, null, null, pingRoleId = 0L)))
+
+        val patch = ProductRules.patch(bstatsPluginId = Change.To(5), githubRepo = Change.To(null), pingRoleId = Change.To(null))
+        assertEquals(
+            ProductPatch(null, null, Change.Keep, Change.Keep, Change.Keep, Change.Keep, Change.To(5), Change.To(null), Change.To(null)),
+            assertIs<Validation.Valid<ProductPatch>>(patch).value,
+        )
+        assertEquals(false, accepted(ProductRules.patch(bstatsPluginId = Change.To(10_000_000))))
+        assertEquals(false, accepted(ProductRules.patch(githubRepo = Change.To("a/b/c"))))
+        assertEquals(false, accepted(ProductRules.patch(pingRoleId = Change.To(-1L))))
     }
 
     @Test

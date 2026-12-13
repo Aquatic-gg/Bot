@@ -1,0 +1,6 @@
+[
+  {"id":"aaa","name":"Crates old","version_number":"1.0.0","version_type":"release","game_versions":["1.20.4"],"loaders":["paper"],"date_published":"2025-01-10T09:00:00.000000Z"},
+  {"id":"bbb","name":"Crates beta","version_number":"2.0.0-beta.1","version_type":"beta","game_versions":["1.21"],"loaders":["paper"],"date_published":"2025-03-01T09:00:00.000000Z"},
+  {"id":"ccc","name":"Crates 1.5","version_number":"1.5.0","version_type":"release","game_versions":["1.21"],"loaders":["paper"],"date_published":"2025-02-01T09:00:00.123456Z"},
+  {"id":"ddd","name":"Crates undated","version_number":"9.9.9","version_type":"release","game_versions":["1.21"],"loaders":["paper"],"date_published":"yesterday"}
+]

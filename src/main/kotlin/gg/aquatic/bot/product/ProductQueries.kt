@@ -73,5 +73,8 @@ internal object ProductQueries {
         createdAt = this[ProductTable.createdAt],
         updatedAt = this[ProductTable.updatedAt],
         listings = listings,
+        bstatsPluginId = this[ProductTable.bstatsPluginId],
+        githubRepo = this[ProductTable.githubRepo],
+        pingRoleId = this[ProductTable.pingRoleId],
     )
 }

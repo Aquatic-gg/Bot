@@ -11,6 +11,7 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.schedule.ScheduledJob
+import gg.aquatic.bot.stats.StatsStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -21,7 +22,7 @@ import java.time.Clock
 /**
  * Every part of the ticket feature, built from its configuration so [gg.aquatic.bot.app.BotApplication] lists it once.
  * As a service it checks, once Discord is connected, that the bot may use the ticket channel; until that check passes
- * and whenever it fails, nobody can open a ticket and the reason is logged. On stop it cancels the log analyses, then closes the text fetcher's derived client and the lookups' client.
+ * and whenever it fails, nobody can open a ticket and the reason is logged. The version hint reads the stored [stats]. On stop it cancels the log analyses, then closes the text fetcher's derived client and the analysis client.
  */
 class TicketModule(
     private val config: TicketConfig,
@@ -31,8 +32,9 @@ class TicketModule(
     catalog: ProductCatalog,
     guild: () -> Guild?,
     gate: TicketGate,
+    stats: StatsStore,
     clock: Clock = Clock.systemUTC(),
-    private val client: HttpClient = versionClient(),
+    private val client: HttpClient = analysisClient(),
 ) : Service {
     override val name: String = "tickets"
 
@@ -52,7 +54,7 @@ class TicketModule(
     )
     private val service = TicketService(
         store, audited, discord, gateWhenReady(gate), catalog,
-        TranscriptWriter(transcripts, discord), config.supportRoleId, VersionLookup(client, clock), analysis,
+        TranscriptWriter(transcripts, discord), config.supportRoleId, VersionLookup(stats), analysis,
     )
 
     val interactions = TicketInteractions(service, guildId, config.channelId, config.supportRoleId, analysis = analysis)
@@ -82,7 +84,7 @@ class TicketModule(
         const val CONNECT_TIMEOUT_MILLIS = 3_000L
         const val REQUEST_TIMEOUT_MILLIS = 5_000L
 
-        fun versionClient() = HttpClient(CIO) {
+        fun analysisClient() = HttpClient(CIO) {
             followRedirects = false
             install(HttpTimeout) {
                 connectTimeoutMillis = CONNECT_TIMEOUT_MILLIS

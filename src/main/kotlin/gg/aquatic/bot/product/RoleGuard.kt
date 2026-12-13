@@ -19,12 +19,15 @@ class RoleGuard(private val protectedRoleIds: Set<Long> = emptySet()) {
         !self.canInteract(role) -> "The bot cannot manage that role: move the bot's role above it."
         !invoker.hasPermission(Permission.MANAGE_ROLES) -> "You need the Manage Roles permission to tie a role to a product."
         !invoker.canInteract(role) -> "That role is not below your highest role, so you cannot tie it to a product."
-        role.permissions.any { it in DANGEROUS } -> "A role with administrator, management or moderation permissions cannot be a product role."
+        carriesDangerousPermission(role) -> "A role with administrator, management or moderation permissions cannot be a product role."
         else -> null
     }
 
-    private companion object {
-        val DANGEROUS: Set<Permission> = Permission.entries.filterTo(mutableSetOf()) { "MANAGE" in it.name } + setOf(
+    companion object {
+        /** Whether [role] holds a permission that a product or ping role must never carry. */
+        fun carriesDangerousPermission(role: Role): Boolean = role.permissions.any { it in DANGEROUS }
+
+        private val DANGEROUS: Set<Permission> = Permission.entries.filterTo(mutableSetOf()) { "MANAGE" in it.name } + setOf(
             Permission.ADMINISTRATOR,
             Permission.KICK_MEMBERS,
             Permission.BAN_MEMBERS,

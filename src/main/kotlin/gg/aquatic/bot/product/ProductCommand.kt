@@ -29,8 +29,11 @@ class ProductCommand(
                 text("reason", "Why, recorded in the audit log"),
                 OptionData(OptionType.ROLE, ROLE, "Role given to license holders"),
                 OptionData(OptionType.CHANNEL, CATEGORY, "Ticket category").setChannelTypes(ChannelType.CATEGORY),
-                OptionData(OptionType.STRING, VERSION_SOURCE, "https URL the latest version is read from"),
+                OptionData(OptionType.STRING, VERSION_SOURCE, "SpigotMC, BuiltByBit, Modrinth or GitHub page or API URL the stats are read from"),
                 OptionData(OptionType.STRING, SUPPORTED_VERSIONS, "Supported game versions, such as 1.20-1.21.x"),
+                bstatsId("bStats plugin id the server and player numbers are read from"),
+                OptionData(OptionType.STRING, GITHUB_REPO, "GitHub repository whose releases are announced, owner/name"),
+                OptionData(OptionType.ROLE, PING_ROLE, "Role members opt in to for release pings"),
             ),
             SubcommandData("edit", "Changes a product").addOptions(
                 text("slug", "The product to change"),
@@ -41,6 +44,9 @@ class ProductCommand(
                 OptionData(OptionType.CHANNEL, CATEGORY, "New ticket category").setChannelTypes(ChannelType.CATEGORY),
                 OptionData(OptionType.STRING, VERSION_SOURCE, "New version source URL"),
                 OptionData(OptionType.STRING, SUPPORTED_VERSIONS, "New supported versions"),
+                bstatsId("New bStats plugin id"),
+                OptionData(OptionType.STRING, GITHUB_REPO, "New GitHub repository, owner/name"),
+                OptionData(OptionType.ROLE, PING_ROLE, "New release ping role"),
                 OptionData(OptionType.STRING, CLEAR, "A field to empty").addChoices(CLEARABLE.map { Command.Choice(it, it) }),
             ),
             SubcommandData("remove", "Archives a product; licenses and history stay").addOptions(
@@ -104,6 +110,9 @@ class ProductCommand(
             event.getOption(CATEGORY)?.asChannel?.idLong,
             string(event, VERSION_SOURCE),
             string(event, SUPPORTED_VERSIONS),
+            event.getOption(BSTATS_ID)?.asLong?.let(::bstatsValue),
+            string(event, GITHUB_REPO),
+            event.getOption(PING_ROLE)?.asRole?.idLong,
         )
         return when (input) {
             is Validation.Invalid -> input.message
@@ -124,6 +133,9 @@ class ProductCommand(
             change(event.getOption(CATEGORY)?.asChannel?.idLong, cleared == CATEGORY),
             change(string(event, VERSION_SOURCE), cleared == VERSION_SOURCE),
             change(string(event, SUPPORTED_VERSIONS), cleared == SUPPORTED_VERSIONS),
+            change(event.getOption(BSTATS_ID)?.asLong?.let(::bstatsValue), cleared == BSTATS_ID),
+            change(string(event, GITHUB_REPO), cleared == GITHUB_REPO),
+            change(event.getOption(PING_ROLE)?.asRole?.idLong, cleared == PING_ROLE),
         )
         return when (patch) {
             is Validation.Invalid -> patch.message
@@ -142,12 +154,14 @@ class ProductCommand(
         }
     }
 
-    /** The first problem with the role or category option, or null when neither is given or both are acceptable. */
+    /** The first problem with a role or category option, or null when none is given or all are acceptable. */
     private fun optionProblem(event: SlashCommandInteractionEvent): String? {
-        event.getOption(ROLE)?.asRole?.let { role ->
-            val self = event.guild?.selfMember ?: return "This command only works in the server."
-            val invoker = event.member ?: return "This command only works in the server."
-            roles.problem(role, self, invoker)?.let { return it }
+        for (name in listOf(ROLE, PING_ROLE)) {
+            event.getOption(name)?.asRole?.let { role ->
+                val self = event.guild?.selfMember ?: return "This command only works in the server."
+                val invoker = event.member ?: return "This command only works in the server."
+                roles.problem(role, self, invoker)?.let { return it }
+            }
         }
         event.getOption(CATEGORY)?.asChannel?.let { channel ->
             if (channel.type != ChannelType.CATEGORY) return "The ticket category must be a category."
@@ -167,6 +181,9 @@ class ProductCommand(
             is ProductError.SlugTaken -> "The slug ${code(failure.slug)} is already used by a product."
             is ProductError.SlugLocked -> "${code(failure.slug)} has licenses, so its slug can no longer change."
             is ProductError.RoleTaken -> "That role already belongs to another product."
+            is ProductError.PingRoleTaken -> "That role is already a ping role, a product role, a subuser role or a retired role."
+            ProductError.SameRoles -> "The ping role must differ from the product role."
+            is ProductError.GithubRepoTaken -> "The repository ${code(failure.githubRepo)} already belongs to another product."
             is ProductError.NotFound -> "Unknown product ${code(failure.slug)}."
             is ProductError.AlreadyArchived -> "${code(failure.slug)} is already archived."
             is ProductError.ListingMissing -> "${code(failure.slug)} has no ${failure.marketplace.name.lowercase()} listing."
@@ -185,6 +202,12 @@ class ProductCommand(
 
     private fun text(name: String, description: String) = OptionData(OptionType.STRING, name, description, true)
 
+    private fun bstatsId(description: String) = OptionData(OptionType.INTEGER, BSTATS_ID, description)
+        .setRequiredRange(1, ProductRules.MAX_BSTATS_ID.toLong())
+
+    /** A value outside the Int range cannot be a valid id; the rules then refuse the clamped number. */
+    private fun bstatsValue(value: Long): Int = value.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+
     private fun marketplace() = OptionData(OptionType.STRING, "marketplace", "Marketplace", true)
         .addChoices(Marketplace.entries.map { Command.Choice(it.name.lowercase(), it.name) })
 
@@ -193,7 +216,10 @@ class ProductCommand(
         const val CATEGORY = "category"
         const val VERSION_SOURCE = "version-source"
         const val SUPPORTED_VERSIONS = "supported-versions"
+        const val BSTATS_ID = "bstats-id"
+        const val GITHUB_REPO = "github-repo"
+        const val PING_ROLE = "ping-role"
         const val CLEAR = "clear"
-        val CLEARABLE = listOf(ROLE, CATEGORY, VERSION_SOURCE, SUPPORTED_VERSIONS)
+        val CLEARABLE = listOf(ROLE, CATEGORY, VERSION_SOURCE, SUPPORTED_VERSIONS, BSTATS_ID, GITHUB_REPO, PING_ROLE)
     }
 }

@@ -8,6 +8,7 @@ class FakeGuildRoleGateway(members: Map<Long, Set<Long>> = emptyMap()) : GuildRo
     val members = ConcurrentHashMap<Long, Set<Long>>(members)
     val calls = CopyOnWriteArrayList<String>()
     val failingReads = ConcurrentHashMap.newKeySet<Long>()
+    val dangerous = ConcurrentHashMap.newKeySet<Long>()
     val results = ConcurrentHashMap<String, RoleChangeResult>()
 
     override suspend fun rolesOf(userId: Long): Set<Long>? {
@@ -19,6 +20,8 @@ class FakeGuildRoleGateway(members: Map<Long, Set<Long>> = emptyMap()) : GuildRo
     override suspend fun add(userId: Long, roleId: Long, reason: String): RoleChangeResult = change(userId, roleId, "add") { it + roleId }
 
     override suspend fun remove(userId: Long, roleId: Long, reason: String): RoleChangeResult = change(userId, roleId, "remove") { it - roleId }
+
+    override suspend fun dangerousRoles(roleIds: Set<Long>): Set<Long> = roleIds.filterTo(mutableSetOf()) { it in dangerous }
 
     override suspend fun membersWithAnyRole(roleIds: Set<Long>): Set<Long> =
         members.filterValues { roles -> roles.any { it in roleIds } }.keys

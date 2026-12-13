@@ -16,6 +16,9 @@ class CommandRegistry {
     /** The buttons that go with the commands; the Discord service routes every button click here. */
     val buttons = ButtonRegistry()
 
+    /** The select menus that go with the commands; the Discord service routes every string select submission here. */
+    val selects = SelectRegistry()
+
     fun register(command: SlashCommand) {
         val name = command.data.name
         require(commands.putIfAbsent(name, command) == null) { "Slash command /$name is registered twice" }
