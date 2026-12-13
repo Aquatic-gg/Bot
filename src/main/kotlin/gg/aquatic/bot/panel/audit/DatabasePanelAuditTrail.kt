@@ -31,9 +31,11 @@ import kotlin.time.Duration.Companion.seconds
  * logout. An event whose write failed or is still running after [wait] goes to [fallback] (a log line) and a warning.
  * A write that is merely slow can still land afterwards, so such an event may appear in both places.
  *
- * Events that carry no staff member (a refused or failed login at the callback) are written at most [ANONYMOUS_LIMIT] a
- * minute, because anybody can cause them and each row is permanent; the rest are counted and the count is logged by the
- * periodic [run]. Refused write calls have their own limit in the rejection audit and are not counted twice.
+ * Events that carry no staff member and every refused or failed login (also one of a signed-in non-staff Discord user,
+ * who has an id but no staff role) are written at most [ANONYMOUS_LIMIT] a minute together, because anybody can cause
+ * them and each row is permanent; the rest are counted and the count is logged by the periodic [run]. Events of a staff
+ * member, such as sessions and revocations, are not capped. Refused write calls have their own limit in the rejection
+ * audit and are not counted twice.
  */
 class DatabasePanelAuditTrail internal constructor(
     private val persist: suspend (PanelAuditEvent) -> Unit,
@@ -49,7 +51,7 @@ class DatabasePanelAuditTrail internal constructor(
     override val interval: Duration = 30.seconds
 
     private val logger = LoggerFactory.getLogger(DatabasePanelAuditTrail::class.java)
-    private val anonymous = AuditBurstLimit(clock, ANONYMOUS_LIMIT, "panel events without a staff member", logger)
+    private val anonymous = AuditBurstLimit(clock, ANONYMOUS_LIMIT, "panel events anybody can cause", logger)
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + dispatcher)
 
@@ -64,7 +66,7 @@ class DatabasePanelAuditTrail internal constructor(
     override suspend fun run() = anonymous.closeWindowIfOver()
 
     override suspend fun record(event: PanelAuditEvent) {
-        if (event.actorId == null && event.action != PanelAuditAction.API_WRITE_REJECTED && !anonymous.admit()) return
+        if (isCapped(event) && !anonymous.admit()) return
         val write = scope.async { persist(event) }
         try {
             withTimeout(wait) { write.await() }
@@ -84,6 +86,12 @@ class DatabasePanelAuditTrail internal constructor(
         private val DEFAULT_WAIT = 2.seconds
         private val STOP_WAIT = 1500.milliseconds
         private const val NO_TARGET = 0L
+
+        private fun isCapped(event: PanelAuditEvent): Boolean = when (event.action) {
+            PanelAuditAction.LOGIN_DENIED -> true
+            PanelAuditAction.API_WRITE_REJECTED -> false
+            else -> event.actorId == null
+        }
 
         private suspend fun write(audited: AuditedTransactions, event: PanelAuditEvent) {
             val actor = event.actorId?.let(Actor::Staff) ?: Actor.System(event.action.key.substringBefore('.'))

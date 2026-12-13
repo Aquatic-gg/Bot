@@ -57,7 +57,8 @@ class RebuildHook(
 
     /**
      * Cancels the waiting and the retries at once. A POST already on the wire is shielded from that and gets
-     * [STOP_GRACE] to be answered; closing the transport then ends it, so the stop never takes longer than [stopTimeout].
+     * [STOP_GRACE] to be answered; stop then closes the transport and returns, so it never takes longer than
+     * [stopTimeout]. A protected POST that is still unanswered may keep running, up to [TIMEOUT], until the process exits.
      */
     override suspend fun stop() {
         signals.close()

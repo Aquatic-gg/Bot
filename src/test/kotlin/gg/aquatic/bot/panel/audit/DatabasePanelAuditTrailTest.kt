@@ -73,7 +73,31 @@ class DatabasePanelAuditTrailTest {
 
             assertEquals(22, written.size)
             val counts = appender.list.filter { "were not audited" in it.formattedMessage }.map { it.formattedMessage }
-            assertEquals(listOf("30 panel events without a staff member were not audited in the last minute"), counts)
+            assertEquals(listOf("30 panel events anybody can cause were not audited in the last minute"), counts)
+        } finally {
+            logger.detachAppender(appender)
+            trail.stop()
+        }
+    }
+
+    @Test
+    fun `refused logins of a signed-in non-staff user are capped like anonymous ones while staff events are not`() = runTest {
+        val logger = LoggerFactory.getLogger(DatabasePanelAuditTrail::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        val written = mutableListOf<PanelAuditEvent>()
+        val trail = DatabasePanelAuditTrail({ written += it }, fallback, 2.seconds, StandardTestDispatcher(testScheduler), MutableClock())
+        val denied = PanelAuditEvent.of(
+            Instant.EPOCH, 222L, emptySet(), PanelAuditAction.LOGIN_DENIED, PanelAuditOutcome.DENIED, "/panel/auth/callback", "not_member",
+        )
+        try {
+            repeat(21) { trail.record(denied) }
+            trail.record(event)
+
+            assertEquals(21, written.size)
+            assertEquals(1, written.count { it.action == PanelAuditAction.LOGIN })
+            assertEquals(20, written.count { it.action == PanelAuditAction.LOGIN_DENIED })
+            assertTrue(appender.list.any { "More than 20 panel events anybody can cause in a minute" in it.formattedMessage })
         } finally {
             logger.detachAppender(appender)
             trail.stop()

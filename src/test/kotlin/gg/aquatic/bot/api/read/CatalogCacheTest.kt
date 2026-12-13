@@ -5,11 +5,9 @@ import gg.aquatic.bot.product.ProductView
 import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import java.time.Duration
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -42,29 +40,28 @@ class CatalogCacheTest {
     }
 
     @Test
-    fun `a render of an older generation is never served to a reader that starts after the invalidation`() {
-        repeat(300) { round ->
-            val gate = CompletableDeferred<Unit>()
-            val staleLoad = AtomicBoolean(true)
-            val cache = CatalogCache(clock) {
-                if (staleLoad.compareAndSet(true, false)) {
-                    gate.await()
-                    listOf(view("stale"))
-                } else {
-                    listOf(view("current"))
-                }
+    fun `a stale load that finishes after the invalidation neither replaces the current render nor is served`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var loads = 0
+        val cache = CatalogCache(clock) {
+            val round = ++loads
+            if (round == 1) {
+                gate.await()
+                listOf(view("stale"))
+            } else {
+                listOf(view("current"))
             }
-            val writer = Thread { runBlocking { cache.get() } }.also { it.start() }
-            while (staleLoad.get()) Thread.onSpinWait()
-
-            cache.invalidate()
-            gate.complete(Unit)
-            val seen = mutableSetOf<String>()
-            repeat(200) { runBlocking { seen += cache.get().bySlug.keys } }
-            writer.join()
-
-            assertEquals(setOf("current"), seen, "round $round")
         }
+
+        val stale = async { cache.get() }
+        runCurrent()
+        cache.invalidate()
+        assertEquals(setOf("current"), cache.get().bySlug.keys)
+        gate.complete(Unit)
+        stale.await()
+
+        assertEquals(setOf("current"), cache.get().bySlug.keys)
+        assertEquals(2, loads)
     }
 
     @Test
