@@ -25,6 +25,9 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `DATABASE_POOL_SIZE` | no | Connection pool size 1 to 50, default `5` |
 | `DATABASE_SOCKET_TIMEOUT_SECONDS` | no | Seconds a database connection may wait for the server before the call fails (pgjdbc `socketTimeout`), 1 to 3600, default `30`; a statement that legitimately runs longer, such as a large migration, needs a higher value |
 | `LOG_LEVEL` | no | `TRACE`, `DEBUG`, `INFO`, `WARN` or `ERROR` (case-insensitive), default `INFO`; empty means the default, anything else stops the start |
+| `AUDIT_RETENTION_DAYS` | no | Days to keep audit entries, 30 to 3650; empty keeps them forever (the default), anything else stops the start |
+| `RECONCILE_INTERVAL_MINUTES` | no | Minutes between full role reconciliation passes, 5 to 1440, default `60`; anything else stops the start |
+| `CUSTOMER_ROLE_ID` | no | Role every license holder gets besides the product role; empty means no customer role, otherwise a positive role id |
 | `PANEL_BASE_URL` | with the panel | Public origin of the staff panel, `https://panel.example` (no path); plain `http` only for `localhost` |
 | `DISCORD_CLIENT_ID` | with the panel | OAuth2 client id of the Discord application |
 | `DISCORD_CLIENT_SECRET` | with the panel | OAuth2 client secret of the Discord application |
@@ -33,19 +36,49 @@ Environment variables only. A missing or invalid value stops the start with exit
 
 The four panel variables work as a group: none set means no panel, a partly set group stops the start naming the missing variables.
 
-The bot requests no privileged gateway intent (JDA always adds the unprivileged `GUILDS` one). A feature that needs `GUILD_MEMBERS` (for example a role reconciler) must add the intent in code and enable it in the developer portal.
+The bot requests one privileged gateway intent, `GUILD_MEMBERS` (for member joins and for finding who holds a product role). Enable **Server Members Intent** in the developer portal under Bot, Privileged Gateway Intents. Without it Discord refuses the login and the bot stops at start with an error naming the Server Members Intent. Members are not cached; the bot reads them from Discord when needed.
 
 ## Health
 
 - `GET /health/live` answers 200 while the process runs.
 - `GET /health/ready` answers 200 when the database and the Discord gateway are healthy, otherwise 503 with the names of the failing probes. The container healthcheck uses it.
 
+## Audit
+
+Every staff-initiated or system change is recorded in the `audit_log` table in the same transaction as the change (`AuditedTransactions.write`); a write that records no entry is rolled back, except one that found nothing to change and says so. Staff with the Manage Server permission query it with `/audit product slug:` (archived products too), `/audit license id:` and `/audit user user:` (private answer, newest entries, oldest first, with the count of older ones not shown).
+
+- **Append-only**: a database trigger refuses `UPDATE` and `TRUNCATE`, and `DELETE` unless the session sets `bot.audit_purge` inside `audit_log_purge`; the application role must not set it anywhere else. The bot has no code path that changes or removes an entry. The database owner can still disable triggers, so the guarantee holds against the bot, not against the operator.
+- **Retention**: with `AUDIT_RETENTION_DAYS` set, a daily job calls `audit_log_purge(days)`, the only way to delete entries; it removes whole entries older than the horizon and refuses less than 30 days. Unset, nothing is scheduled and entries are kept forever.
+- **Personal data**: people appear as a pseudonymous subject id; the Discord id lives only in the `subjects` table, so erasing a person means clearing that one column and the history stays intact (the actor then shows as `erased`). Snapshots hold no Discord user id (product role and category ids are stored). The reason text is free text kept immutably: staff must not put personal data in it.
+
+## Products
+
+Staff with the Manage Server permission manage the catalog; every answer is private and every write is audited with the invoking member and a required `reason` (3 to 500 characters).
+
+- `/product add slug name reason [role] [category] [version-source] [supported-versions]`
+- `/product edit slug reason [new-slug] [name] [role] [category] [version-source] [supported-versions] [clear]`: only the given fields change; `clear` empties one of role, category, version-source or supported-versions. An edit that changes nothing is refused.
+- `/product remove slug reason`: archives the product.
+- `/product list`: every product, archived ones included, cut to one message with a count of those left out.
+- `/product listing set slug marketplace url price currency reason` and `/product listing remove slug marketplace reason`: one listing per marketplace (BuiltByBit, SpigotMC, Polymart); the URL must be https on that marketplace, the price 0 to 10000 with at most two decimals, the currency USD or EUR.
+
+A product role cannot be @everyone, a role managed by an integration, a role above the bot, or a role another product already uses. Because a license grants it and the full pass strips it from everyone else, it must also carry no moderation power: a role with Administrator, any Manage permission, Kick, Ban, Timeout Members or Mention Everyone is refused. Whoever ties a role needs Manage Roles and a highest role above it. Changing or clearing a product's role takes the old role from everyone who holds it and gives the new one to the product's license holders shortly after the change commits. The old role is recorded as retired in the same transaction as the change; if taking it from any holder fails (Discord refuses or errors) or the bot stops first, it stays retired (managed, never granted) and every full pass retries until nobody holds it, so a restart or a Discord outage does not leave it behind. A role the bot cannot manage stays retired until it is moved below the bot or deleted. The ticket category must be a category channel.
+
+The **public read model** (`ProductCatalog.publicProducts`, `ProductView`) exposes the slug, name, status, listings, version source and supported versions only, never Discord ids or timestamps; the **admin model** (`Product`, `/product list`) adds the role, ticket category, id and timestamps. **Archiving** keeps the row, its listings, its history and (later) its licenses: an archived product stays in the admin list and in `/audit product`, is marked archived in the public read model, and cannot be archived twice.
+
+## Licenses and roles
+
+Discord roles are a projection of the licenses: a member holds a product role exactly while an active, unsuspended, unexpired license of that product names them (and the customer role while they hold any). The bot adds and removes only product roles and the customer role, never any other role.
+
+- A change to a license, and a member joining the guild, reconciles that member shortly after the change commits. A full pass runs every `RECONCILE_INTERVAL_MINUTES` over every license holder and every member holding a product role or a retired product role, so a role edited by hand is reverted at the next pass.
+- Role changes are paced at five per second; a member who left the guild is skipped, and a failure for one member is logged and never stops the others. If the database cannot be read, no role is removed.
+- The bot's own role must sit above every product role and the customer role, otherwise Discord refuses the change; the refusal is logged.
+
 ## Staff panel
 
 A server-rendered web panel under `/panel` for staff, off unless the panel variables are set. Staff sign in with Discord; what they may do follows their guild roles.
 
 1. In the Discord developer portal create (or reuse) an application and add the redirect URI `<PANEL_BASE_URL>/panel/auth/callback`. Put its client id and secret into `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. The login asks for the `identify` scope only and does not send `prompt`, so Discord's default consent applies: staff see the authorise screen at every sign-in.
-2. Set `PANEL_ROLE_PERMISSIONS`, for example `111111111111111111:dashboard.view;222222222222222222:*`. Permission keys: `dashboard.view` (the dashboard) and `sessions.manage` (list and end panel sessions). A member holding no listed role cannot sign in; the bot learns roles by asking Discord, so no privileged intent is needed.
+2. Set `PANEL_ROLE_PERMISSIONS`, for example `111111111111111111:dashboard.view;222222222222222222:*`. Permission keys: `dashboard.view` (the dashboard) and `sessions.manage` (list and end panel sessions). A member holding no listed role cannot sign in; the bot learns roles by asking Discord, which needs the Server Members Intent enabled in the developer portal (see above).
 3. Terminate TLS at a reverse proxy and point it at `HTTP_PORT`. Session cookies are `Secure`, so the panel needs https (except on `localhost`). Behind a proxy set `PANEL_TRUST_PROXY=true`: without it every visitor is keyed as the proxy's address and shares one login rate limit (the bot logs a warning at start when the base URL is https and the setting is off). The setting trusts exactly one proxy hop, the last `X-Forwarded-For` entry, so the proxy must overwrite or append to that header, and `HTTP_PORT` must be reachable from the proxy only (`HTTP_HOST` defaults to `0.0.0.0`; bind it to the proxy's network or firewall the port), otherwise a client could send the header itself. IPv6 clients are limited per /64. `PANEL_BASE_URL` is lowercased and its default port (443 for https, 80 for http) dropped, so it matches the `Origin` browsers send.
 
 Security model:
@@ -66,8 +99,12 @@ src/main/kotlin/gg/aquatic/bot
   Main.kt            entry point: config, start, exit code
   app/               BotApplication (composition root), Lifecycle, Service
   config/            environment to BotConfig, validation
-  discord/           DiscordService: login, guild command sync, gateway probe
-  command/           SlashCommand, CommandRegistry, HealthCommand
+  discord/           DiscordService: login, guild command sync, member joins, gateway probe
+  reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
+  license/           licenses: LicenseStore
+  command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
+  audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
+  product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   http/              HttpServer, HttpRoutes, HealthRoutes
   health/            HealthCheck and its probes
   persistence/       Database (Hikari + Exposed), Migrations
@@ -77,7 +114,7 @@ src/main/resources/db/migration   SQL migrations
 src/main/resources/panel/static   panel stylesheet and the vendored htmx script
 ```
 
-Services start in order (database, panel, HTTP, Discord, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
+Services start in order (database, panel, HTTP, Discord, role reconciler, scheduler) and stop in reverse on SIGTERM, each under its own time limit, inside Docker's default 10 second grace. A failing or hanging stop never blocks the rest, and a failed start releases what already started.
 
 ## Extending
 

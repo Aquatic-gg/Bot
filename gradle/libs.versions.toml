@@ -6,6 +6,7 @@ jda-ktx = "0.15.0"
 ktor = "3.6.2"
 exposed = "1.6.1"
 exposed-shift = "0.2.0"
+serialization = "1.13.0"
 hikari = "7.1.0"
 postgresql = "42.7.15"
 slf4j = "2.0.20"
@@ -26,7 +27,10 @@ ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 exposed-core = { module = "org.jetbrains.exposed:exposed-core", version.ref = "exposed" }
 exposed-jdbc = { module = "org.jetbrains.exposed:exposed-jdbc", version.ref = "exposed" }
+exposed-java-time = { module = "org.jetbrains.exposed:exposed-java-time", version.ref = "exposed" }
 exposed-shift = { module = "gg.aquatic:exposed-shift-exposed", version.ref = "exposed-shift" }
+exposed-shift-testing = { module = "gg.aquatic:exposed-shift-testing", version.ref = "exposed-shift" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }

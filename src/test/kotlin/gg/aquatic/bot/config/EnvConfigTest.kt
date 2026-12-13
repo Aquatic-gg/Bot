@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EnvConfigTest {
@@ -59,6 +60,9 @@ class EnvConfigTest {
             "DATABASE_POOL_SIZE" to listOf("0", "51", "many"),
             "DATABASE_SOCKET_TIMEOUT_SECONDS" to listOf("0", "3601", "-1", "soon"),
             "DATABASE_URL" to listOf("jdbc:mysql://db/bot", "db:5432/bot"),
+            "AUDIT_RETENTION_DAYS" to listOf("0", "29", "3651", "-30", "forever", "30.5"),
+            "RECONCILE_INTERVAL_MINUTES" to listOf("0", "4", "1441", "-5", "hourly", "5.5"),
+            "CUSTOMER_ROLE_ID" to listOf("0", "-1", "role", "12.5"),
         )
         for ((name, values) in cases) {
             for (value in values) {
@@ -143,6 +147,29 @@ class EnvConfigTest {
 
         assertTrue(problem.startsWith("LOG_LEVEL must be one of TRACE, DEBUG, INFO, WARN, ERROR"), problem)
         assertFalse("verbose-sentinel-6" in problem)
+    }
+
+    @Test
+    fun `audit retention is unset by default and accepts the boundaries`() {
+        assertNull(EnvConfig.load(valid).auditRetentionDays)
+        assertNull(EnvConfig.load(valid + ("AUDIT_RETENTION_DAYS" to "  ")).auditRetentionDays)
+        assertEquals(30, EnvConfig.load(valid + ("AUDIT_RETENTION_DAYS" to "30")).auditRetentionDays)
+        assertEquals(3650, EnvConfig.load(valid + ("AUDIT_RETENTION_DAYS" to " 3650 ")).auditRetentionDays)
+    }
+
+    @Test
+    fun `reconcile interval defaults to an hour and accepts the boundaries`() {
+        assertEquals(60, EnvConfig.load(valid).reconcileIntervalMinutes)
+        assertEquals(60, EnvConfig.load(valid + ("RECONCILE_INTERVAL_MINUTES" to " ")).reconcileIntervalMinutes)
+        assertEquals(5, EnvConfig.load(valid + ("RECONCILE_INTERVAL_MINUTES" to "5")).reconcileIntervalMinutes)
+        assertEquals(1440, EnvConfig.load(valid + ("RECONCILE_INTERVAL_MINUTES" to " 1440 ")).reconcileIntervalMinutes)
+    }
+
+    @Test
+    fun `customer role is optional and a positive id`() {
+        assertNull(EnvConfig.load(valid).customerRoleId)
+        assertNull(EnvConfig.load(valid + ("CUSTOMER_ROLE_ID" to "  ")).customerRoleId)
+        assertEquals(123456789012345678L, EnvConfig.load(valid + ("CUSTOMER_ROLE_ID" to " 123456789012345678 ")).customerRoleId)
     }
 
     @Test

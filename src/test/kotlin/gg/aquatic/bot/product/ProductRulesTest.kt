@@ -1,0 +1,163 @@
+package gg.aquatic.bot.product
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class ProductRulesTest {
+    private fun accepted(validation: Validation<*>) = validation is Validation.Valid
+
+    @Test
+    fun `slug table`() {
+        val cases = mapOf(
+            "ab" to true,
+            "crates-4" to true,
+            "a".repeat(32) to true,
+            "a".repeat(33) to false,
+            "a" to false,
+            "" to false,
+            "-ab" to false,
+            "ab-" to false,
+            "Crates" to false,
+            "cra tes" to false,
+            "cra_tes" to false,
+            "crates\n" to true,
+            "cr\nates" to false,
+            "../etc" to false,
+        )
+        cases.forEach { (slug, expected) -> assertEquals(expected, accepted(ProductRules.slug(slug)), "slug '$slug'") }
+    }
+
+    @Test
+    fun `name table`() {
+        val cases = mapOf(
+            "Aquatic Crates" to true,
+            "x" to true,
+            "n".repeat(100) to true,
+            "n".repeat(101) to false,
+            "" to false,
+            "   " to false,
+            "two\nlines" to false,
+            "tab\there" to false,
+        )
+        cases.forEach { (name, expected) -> assertEquals(expected, accepted(ProductRules.name(name)), "name '$name'") }
+    }
+
+    @Test
+    fun `listing url table`() {
+        val cases = listOf(
+            Triple(Marketplace.BUILTBYBIT, "https://builtbybit.com/resources/crates.1/", true),
+            Triple(Marketplace.BUILTBYBIT, "https://www.builtbybit.com/resources/crates.1/", true),
+            Triple(Marketplace.SPIGOTMC, "https://www.spigotmc.org/resources/crates.1/", true),
+            Triple(Marketplace.POLYMART, "https://polymart.org/product/1", true),
+            Triple(Marketplace.BUILTBYBIT, "javascript:alert(1)", false),
+            Triple(Marketplace.BUILTBYBIT, "http://builtbybit.com/resources/1", false),
+            Triple(Marketplace.BUILTBYBIT, "https://evil-builtbybit.com/resources/1", false),
+            Triple(Marketplace.BUILTBYBIT, "https://builtbybit.com.evil.io/resources/1", false),
+            Triple(Marketplace.BUILTBYBIT, "https://builtbybit.com@evil.io/", false),
+            Triple(Marketplace.BUILTBYBIT, "https://evil.io/builtbybit.com", false),
+            Triple(Marketplace.BUILTBYBIT, "https://builtbybit.com:8443/x", false),
+            Triple(Marketplace.BUILTBYBIT, "https://builtbybit.com/with space", false),
+            Triple(Marketplace.BUILTBYBIT, "https://builtbybit.com/x\nnext", false),
+            Triple(Marketplace.SPIGOTMC, "https://builtbybit.com/resources/1", false),
+            Triple(Marketplace.BUILTBYBIT, "https://builtbybit.com/" + "a".repeat(300), false),
+            Triple(Marketplace.BUILTBYBIT, "", false),
+        )
+        cases.forEach { (marketplace, url, expected) ->
+            assertEquals(expected, accepted(ProductRules.listing(marketplace, url, "1", "USD")), "url '$url' on $marketplace")
+        }
+    }
+
+    @Test
+    fun `listing url length boundary is 300`() {
+        val prefix = "https://builtbybit.com/"
+        assertEquals(true, accepted(ProductRules.listing(Marketplace.BUILTBYBIT, prefix + "a".repeat(300 - prefix.length), "1", "USD")))
+        assertEquals(false, accepted(ProductRules.listing(Marketplace.BUILTBYBIT, prefix + "a".repeat(301 - prefix.length), "1", "USD")))
+    }
+
+    @Test
+    fun `price table gives minor units`() {
+        val cases = mapOf(
+            "0" to 0,
+            "9.99" to 999,
+            "9.9" to 990,
+            "10" to 1000,
+            "10000" to 1_000_000,
+            "10000.00" to 1_000_000,
+        )
+        cases.forEach { (price, minor) ->
+            val result = ProductRules.listing(Marketplace.POLYMART, "https://polymart.org/p", price, "EUR")
+            assertEquals(minor, (assertIs<Validation.Valid<ListingInput>>(result, "price $price")).value.listing.priceMinor)
+        }
+    }
+
+    @Test
+    fun `hostile prices are refused`() {
+        listOf("10000.001", "10000.01", "10001", "-1", "1.234", "", "abc", "1,5", "1e3", " ", "100000", ".5").forEach { price ->
+            assertEquals(
+                false,
+                accepted(ProductRules.listing(Marketplace.POLYMART, "https://polymart.org/p", price, "USD")),
+                "price '$price'",
+            )
+        }
+    }
+
+    @Test
+    fun `currency table`() {
+        assertEquals(true, accepted(ProductRules.listing(Marketplace.POLYMART, "https://polymart.org/p", "1", "eur")))
+        listOf("GBP", "", "US", "USDD").forEach { currency ->
+            assertEquals(false, accepted(ProductRules.listing(Marketplace.POLYMART, "https://polymart.org/p", "1", currency)), currency)
+        }
+    }
+
+    @Test
+    fun `supported versions table`() {
+        val cases = mapOf(
+            "1.20-1.21.x" to true,
+            "1.8, 1.12.2+" to true,
+            "1" to true,
+            "1" + "0".repeat(99) to true,
+            "1" + "0".repeat(100) to false,
+            "" to false,
+            ".1" to false,
+            "x" to false,
+            "1.20; DROP" to false,
+            "1.20\n1.21" to false,
+        )
+        cases.forEach { (versions, expected) ->
+            assertEquals(expected, accepted(ProductRules.supportedVersions(versions)), "versions '$versions'")
+        }
+    }
+
+    @Test
+    fun `version source must be a short https url`() {
+        assertEquals(true, accepted(ProductRules.versionSource("https://example.com/versions.json")))
+        listOf("http://example.com/v", "ftp://example.com/v", "javascript:1", "https://", "https://u:p@example.com/v", "").forEach {
+            assertEquals(false, accepted(ProductRules.versionSource(it)), "source '$it'")
+        }
+    }
+
+    @Test
+    fun `input reports the first bad field and builds a trimmed value otherwise`() {
+        val good = ProductRules.input("  crates ", " Aquatic Crates ", 5L, 6L, "https://example.com/v", "1.21")
+        assertEquals(
+            ProductInput("crates", "Aquatic Crates", 5L, 6L, "https://example.com/v", "1.21"),
+            assertIs<Validation.Valid<ProductInput>>(good).value,
+        )
+        assertEquals(false, accepted(ProductRules.input("crates", "ok", 0L, null, null, null)))
+        assertEquals(false, accepted(ProductRules.input("crates", "two\nlines", null, null, null, null)))
+        assertEquals(false, accepted(ProductRules.input("Bad Slug", "ok", null, null, null, null)))
+    }
+
+    @Test
+    fun `patch validates only what it changes and clearing is allowed`() {
+        val cleared = ProductRules.patch(discordRoleId = Change.To(null), versionSource = Change.To(null))
+        assertEquals(
+            ProductPatch(null, null, Change.To(null), Change.Keep, Change.To(null), Change.Keep),
+            assertIs<Validation.Valid<ProductPatch>>(cleared).value,
+        )
+        assertEquals(false, accepted(ProductRules.patch(newSlug = "BAD")))
+        assertEquals(false, accepted(ProductRules.patch(versionSource = Change.To("http://example.com"))))
+        assertEquals(false, accepted(ProductRules.patch(ticketCategoryId = Change.To(-4L))))
+    }
+}

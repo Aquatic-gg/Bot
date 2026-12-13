@@ -1,5 +1,9 @@
 package gg.aquatic.bot.app
 
+import gg.aquatic.bot.audit.AuditCommand
+import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.audit.AuditRetentionJob
 import gg.aquatic.bot.config.BotConfig
 import gg.aquatic.bot.command.CommandRegistry
 import gg.aquatic.bot.command.HealthCommand
@@ -9,10 +13,18 @@ import gg.aquatic.bot.health.HealthProbe
 import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
+import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
 import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
 import gg.aquatic.bot.panel.auth.StaffDirectory
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.product.ProductCommand
+import gg.aquatic.bot.product.ProductService
+import gg.aquatic.bot.product.RoleGuard
+import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
+import gg.aquatic.bot.reconcile.RoleReconcileJob
+import gg.aquatic.bot.reconcile.RoleReconciler
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
@@ -41,12 +53,35 @@ class BotApplication(private val config: BotConfig) {
     }
     private val routes: List<HttpRoutes> = listOfNotNull(HealthRoutes(healthCheck), panel?.routes)
 
+    private val productCatalog = ProductCatalog(database)
+
+    // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
+    // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
+    private val roleReconciler = RoleReconciler(
+        database,
+        LicenseStore(database),
+        JdaGuildRoleGateway { discord.guild() },
+        config.customerRoleId,
+    )
+
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
+        register(AuditCommand(AuditLog(database), productCatalog))
+        register(
+            ProductCommand(
+                ProductService(AuditedTransactions(database), roleReconciler),
+                productCatalog,
+                RoleGuard(setOfNotNull(config.customerRoleId)),
+            ),
+        )
     }
-    private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands)
+    private val discord: DiscordService = DiscordService(config.discordToken, config.guildId, commands, onMemberJoin = roleReconciler::enqueue)
 
-    private val jobs: List<ScheduledJob> = listOfNotNull(panel?.sweepJob)
+    private val jobs: List<ScheduledJob> = listOfNotNull(
+        config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
+        RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
+        panel?.sweepJob,
+    )
 
     // The panel sits before the HTTP server, which therefore stops first and never serves a closed panel.
     private val services: List<Service> = listOfNotNull(
@@ -54,6 +89,7 @@ class BotApplication(private val config: BotConfig) {
         panel,
         HttpServer(config.httpHost, config.httpPort, routes),
         discord,
+        roleReconciler,
         JobScheduler(jobs),
     )
     private val lifecycle = Lifecycle(services)

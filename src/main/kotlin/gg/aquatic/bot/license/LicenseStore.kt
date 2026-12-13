@@ -1,0 +1,169 @@
+package gg.aquatic.bot.license
+
+import gg.aquatic.bot.audit.AuditAction
+import gg.aquatic.bot.audit.AuditScope
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.persistence.Database
+import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.or
+import org.jetbrains.exposed.v1.core.statements.UpdateStatement
+import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.update
+import java.time.Instant
+import java.time.ZoneOffset
+
+/**
+ * Licenses and every change to them. A write takes the [AuditScope] of its caller, so it commits with its audit entry,
+ * and asks [trigger] to reconcile the holder only after that commit. A write that changes nothing records nothing and
+ * answers [LicenseChange.Unchanged] or [LicenseChange.Missing] instead of failing the transaction.
+ */
+class LicenseStore(
+    private val database: Database,
+    private val trigger: ReconcileTrigger = ReconcileTrigger.None,
+) {
+    /** [productId] must name an existing product; the database refuses any other. */
+    fun create(
+        scope: AuditScope,
+        productId: Long,
+        holderDiscordId: Long,
+        source: LicenseSource,
+        expiresAt: Instant? = null,
+    ): License = scope.tx.run {
+        val id = LicenseTable.insert {
+            it[LicenseTable.productId] = productId
+            it[LicenseTable.holderDiscordId] = holderDiscordId
+            it[origin] = source.name
+            it[status] = LicenseStatus.ACTIVE.name
+            it[LicenseTable.expiresAt] = expiresAt?.atOffset(ZoneOffset.UTC)
+        }[LicenseTable.id]
+        val created = checkNotNull(find(id)) { "License $id vanished inside its own transaction" }
+        scope.record(
+            CREATE,
+            target(id),
+            after = Snapshot(
+                mapOf(
+                    "product" to productId.toString(),
+                    "holder" to scope.pseudonym(holderDiscordId),
+                    "source" to source.name,
+                    "status" to created.status.name,
+                    "expires_at" to expiresAt?.toString(),
+                    "staff_suspended" to created.staffSuspended.toString(),
+                ),
+            ),
+            affected = holderDiscordId,
+        )
+        reconcileAfterCommit(scope, holderDiscordId)
+        created
+    }
+
+    fun setStatus(scope: AuditScope, id: Long, status: LicenseStatus): LicenseChange =
+        change(scope, id, SET_STATUS, "status", { it.status.name }, status.name) {
+            it[LicenseTable.status] = status.name
+        }
+
+    fun setStaffSuspended(scope: AuditScope, id: Long, suspended: Boolean): LicenseChange =
+        change(scope, id, SET_STAFF_SUSPENDED, "staff_suspended", { it.staffSuspended.toString() }, suspended.toString()) {
+            it[LicenseTable.staffSuspended] = suspended
+        }
+
+    /** A null [expiresAt] means the license does not expire. */
+    fun setExpiry(scope: AuditScope, id: Long, expiresAt: Instant?): LicenseChange =
+        change(scope, id, SET_EXPIRY, "expires_at", { it.expiresAt?.toString() }, expiresAt?.toString()) {
+            it[LicenseTable.expiresAt] = expiresAt?.atOffset(ZoneOffset.UTC)
+        }
+
+    suspend fun licensesOf(discordUserId: Long): List<License> = database.transaction {
+        LicenseTable.selectAll().where { LicenseTable.holderDiscordId eq discordUserId }
+            .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    /** Every license whatever its status, read inside the caller's transaction so the reconciler sees one consistent state. */
+    fun all(tx: JdbcTransaction): List<License> = tx.run {
+        LicenseTable.selectAll().orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    /** The licenses [userId] holds and those in [sharedLicenseIds], whatever their status; the rest are not read. */
+    fun relevantTo(tx: JdbcTransaction, userId: Long, sharedLicenseIds: Collection<Long>): List<License> = tx.run {
+        LicenseTable.selectAll()
+            .where { (LicenseTable.holderDiscordId eq userId) or (LicenseTable.id inList sharedLicenseIds) }
+            .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    /** Every license that gives its holder a product at [now], for the reconciler. */
+    suspend fun allGranting(now: Instant = Instant.now()): List<License> = database.transaction {
+        val at = now.atOffset(ZoneOffset.UTC)
+        LicenseTable.selectAll()
+            .where {
+                (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
+                    (LicenseTable.staffSuspended eq false) and
+                    (LicenseTable.expiresAt.isNull() or (LicenseTable.expiresAt greater at))
+            }
+            .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    private fun change(
+        scope: AuditScope,
+        id: Long,
+        action: AuditAction,
+        field: String,
+        current: (License) -> String?,
+        next: String?,
+        set: (UpdateStatement) -> Unit,
+    ): LicenseChange = scope.tx.run {
+        val row = LicenseTable.selectAll().where { LicenseTable.id eq id }.forUpdate().singleOrNull()
+        if (row == null) {
+            scope.noChange()
+            return@run LicenseChange.Missing
+        }
+        val license = row.toLicense()
+        val before = current(license)
+        if (before == next) {
+            scope.noChange()
+            return@run LicenseChange.Unchanged(license)
+        }
+        LicenseTable.update({ LicenseTable.id eq id }) {
+            set(it)
+            it[updatedAt] = CurrentTimestampWithTimeZone
+        }
+        scope.record(action, target(id), Snapshot(mapOf(field to before)), Snapshot(mapOf(field to next)), affected = license.holderDiscordId)
+        reconcileAfterCommit(scope, license.holderDiscordId)
+        LicenseChange.Changed(checkNotNull(find(id)) { "License $id vanished inside its own transaction" })
+    }
+
+    private fun find(id: Long): License? =
+        LicenseTable.selectAll().where { LicenseTable.id eq id }.singleOrNull()?.toLicense()
+
+    private fun reconcileAfterCommit(scope: AuditScope, holderDiscordId: Long) {
+        scope.afterCommit { trigger.enqueue(holderDiscordId) }
+    }
+
+    private fun target(id: Long) = AuditTarget(AuditTargetKind.LICENSE, id)
+
+    private fun ResultRow.toLicense() = License(
+        id = this[LicenseTable.id],
+        productId = this[LicenseTable.productId],
+        holderDiscordId = this[LicenseTable.holderDiscordId],
+        source = LicenseSource.valueOf(this[LicenseTable.origin]),
+        status = LicenseStatus.valueOf(this[LicenseTable.status]),
+        expiresAt = this[LicenseTable.expiresAt]?.toInstant(),
+        staffSuspended = this[LicenseTable.staffSuspended],
+    )
+
+    private companion object {
+        val CREATE = AuditAction("license.create")
+        val SET_STATUS = AuditAction("license.set_status")
+        val SET_STAFF_SUSPENDED = AuditAction("license.set_staff_suspended")
+        val SET_EXPIRY = AuditAction("license.set_expiry")
+    }
+}

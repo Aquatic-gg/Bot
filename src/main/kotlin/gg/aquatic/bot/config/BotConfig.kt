@@ -11,13 +11,17 @@ data class BotConfig(
     val poolSize: Int = 5,
     val databaseSocketTimeoutSeconds: Int = DEFAULT_SOCKET_TIMEOUT_SECONDS,
     val logLevel: LogLevel = LogLevel.DEFAULT,
+    val auditRetentionDays: Int? = null,
+    val reconcileIntervalMinutes: Int = DEFAULT_RECONCILE_INTERVAL_MINUTES,
+    val customerRoleId: Long? = null,
     val panel: PanelConfig? = null,
 ) {
     companion object {
         const val DEFAULT_SOCKET_TIMEOUT_SECONDS = 30
+        const val DEFAULT_RECONCILE_INTERVAL_MINUTES = 60
     }
 
     override fun toString(): String =
         "BotConfig(guildId=$guildId, databaseUrl=$databaseUrl, databaseUser=$databaseUser, " +
-            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, panel=$panel, discordToken=<redacted>, databasePassword=<redacted>)"
+            "httpHost=$httpHost, httpPort=$httpPort, poolSize=$poolSize, databaseSocketTimeoutSeconds=$databaseSocketTimeoutSeconds, logLevel=$logLevel, auditRetentionDays=$auditRetentionDays, reconcileIntervalMinutes=$reconcileIntervalMinutes, customerRoleId=$customerRoleId, panel=$panel, discordToken=<redacted>, databasePassword=<redacted>)"
 }

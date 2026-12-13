@@ -70,6 +70,30 @@ class DiscordServiceTest {
     }
 
     @Test
+    fun `a login refused for the missing members intent names the portal toggle and keeps the cause`() = runTest {
+        val jdaFailure = IllegalStateException(
+            "Was shutdown trying to await status.\nReason: You tried turning on an intent you aren't allowed to use. " +
+                "For more information check https://jda.wiki/using-jda/troubleshooting/#im-getting-closecode4014-disallowed-intents",
+        )
+        val client = mockk<JDA>(relaxUnitFun = true)
+        every { client.awaitReady() } throws jdaFailure
+        val service = DiscordService(token, guildId, CommandRegistry()) { client }
+
+        val failure = assertFailsWith<IllegalStateException> { service.start() }
+
+        assertTrue("Server Members Intent" in failure.message.orEmpty())
+        assertEquals(jdaFailure.message, failure.cause?.message)
+        verify(exactly = 1) { client.shutdownNow() }
+    }
+
+    @Test
+    fun `an unrelated startup failure passes through unchanged`() {
+        val unrelated = IllegalStateException("Was shutdown trying to await status.\nReason: Invalid shard configuration")
+
+        assertEquals(unrelated, DiscordService.startupFailure(unrelated))
+    }
+
+    @Test
     fun `a failed start closes the client it opened`() = runTest {
         val client = readyClient(guild = null)
         val service = DiscordService(token, guildId, CommandRegistry()) { client }

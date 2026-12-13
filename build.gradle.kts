@@ -22,7 +22,9 @@ dependencies {
     implementation(libs.ktor.client.cio)
     implementation(libs.exposed.core)
     implementation(libs.exposed.jdbc)
+    implementation(libs.exposed.java.time)
     implementation(libs.exposed.shift)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.hikari)
     implementation(libs.postgresql)
     implementation(libs.slf4j.api)
@@ -35,7 +37,8 @@ dependencies {
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.mockk)
     testImplementation(libs.testcontainers.postgresql)
-    testRuntimeOnly(libs.junit.platform.launcher)
+    testImplementation(libs.exposed.shift.testing)
+    testImplementation(libs.junit.platform.launcher)
 }
 
 tasks.jar {
