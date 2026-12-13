@@ -47,7 +47,7 @@ class WriteBody private constructor(private val fields: JsonObject) {
 
     companion object {
         const val REASON = "reason"
-        const val MAX_BYTES = 16 * 1024
+        const val MAX_BYTES = 16 * 1024 // the SignedBody limit, which cannot be referenced from api.service without a cycle
         private const val MAX_REPORTED_FIELD = 64
 
         /** [allowed] excludes [REASON], which every body must carry. */

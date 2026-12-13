@@ -8,9 +8,10 @@ import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.service.ReplayGuard
 import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.ServiceAuth
+import gg.aquatic.bot.api.service.SignedBody
+import gg.aquatic.bot.api.service.StaffAuthorizer
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.http.HttpRoutes
-import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.staff.RolePermissions
 import gg.aquatic.bot.staff.StaffDirectory
@@ -27,8 +28,6 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.request.contentLength
-import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -36,9 +35,7 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
-import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CancellationException
-import kotlinx.io.readByteArray
 import org.slf4j.LoggerFactory
 
 /**
@@ -49,14 +46,14 @@ import org.slf4j.LoggerFactory
 class AdminProductRoutes(
     signature: RequestSignature,
     replay: ReplayGuard,
-    private val directory: StaffDirectory,
-    private val permissions: RolePermissions,
+    directory: StaffDirectory,
+    permissions: RolePermissions,
     private val products: ProductService,
-    private val rejections: RejectionAudit,
+    rejections: RejectionAudit,
     private val guard: ApiRateGuard,
 ) : HttpRoutes {
     private val logger = LoggerFactory.getLogger(AdminProductRoutes::class.java)
-    private val auth = ServiceAuth(signature, replay, guard)
+    private val authorizer = StaffAuthorizer(ServiceAuth(signature, replay, guard), directory, permissions, rejections)
 
     override fun Route.install() {
         post(ApiEndpoint.CREATE_PRODUCT.path) {
@@ -110,8 +107,8 @@ class AdminProductRoutes(
         write: suspend (Actor.Staff, WriteBody) -> ProductResult<Product>,
     ) {
         if (!guard.admitClient(call)) return
-        val bytes = readBody(call) ?: return
-        val actor = authenticate(call, endpoint, bytes) ?: return
+        val bytes = SignedBody.read(call) ?: return
+        val actor = authorizer.authorize(call, endpoint, bytes, Permission.PRODUCTS_MANAGE, StaffAuthorizer.Access.WRITE)?.actor ?: return
         try {
             respond(call, write(actor, WriteBody.parse(bytes, allowed)))
         } catch (invalid: WriteBody.Invalid) {
@@ -122,54 +119,6 @@ class AdminProductRoutes(
             logger.error("A product write over the API failed for staff member {}", actor.discordUserId, failure)
             ApiError.INTERNAL.respond(call)
         }
-    }
-
-    private suspend fun readBody(call: ApplicationCall): ByteArray? {
-        val declared = call.request.contentLength()
-        if (declared != null && declared > WriteBody.MAX_BYTES) {
-            ApiError.PAYLOAD_TOO_LARGE.respond(call)
-            return null
-        }
-        val bytes = call.receiveChannel().readRemaining(WriteBody.MAX_BYTES + 1L).readByteArray()
-        if (bytes.size > WriteBody.MAX_BYTES) {
-            ApiError.PAYLOAD_TOO_LARGE.respond(call)
-            return null
-        }
-        return bytes
-    }
-
-    /** The staff member the call acts for, or null after the refusal has been answered and audited. */
-    private suspend fun authenticate(call: ApplicationCall, endpoint: ApiEndpoint, body: ByteArray): Actor.Staff? {
-        val staffId = auth.actor(call, endpoint, body, rejections::rejected) ?: return null
-        val route = endpoint.path
-        val roles = try {
-            directory.roles(staffId)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn("The roles of staff member {} could not be read", staffId, failure)
-            MemberRoles.Unavailable
-        }
-        return when (roles) {
-            MemberRoles.Unavailable -> {
-                ApiError.DISCORD_UNAVAILABLE.respond(call)
-                null
-            }
-            MemberRoles.NotMember -> forbidden(call, route, staffId, "not_staff")
-            is MemberRoles.Member -> {
-                if (Permission.PRODUCTS_MANAGE in permissions.permissionsFor(roles.roleIds)) {
-                    Actor.Staff(staffId)
-                } else {
-                    forbidden(call, route, staffId, "missing_permission")
-                }
-            }
-        }
-    }
-
-    private suspend fun forbidden(call: ApplicationCall, path: String, actorId: Long, code: String): Actor.Staff? {
-        rejections.denied(path, actorId, code)
-        ApiError.FORBIDDEN.respond(call)
-        return null
     }
 
     private suspend fun respond(call: ApplicationCall, result: ProductResult<Product>) {

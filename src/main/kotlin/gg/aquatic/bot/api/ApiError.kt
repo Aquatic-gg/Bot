@@ -24,6 +24,12 @@ enum class ApiError(val code: String, val status: HttpStatusCode) {
     ALREADY_ARCHIVED("already_archived", HttpStatusCode.Conflict),
     LISTING_MISSING("listing_missing", HttpStatusCode.NotFound),
     NOTHING_TO_CHANGE("nothing_to_change", HttpStatusCode.Conflict),
+    SELF_ACTION("self_action", HttpStatusCode.Forbidden),
+    ALREADY_GRANTING("already_granting", HttpStatusCode.Conflict),
+    NOTHING_TO_REVOKE("nothing_to_revoke", HttpStatusCode.Conflict),
+    NO_LICENSE("no_license", HttpStatusCode.NotFound),
+    NO_EXPIRY("no_expiry", HttpStatusCode.Conflict),
+    NOT_SUBUSER("not_subuser", HttpStatusCode.NotFound),
     ;
 
     /** Body `{"error":"<code>"}`, plus `"field"` when the error is about one request field. */

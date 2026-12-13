@@ -31,8 +31,11 @@ class RejectionAudit(private val trail: StaffAuditTrail, private val clock: Cloc
     /** A signed read call refused for its signature, timestamp, key or as a replay; same burst limit as [rejected]. */
     suspend fun readRejected(path: String, code: String) = record(StaffAuditAction.API_READ_REJECTED, null, path, code)
 
-    /** A correctly signed call for a staff member who may not manage products. */
+    /** A correctly signed write call for a staff member who lacks the permission the route needs. */
     suspend fun denied(path: String, actorId: Long, code: String) = record(StaffAuditAction.API_WRITE_DENIED, actorId, path, code)
+
+    /** A correctly signed read call for a staff member who lacks the permission the route needs. */
+    suspend fun readDenied(path: String, actorId: Long, code: String) = record(StaffAuditAction.API_READ_DENIED, actorId, path, code)
 
     private suspend fun record(action: StaffAuditAction, actorId: Long?, path: String, code: String) {
         if (!limit.admit()) return
