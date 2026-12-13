@@ -32,10 +32,10 @@ class GuardedFetcher(
     private val throttle: HostThrottle = HostThrottle(),
     private val timeout: Duration = 10.seconds,
     private val nowMillis: () -> Long = System::currentTimeMillis,
-) {
+) : Fetcher {
     private val logger = LoggerFactory.getLogger(GuardedFetcher::class.java)
 
-    suspend fun fetch(request: FetchRequest): FetchResult {
+    override suspend fun fetch(request: FetchRequest): FetchResult {
         val host = runCatching { URI(request.url).host }.getOrNull().orEmpty().lowercase()
         val result = try {
             withTimeoutOrNull(timeout) { follow(request) } ?: FetchResult.Timeout
