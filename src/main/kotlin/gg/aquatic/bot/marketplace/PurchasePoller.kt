@@ -23,8 +23,10 @@ import java.time.Instant
  * rate-limited call changes nothing but the pause and the next run asks about the same purchases.
  *
  * A marketplace without a refund signal reports a refund only as a purchase that is gone. That is acted on after two
- * complete answers at least [CONFIRM_AFTER] apart that did not list it, while the license is still within its last known
- * expiry; a temporary license that went missing after its end simply expired. A renewal never shortens a license.
+ * complete answers at least [CONFIRM_AFTER] apart that did not list it, while the end the marketplace last reported has not
+ * passed; a temporary purchase that went missing after that end simply expired, whatever staff extended the license to.
+ * A renewal never shortens a license. An answer that lists none of the purchases of a batch counts no miss.
+ * A batch the provider cannot read is halved until the unreadable purchase stands alone and is skipped.
  */
 class PurchasePoller(
     private val provider: MarketplaceProvider,
@@ -37,6 +39,9 @@ class PurchasePoller(
 ) {
     private val logger = LoggerFactory.getLogger(PurchasePoller::class.java)
 
+    // Chargebacks the punishment store answered without accepting, so one that never is does not fill every run's batch of pending ones.
+    private val rejected = HashMap<Long, Instant>()
+
     val marketplace: Marketplace get() = provider.marketplace
 
     suspend fun runOnce(now: Instant) {
@@ -44,8 +49,11 @@ class PurchasePoller(
         val state = links.pollState(marketplace)
         if (state.pausedUntil?.isAfter(now) == true) return
         var cursor = state.cursorId
-        for (round in 1..MAX_BATCHES_PER_RUN) {
-            val batch = links.batchAfter(marketplace, cursor, provider.maxBatch)
+        var size = provider.maxBatch
+        var unreadable = 0
+        var advanced = 0
+        while (advanced < MAX_BATCHES_PER_RUN) {
+            val batch = links.batchAfter(marketplace, cursor, size)
             if (batch.isEmpty()) {
                 if (cursor != 0L) restart(cursor)
                 return
@@ -57,8 +65,19 @@ class PurchasePoller(
                     return
                 }
                 is ProviderResult.Failed -> {
-                    logger.warn("{} poll stopped, the next run asks again: {}", marketplace, answer.reason)
-                    return
+                    if (!answer.unreadable || ++unreadable > MAX_UNREADABLE) {
+                        logger.warn("{} poll stopped, the next run asks again: {}", marketplace, answer.reason)
+                        return
+                    }
+                    if (batch.size > 1) {
+                        size = (batch.size + 1) / 2
+                        continue
+                    }
+                    if (!skip(batch.single(), cursor)) return
+                    cursor = batch.single().id
+                    size = provider.maxBatch
+                    advanced++
+                    continue
                 }
                 ProviderResult.InvalidClaim -> {
                     logger.warn("{} poll stopped, the provider refused a refresh", marketplace)
@@ -68,11 +87,13 @@ class PurchasePoller(
             val refunds = commit(batch, states, cursor, now) ?: return
             refunds.forEach { blacklist(it.id, it.payment, it.holder, now) }
             cursor = batch.last().id
+            advanced++
         }
     }
 
     private suspend fun retryBlacklists(now: Instant) {
-        for (row in links.pendingBlacklist(marketplace, PENDING_LIMIT)) {
+        rejected.values.removeIf { !it.isAfter(now) }
+        for (row in links.pendingBlacklist(marketplace, PENDING_LIMIT, rejected.keys)) {
             val holder = database.transaction { licenses.read(this, listOf(row.licenseId)).singleOrNull()?.holderDiscordId }
             if (holder == null) {
                 logger.warn("Refunded {} purchase {} has no license to name a holder", marketplace, row.id)
@@ -80,6 +101,18 @@ class PurchasePoller(
             }
             blacklist(row.id, row.payment, holder, now)
         }
+    }
+
+    /** Leaves a purchase the provider cannot read behind, unchanged, so the purchases after it are still refreshed; false when another poller moved the cursor. */
+    private suspend fun skip(row: PurchaseRecord, cursor: Long): Boolean {
+        val skipped = audited.write(ACTOR, REASON) { scope ->
+            scope.noChange()
+            if (links.lockPollState(scope, marketplace).cursorId != cursor) return@write false
+            links.setCursor(scope, marketplace, row.id)
+            true
+        }
+        if (skipped) logger.warn("{} purchase {} could not be read from the marketplace's answer, it is skipped until the next pass", marketplace, row.id)
+        return skipped
     }
 
     private suspend fun blacklist(rowId: Long, payment: PaymentRef, holder: Long, now: Instant) {
@@ -95,7 +128,8 @@ class PurchasePoller(
             return
         }
         if (!done) {
-            logger.warn("The chargeback of {} purchase {} was not accepted, it is retried on the next run", marketplace, rowId)
+            if (rejected.size < MAX_REJECTED) rejected[rowId] = now.plus(REJECTED_BACKOFF)
+            logger.warn("The chargeback of {} purchase {} was not accepted, it is retried in {}", marketplace, rowId, REJECTED_BACKOFF)
             return
         }
         audited.write(ACTOR, REASON) { scope ->
@@ -130,34 +164,46 @@ class PurchasePoller(
         scope.noChange()
         if (links.lockPollState(scope, marketplace).cursorId != cursor) return@write null
         val refunds = ArrayList<Refund>()
+        // An answer that lists none of several purchases is more likely a wrong token or an empty page than that all of them were refunded.
+        val listsNone = batch.size > 1 && batch.all { (states[it.payment] ?: PurchaseState.Absent) == PurchaseState.Absent }
+        var withheld = 0
         for (listed in batch) {
             val row = links.lockRow(scope, listed.id)?.takeIf { it.status == PurchaseLinkStatus.ACTIVE } ?: continue
             when (val state = states[row.payment] ?: PurchaseState.Absent) {
-                is PurchaseState.Active -> renew(scope, row, state.expiresAt, now)
+                is PurchaseState.Active ->
+                    if (state.expiresAt?.isAfter(now) == false) links.setStatus(scope, row.id, PurchaseLinkStatus.EXPIRED)
+                    else renew(scope, row, state.expiresAt, now)
                 is PurchaseState.Ended -> when (state.kind) {
                     EndedKind.EXPIRED -> links.setStatus(scope, row.id, PurchaseLinkStatus.EXPIRED)
                     EndedKind.REFUNDED, EndedKind.DISPUTED -> refund(scope, row)?.let(refunds::add)
                 }
-                PurchaseState.Absent -> miss(scope, row, now)?.let(refunds::add)
+                PurchaseState.Absent -> {
+                    if (listsNone && !endedBy(row, now)) withheld++ else miss(scope, row, now)?.let(refunds::add)
+                }
             }
+        }
+        if (withheld > 0) {
+            logger.error("{} answered a batch of {} purchases without listing any, no miss is counted; check the token and the account it belongs to", marketplace, batch.size)
         }
         links.setCursor(scope, marketplace, batch.last().id)
         refunds
     }
 
+    private fun endedBy(row: PurchaseRecord, now: Instant): Boolean = row.lastExpiresAt?.isAfter(now) == false
+
+    /** The marketplace's end is the license's own only until staff extend it, so the license is never shortened, and never given an end it did not have. */
     private fun renew(scope: AuditScope, row: PurchaseRecord, reported: Instant?, now: Instant) {
         val current = licenses.lock(scope, row.licenseId)?.expiresAt
-        val next = if (reported == null || current == null) null else maxOf(current, reported)
+        val next = links.nextExpiry(current, reported)
         if (reported != null && current != null && reported.isBefore(current)) {
             logger.debug("{} purchase {} reports an expiry before the license's own, the license keeps its expiry", marketplace, row.id)
         }
         sync.apply(scope, row.licenseId, LicenseStatus.ACTIVE, next)
-        links.recordSeen(scope, row.id, next, now)
+        links.recordSeen(scope, row.id, reported, now)
     }
 
     private fun miss(scope: AuditScope, row: PurchaseRecord, now: Instant): Refund? {
-        val knownEnd = row.lastExpiresAt
-        if (knownEnd != null && !knownEnd.isAfter(now)) {
+        if (endedBy(row, now)) {
             links.setStatus(scope, row.id, PurchaseLinkStatus.EXPIRED)
             return null
         }
@@ -180,6 +226,9 @@ class PurchasePoller(
     companion object {
         const val MAX_BATCHES_PER_RUN = 10
         private const val PENDING_LIMIT = 20
+        private const val MAX_UNREADABLE = 12
+        private const val MAX_REJECTED = 200
+        private val REJECTED_BACKOFF = Duration.ofHours(6)
         private const val CONFIRM_MISSES = 2
         private val CONFIRM_AFTER = Duration.ofMinutes(30)
         private val ACTOR = Actor.System("marketplace-sync")

@@ -2,6 +2,7 @@ package gg.aquatic.bot.stats
 
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.config.StatsConfig
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.stats.fetch.GuardedFetcher
@@ -30,7 +31,11 @@ class StatsModule(
 
     private val client = GuardedHttpClient.create()
     /** The one guarded fetcher, shared so that its per-host pacing covers every caller of a marketplace host. */
-    val fetcher = GuardedFetcher(client, "AquaticBot/$version (+https://github.com/Aquatic-gg/Bot)")
+    val fetcher = GuardedFetcher(
+        client,
+        "AquaticBot/$version (+https://github.com/Aquatic-gg/Bot)",
+        retryAfterOf = BuiltByBitClient.Companion::retryAfterOf,
+    )
 
     val store: StatsStore = DatabaseStatsStore(database)
     val refresher = StatsRefresher(

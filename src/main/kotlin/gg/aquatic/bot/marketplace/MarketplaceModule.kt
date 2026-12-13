@@ -37,7 +37,7 @@ class MarketplaceModule(
 
     val providers = MarketplaceProviders(listOf(BuiltByBitProvider(BuiltByBitClient(fetcher, token, config.authScheme))))
     val links = PurchaseLinks(database)
-    val linker = PurchaseLinker(audited, VerificationGuard(punishments), licenses, links, clock)
+    val linker = PurchaseLinker(audited, VerificationGuard(punishments), licenses, sync, links, clock)
 
     val pollJob = PurchasePollJob(
         PurchasePoller(

@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 class BuiltByBitClientTest {
@@ -44,7 +45,7 @@ class BuiltByBitClientTest {
     fun `a list of more pages than the cap fails instead of answering with a part`() {
         val fetcher = FakeFetcher().answerJson(url(1), page(BuiltByBitClient.MAX_PAGES + 1, 7))
 
-        assertEquals(ProviderResult.Failed("too many pages"), licenses(fetcher))
+        assertEquals(ProviderResult.Failed("too many pages", unreadable = true), licenses(fetcher))
         assertEquals(1, fetcher.requests.size)
     }
 
@@ -54,26 +55,34 @@ class BuiltByBitClientTest {
         assertEquals(ProviderResult.Failed("http 500"), licenses(FakeFetcher().answer(url(1), FetchResult.Status(500, null))))
         assertEquals(ProviderResult.Failed("malformed body"), licenses(FakeFetcher().answerJson(url(1), "{broken")))
         assertEquals(ProviderResult.Failed("malformed body"), licenses(FakeFetcher().answerJson(url(1), """{"result":"success","data":{}}""")))
-        assertEquals(ProviderResult.Failed("malformed license"), licenses(FakeFetcher().answerJson(url(1), """{"data":{"licenses":[{"content_id":42}],"stats":{"max_page":1}}}""")))
+        assertEquals(ProviderResult.Failed("malformed license", unreadable = true), licenses(FakeFetcher().answerJson(url(1), """{"data":{"licenses":[{"content_id":42}],"stats":{"max_page":1}}}""")))
         assertEquals(ProviderResult.Failed("unauthorized"), licenses(FakeFetcher().answer(url(1), FetchResult.Status(403, null))))
         assertEquals(ProviderResult.Failed("timeout"), licenses(FakeFetcher().answer(url(1), FetchResult.Timeout)))
     }
 
     @Test
     fun `a rate limit carries the clamped wait and no request follows`() {
-        val fetcher = FakeFetcher().answer(url(1), FetchResult.Status(429, 5000.seconds))
+        val fetcher = FakeFetcher().answer(url(1), FetchResult.Status(429, 5.seconds))
 
         assertEquals(ProviderResult.RateLimited(Duration.ofSeconds(5)), licenses(fetcher))
         assertEquals(1, fetcher.requests.size)
     }
 
     @Test
-    fun `the wait is a minute without a hint, milliseconds above an hour and never over fifteen minutes or under a second`() {
+    fun `the wait of a rate limit is a minute without a hint and never over fifteen minutes or under a second`() {
         assertEquals(Duration.ofSeconds(60), BuiltByBitClient.clampRetry(null))
-        assertEquals(Duration.ofSeconds(5), BuiltByBitClient.clampRetry(5000.seconds))
-        assertEquals(Duration.ofMinutes(15), BuiltByBitClient.clampRetry(1_000_000_000.seconds))
         assertEquals(Duration.ofMinutes(15), BuiltByBitClient.clampRetry(3600.seconds))
         assertEquals(Duration.ofSeconds(1), BuiltByBitClient.clampRetry(0.seconds))
+    }
+
+    @Test
+    fun `a retry-after over an hour from this host is read as milliseconds, other hosts keep theirs`() {
+        assertEquals(5.seconds, BuiltByBitClient.retryAfterOf("api.builtbybit.com", 5000.seconds))
+        assertEquals(30.seconds, BuiltByBitClient.retryAfterOf("api.builtbybit.com", 30.seconds))
+        assertEquals(15.minutes, BuiltByBitClient.retryAfterOf("api.builtbybit.com", 1_000_000_000.seconds))
+        assertEquals(15.minutes, BuiltByBitClient.retryAfterOf("api.builtbybit.com", 3600.seconds))
+        assertEquals(1.seconds, BuiltByBitClient.retryAfterOf("api.builtbybit.com", 0.seconds))
+        assertEquals(5000.seconds, BuiltByBitClient.retryAfterOf("api.spigotmc.org", 5000.seconds))
     }
 
     @Test

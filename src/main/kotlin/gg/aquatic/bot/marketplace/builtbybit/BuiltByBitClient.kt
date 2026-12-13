@@ -1,5 +1,6 @@
 package gg.aquatic.bot.marketplace.builtbybit
 
+import gg.aquatic.bot.config.MarketplaceConfig
 import gg.aquatic.bot.marketplace.ProviderResult
 import gg.aquatic.bot.stats.fetch.FetchRequest
 import gg.aquatic.bot.stats.fetch.FetchResult
@@ -26,13 +27,13 @@ import kotlin.time.Duration as KotlinDuration
 class BuiltByBitClient(
     private val fetcher: Fetcher,
     token: String,
-    scheme: String = DEFAULT_SCHEME,
+    scheme: String = MarketplaceConfig.DEFAULT_AUTH_SCHEME,
 ) {
     private val authorization: String
 
     init {
         require(token.isNotBlank()) { "The BuiltByBit token is blank" }
-        require(SCHEME.matches(scheme)) { "The BuiltByBit authorization scheme must match ${SCHEME.pattern}" }
+        require(MarketplaceConfig.AUTH_SCHEME.matches(scheme)) { "The BuiltByBit authorization scheme must be 1 to 20 letters" }
         authorization = "$scheme $token"
     }
 
@@ -72,12 +73,12 @@ class BuiltByBitClient(
             val answer = when (val result = page(endpoint, noun, query, page, reader)) {
                 is ProviderResult.Ok -> result.value
                 is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
-                is ProviderResult.Failed -> return ProviderResult.Failed(result.reason)
+                is ProviderResult.Failed -> return result
                 ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
             }
             all += answer.rows
             maxPage = answer.maxPage
-            if (maxPage > MAX_PAGES) return ProviderResult.Failed("too many pages")
+            if (maxPage > MAX_PAGES) return ProviderResult.Failed("too many pages", unreadable = true)
             page++
         }
         return ProviderResult.Ok(all)
@@ -114,7 +115,7 @@ class BuiltByBitClient(
         }
         val rows = JsonFields.array(JsonFields.member(root, "data", endpoint)) ?: return ProviderResult.Failed("malformed body")
         val maxPage = JsonFields.count(JsonFields.member(root, "data", "stats", "max_page")) ?: return ProviderResult.Failed("malformed body")
-        val read = rows.map { reader(it) ?: return ProviderResult.Failed("malformed $noun") }
+        val read = rows.map { reader(it) ?: return ProviderResult.Failed("malformed $noun", unreadable = true) }
         return ProviderResult.Ok(Page(read, maxPage.coerceAtLeast(1)))
     }
 
@@ -128,10 +129,9 @@ class BuiltByBitClient(
     private class Page<T>(val rows: List<T>, val maxPage: Int)
 
     companion object {
-        const val DEFAULT_SCHEME = "Private"
         const val MAX_PAGES = 20
 
-        private const val HOST = "api.builtbybit.com"
+        const val HOST = "api.builtbybit.com"
         private const val BASE = "https://$HOST/v2/resources/creator"
         private const val PER_PAGE = 100
         private const val HTTP_TOO_MANY_REQUESTS = 429
@@ -140,24 +140,25 @@ class BuiltByBitClient(
         private const val MILLISECOND_THRESHOLD_SECONDS = 3_600L
         private val HOSTS = setOf(HOST)
         private val TRANSACTION = Regex("^[A-Za-z0-9_-]{1,64}$")
-        private val SCHEME = Regex("^[A-Za-z]{1,20}$")
         private val ERROR_CODE = Regex("^[A-Za-z0-9_.-]{1,40}$")
         private val DEFAULT_WAIT = 60.seconds
         private val MIN_WAIT = 1.seconds
         private val MAX_WAIT = 15.minutes
 
         /**
-         * How long to pause after a 429. BuiltByBit's `retry-after` unit is unconfirmed, so a figure over an hour is read as
-         * milliseconds; the result stays within 1 second and 15 minutes whatever the host asks.
+         * What the shared fetcher pauses [host] for after a `Retry-After` of [asked] seconds, applied before its own one-hour
+         * cap. BuiltByBit's unit is unconfirmed, so a figure over an hour on its host is read as milliseconds; the result
+         * stays within 1 second and 15 minutes. Other hosts keep what they asked.
          */
-        fun clampRetry(asked: KotlinDuration?): Duration {
-            val seconds = asked?.inWholeSeconds
-            val wait = when {
-                seconds == null -> DEFAULT_WAIT
-                seconds > MILLISECOND_THRESHOLD_SECONDS -> (seconds / 1_000).seconds
-                else -> seconds.seconds
-            }
-            return Duration.ofSeconds(wait.coerceIn(MIN_WAIT, MAX_WAIT).inWholeSeconds)
+        fun retryAfterOf(host: String, asked: KotlinDuration): KotlinDuration {
+            if (host != HOST) return asked
+            val seconds = asked.inWholeSeconds
+            val read = if (seconds > MILLISECOND_THRESHOLD_SECONDS) (seconds / 1_000).seconds else seconds.seconds
+            return read.coerceIn(MIN_WAIT, MAX_WAIT)
         }
+
+        /** How long to pause after a 429: what the fetcher measured, or a minute when it measured nothing, within 1 second and 15 minutes. */
+        fun clampRetry(asked: KotlinDuration?): Duration =
+            Duration.ofSeconds((asked ?: DEFAULT_WAIT).coerceIn(MIN_WAIT, MAX_WAIT).inWholeSeconds)
     }
 }

@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -95,13 +96,14 @@ class PurchaseLinks(private val database: Database) {
             .map { it.toRecord() }
     }
 
-    /** At most [limit] refunded purchases of [marketplace] whose payment is not blacklisted yet, oldest first. */
-    suspend fun pendingBlacklist(marketplace: Marketplace, limit: Int): List<PurchaseRecord> = database.transaction {
+    /** At most [limit] refunded purchases of [marketplace] whose payment is not blacklisted yet and whose id is not in [except], oldest first. */
+    suspend fun pendingBlacklist(marketplace: Marketplace, limit: Int, except: Collection<Long> = emptyList()): List<PurchaseRecord> = database.transaction {
         MarketplacePurchaseTable.selectAll()
             .where {
                 (MarketplacePurchaseTable.marketplace eq marketplace.name) and
                     (MarketplacePurchaseTable.state eq PurchaseLinkStatus.REFUNDED.name) and
-                    MarketplacePurchaseTable.blacklistedAt.isNull()
+                    MarketplacePurchaseTable.blacklistedAt.isNull() and
+                    (MarketplacePurchaseTable.id notInList except)
             }
             .orderBy(MarketplacePurchaseTable.id, SortOrder.ASC)
             .limit(limit)
@@ -121,7 +123,11 @@ class PurchaseLinks(private val database: Database) {
             .any()
     }
 
-    /** A sighting of an active purchase: clears the misses and keeps the expiry reported. */
+    /**
+     * A sighting of an active purchase: clears the misses and keeps the end the marketplace reported. That end is stored as
+     * the marketplace gave it, apart from the license's own expiry, which staff may have extended: it is what an absent
+     * purchase is judged against.
+     */
     fun recordSeen(scope: AuditScope, id: Long, expiresAt: Instant?, at: Instant) {
         scope.tx.run {
             MarketplacePurchaseTable.update({ MarketplacePurchaseTable.id eq id }) {
@@ -132,6 +138,10 @@ class PurchaseLinks(private val database: Database) {
             }
         }
     }
+
+    /** The expiry a license gets when the marketplace reports [reported]: never earlier than [current], and open-ended when either is. */
+    fun nextExpiry(current: Instant?, reported: Instant?): Instant? =
+        if (reported == null || current == null) null else maxOf(current, reported)
 
     /** A complete answer that did not list the purchase: [misses] so far, the first at [firstMissedAt]. */
     fun recordMiss(scope: AuditScope, id: Long, misses: Int, firstMissedAt: Instant) {

@@ -12,11 +12,13 @@ import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.ChargebackHook
 import gg.aquatic.bot.punishment.PaymentRef
+import gg.aquatic.bot.punishment.PunishResult
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
@@ -44,7 +46,6 @@ class PurchasePollerIT {
     )
     private val guard = VerificationGuard(store)
     private val links = PurchaseLinks(fixture.database)
-    private val linker = PurchaseLinker(fixture.audited, guard, fixture.licenses, links, clock)
     private val sync = LicenseSync(
         fixture.licenses,
         LicenseCascade(
@@ -56,6 +57,7 @@ class PurchasePollerIT {
             clock,
         ),
     )
+    private val linker = PurchaseLinker(fixture.audited, guard, fixture.licenses, sync, links, clock)
     private val product = fixture.product()
     private val provider = ScriptedProvider()
     private val hook = ChargebackHook(store)
@@ -255,6 +257,124 @@ class PurchasePollerIT {
         assertEquals(true, blacklisted(first))
         assertEquals(LicenseStatus.ACTIVE, licenseOf(holder).status)
         assertEquals(true, licenseOf(holder).staffSuspended)
+    }
+
+    @Test
+    fun `a temporary license staff extended expires when the marketplace ends it, it is not read as a refund`() {
+        val license = link(holder, first, start.plus(Duration.ofDays(10)))
+        runBlocking {
+            fixture.audited.write(Actor.Staff(111L), checkNotNull(Reason.parse("extended"))) {
+                fixture.licenses.setExpiry(it, license.id, start.plus(Duration.ofDays(60)))
+            }
+        }
+        answers(PurchaseState.Active(start.plus(Duration.ofDays(10))))
+        run()
+        assertEquals(start.plus(Duration.ofDays(60)), licenseOf(holder).expiresAt)
+        assertEquals(start.plus(Duration.ofDays(10)), row(first).lastExpiresAt)
+
+        clock.advance(Duration.ofDays(11))
+        answers(PurchaseState.Absent)
+        run()
+        clock.advance(Duration.ofMinutes(31))
+        run()
+
+        assertEquals(PurchaseLinkStatus.EXPIRED, row(first).status)
+        assertNull(row(first).blacklistedAt)
+        assertEquals(false, blacklisted(first))
+        assertEquals(LicenseStatus.ACTIVE, licenseOf(holder).status)
+        assertEquals(start.plus(Duration.ofDays(60)), licenseOf(holder).expiresAt)
+    }
+
+    @Test
+    fun `a purchase the provider cannot read does not stop the ones after it, and is skipped alone`() {
+        link(holder, first)
+        link(holder + 1, second)
+        val third = PaymentRef(mk, "42-9")
+        link(holder + 2, third)
+        val poison = row(second).id
+        provider.answer = { tracked ->
+            if (poison in tracked.map { it.id }) ProviderResult.Failed("malformed license", unreadable = true)
+            else ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Active(null) })
+        }
+
+        run()
+
+        assertNotNull(row(first).lastSeenAt)
+        assertNull(row(second).lastSeenAt)
+        assertNotNull(row(third).lastSeenAt)
+        assertEquals(0, row(second).misses)
+        assertEquals(PurchaseLinkStatus.ACTIVE, row(second).status)
+    }
+
+    @Test
+    fun `a failure that is not about unreadable records stops the run without splitting the batch`() {
+        link(holder, first)
+        link(holder + 1, second)
+        provider.answer = { ProviderResult.Failed("http 500") }
+
+        run()
+
+        assertEquals(1, provider.calls.size)
+        assertEquals(PollState(0L, null), runBlocking { links.pollState(mk) })
+    }
+
+    @Test
+    fun `an answer that lists none of several purchases counts no miss, so a wrong token refunds nobody`() {
+        link(holder, first)
+        link(holder + 1, second)
+        answers(PurchaseState.Absent)
+
+        run()
+        clock.advance(Duration.ofMinutes(31))
+        run()
+
+        assertEquals(PurchaseLinkStatus.ACTIVE, row(first).status)
+        assertEquals(PurchaseLinkStatus.ACTIVE, row(second).status)
+        assertEquals(0, row(first).misses)
+        assertEquals(0, row(second).misses)
+        assertEquals(false, blacklisted(first))
+    }
+
+    @Test
+    fun `an answer that lists some purchases still counts a miss for the one it left out`() {
+        link(holder, first)
+        link(holder + 1, second)
+        provider.answer = { tracked -> ProviderResult.Ok(tracked.filter { it.payment == first }.associate { it.payment to PurchaseState.Active(null) }) }
+
+        run()
+
+        assertEquals(0, row(first).misses)
+        assertEquals(1, row(second).misses)
+    }
+
+    @Test
+    fun `a temporary license the marketplace reports with an end already past is expired and no longer polled`() {
+        link(holder, first)
+        clock.advance(Duration.ofDays(11))
+        answers(PurchaseState.Active(start.plus(Duration.ofDays(10))))
+
+        run()
+
+        assertEquals(PurchaseLinkStatus.EXPIRED, row(first).status)
+        run()
+        assertEquals(1, provider.calls.size)
+    }
+
+    @Test
+    fun `a chargeback the punishment store does not accept is not asked again at every run`() {
+        link(holder, first)
+        answers(PurchaseState.Ended(EndedKind.REFUNDED))
+        val refusing = mockk<ChargebackHook>()
+        coEvery { refusing.chargeback(any(), any()) } returns PunishResult.NotFound
+
+        val poller = poller(hook = refusing)
+        run(poller)
+        run(poller)
+        coVerify(exactly = 1) { refusing.chargeback(any(), any()) }
+
+        clock.advance(Duration.ofHours(7))
+        run(poller)
+        coVerify(exactly = 2) { refusing.chargeback(any(), any()) }
     }
 
     private class ScriptedProvider(override val maxBatch: Int = 50) : MarketplaceProvider {

@@ -52,7 +52,7 @@ class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProv
         val answer = when (val result = client.licenses(keys.map { it.first }, keys.map { it.second })) {
             is ProviderResult.Ok -> result.value
             is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
-            is ProviderResult.Failed -> return ProviderResult.Failed(result.reason)
+            is ProviderResult.Failed -> return result
             ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
         }
         val byPayment = answer.groupBy { it.payment }

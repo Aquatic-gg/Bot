@@ -12,6 +12,9 @@ sealed interface ProviderResult<out T> {
     /** The marketplace asked to wait [wait] before the next request. */
     data class RateLimited(val wait: Duration) : ProviderResult<Nothing>
 
-    /** The call failed for [reason], which carries no response body and no credential. */
-    data class Failed(val reason: String) : ProviderResult<Nothing>
+    /**
+     * The call failed for [reason], which carries no response body and no credential. [unreadable] says the marketplace
+     * answered but a record or the page count of the answer could not be read, so asking about fewer purchases may succeed.
+     */
+    data class Failed(val reason: String, val unreadable: Boolean = false) : ProviderResult<Nothing>
 }

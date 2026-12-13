@@ -1,13 +1,19 @@
 package gg.aquatic.bot.marketplace
 
 import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditScope
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.license.License
 import gg.aquatic.bot.license.LicenseSource
+import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
+import gg.aquatic.bot.license.LicenseSync
+import gg.aquatic.bot.license.SyncResult
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict
 import java.time.Clock
+import java.time.Instant
 
 /**
  * Gives a member the license a marketplace purchase stands for. One purchase links to one license: the license and the
@@ -18,6 +24,7 @@ class PurchaseLinker(
     private val audited: AuditedTransactions,
     private val guard: VerificationGuard,
     private val licenses: LicenseStore,
+    private val sync: LicenseSync,
     private val links: PurchaseLinks,
     private val clock: Clock = Clock.systemUTC(),
 ) {
@@ -34,13 +41,24 @@ class PurchaseLinker(
             if (existing != null) {
                 scope.noChange()
                 val license = licenses.read(scope.tx, listOf(existing.licenseId)).single()
-                return@write if (license.holderDiscordId == holderDiscordId) LinkResult.AlreadyLinked(license) else LinkResult.AlreadyClaimed
+                if (license.holderDiscordId != holderDiscordId) return@write LinkResult.AlreadyClaimed
+                if (existing.status != PurchaseLinkStatus.EXPIRED) return@write LinkResult.AlreadyLinked(license)
+                return@write renewed(scope, existing, license, expiresAt)
             }
             val license = licenses.create(scope, purchase.productId, holderDiscordId, source, expiresAt)
             val stored = links.insert(scope, purchase.payment, purchase.buyerRef, purchase.productId, license.id, expiresAt)
             check(stored is PurchaseInsert.Inserted) { "A payment held under its own lock was claimed by another transaction" }
             LinkResult.Linked(license)
         }
+    }
+
+    // The poller never asks about an EXPIRED purchase, so the member's own claim is what carries a renewal made after it ended.
+    private fun renewed(scope: AuditScope, row: PurchaseRecord, license: License, reported: Instant?): LinkResult {
+        val next = links.nextExpiry(license.expiresAt, reported)
+        if (sync.apply(scope, license.id, LicenseStatus.ACTIVE, next) == SyncResult.Locked) return LinkResult.AlreadyLinked(license)
+        links.setStatus(scope, row.id, PurchaseLinkStatus.ACTIVE)
+        links.recordSeen(scope, row.id, reported, clock.instant())
+        return LinkResult.Linked(licenses.read(scope.tx, listOf(license.id)).single())
     }
 
     private companion object {

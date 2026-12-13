@@ -1,9 +1,13 @@
 package gg.aquatic.bot.marketplace
 
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.expiry.ExpiryFixture
+import gg.aquatic.bot.license.LicenseCascade
 import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStatus
+import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.ChargebackHook
@@ -35,7 +39,18 @@ class PurchaseLinkerIT {
         fixture.clock,
     )
     private val links = PurchaseLinks(fixture.database)
-    private val linker = PurchaseLinker(fixture.audited, VerificationGuard(store), fixture.licenses, links, fixture.clock)
+    private val sync = LicenseSync(
+        fixture.licenses,
+        LicenseCascade(
+            fixture.grants,
+            fixture.policies,
+            fixture.dms,
+            ReconcileTrigger { fixture.reconciled += it },
+            LicenseInactiveListener { id, _, _ -> fixture.inactive += id },
+            fixture.clock,
+        ),
+    )
+    private val linker = PurchaseLinker(fixture.audited, VerificationGuard(store), fixture.licenses, sync, links, fixture.clock)
     private val product = fixture.product()
     private val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
     private val end = fixture.clock.instant().plus(Duration.ofDays(30))
@@ -81,6 +96,28 @@ class PurchaseLinkerIT {
         val first = assertIs<LinkResult.Linked>(link(1L))
 
         assertEquals(LinkResult.AlreadyLinked(first.license), link(1L))
+        assertEquals(1, licensesOf(1L).size)
+    }
+
+    @Test
+    fun `a member claiming again after the purchase was renewed past its ended row gets the newer expiry and the row is polled again`() {
+        val first = assertIs<LinkResult.Linked>(link(1L))
+        runBlocking {
+            fixture.audited.write(Actor.System("test"), checkNotNull(Reason.parse("ended"))) { scope ->
+                scope.noChange()
+                links.setStatus(scope, checkNotNull(links.lockByPayment(scope, payment)).id, PurchaseLinkStatus.EXPIRED)
+            }
+        }
+        fixture.clock.advance(Duration.ofDays(31))
+        val renewed = fixture.clock.instant().plus(Duration.ofDays(30))
+
+        val result = assertIs<LinkResult.Linked>(link(1L, purchase(PurchaseState.Active(renewed))))
+
+        assertEquals(first.license.id, result.license.id)
+        assertEquals(renewed, result.license.expiresAt)
+        val row = checkNotNull(runBlocking { links.find(payment) })
+        assertEquals(PurchaseLinkStatus.ACTIVE, row.status)
+        assertEquals(renewed, row.lastExpiresAt)
         assertEquals(1, licensesOf(1L).size)
     }
 

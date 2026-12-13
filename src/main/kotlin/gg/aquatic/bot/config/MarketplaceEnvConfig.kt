@@ -5,7 +5,6 @@ object MarketplaceEnvConfig {
     const val BUILTBYBIT_AUTH_SCHEME = "BUILTBYBIT_AUTH_SCHEME"
 
     private val POLL_MINUTES = 5..1440
-    private val SCHEME = Regex("[A-Za-z]{1,20}")
 
     /** Both variables are optional; a bad value adds a problem that names the variable and never quotes it. */
     fun load(env: Map<String, String>, problems: MutableList<String>): MarketplaceConfig {
@@ -17,7 +16,7 @@ object MarketplaceEnvConfig {
             }
         }
         val scheme = value(BUILTBYBIT_AUTH_SCHEME)?.let { raw ->
-            raw.takeIf { SCHEME.matches(it) }.also {
+            raw.takeIf { MarketplaceConfig.AUTH_SCHEME.matches(it) }.also {
                 if (it == null) problems += "$BUILTBYBIT_AUTH_SCHEME must be 1 to 20 letters"
             }
         }
