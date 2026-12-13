@@ -73,6 +73,21 @@ Discord roles are a projection of the licenses: a member holds a product role ex
 - Role changes are paced at five per second; a member who left the guild is skipped, and a failure for one member is logged and never stops the others. If the database cannot be read, no role is removed.
 - The bot's own role must sit above every product role and the customer role, otherwise Discord refuses the change; the refusal is logged.
 
+### Expiry, grace and warnings
+
+A license with an expiry keeps its access for the product's **grace** after it (0 to 720 hours, none by default). The database is the timer: a job runs every 30 seconds, claims each notice and each expiry in a row keyed on the license and its `expires_at`, and so neither repeats nor skips one across a restart. Holder and active subusers get one direct message at 7 days and one at 1 day before expiry (after downtime only the most urgent pending one is sent); a member with closed DMs is skipped and logged. A renewal or an extension changes `expires_at`, which arms fresh warnings and cancels a pending expiry. A message lost between its claim and its delivery is not repeated.
+
+### `/license`
+
+Staff (Manage Server, checked again when the command runs) manage licenses by hand; every action takes a reason of 3 to 500 characters and is recorded in the audit log with the invoking member. Answers are private.
+
+- `/license grant user product reason [duration]`: a manual license, with `duration` such as `12h`, `30d` or `4w` (1 hour to 3650 days) a temporary one that the expiry job ends like a marketplace license. Refused while the member already has a license of the product that gives access.
+- `/license revoke user product reason`: every license the member has of the product becomes revoked and staff-suspended, so no marketplace report brings it back. The subuser grants behind it end and those subusers are told by direct message.
+- `/license extend user product duration reason`: moves the expiry of the member's latest active license on, from its expiry or from now once it has passed; refused for a license without expiry.
+- `/license policy product reason [grace-hours] [subuser-role] [clear-subuser-role] [subuser-limit] [swap-limit] [swap-window-days]`: the per-product grace, the role subusers get (never a product role or a role of another product), how many subusers a license can have, and how many subusers a holder can remove within a window of days.
+
+Marketplace integrations report through `LicenseSync.apply` inside their own audited write: a license staff suspended or revoked answers `Locked` and is never changed, and a revoked or refunded report ends the license with the same cascade as `/license revoke` (`LicenseCascade`). `LicenseInactiveListener` is called once per license that stops granting, after the change has committed; it is the seam for marking open tickets.
+
 ## Staff panel
 
 A server-rendered web panel under `/panel` for staff, off unless the panel variables are set. Staff sign in with Discord; what they may do follows their guild roles.

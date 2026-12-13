@@ -9,6 +9,7 @@ import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.persistence.PostgresTestDatabase
 import gg.aquatic.bot.product.Change
 import gg.aquatic.bot.product.Product
+import gg.aquatic.bot.product.ProductError
 import gg.aquatic.bot.product.ProductInput
 import gg.aquatic.bot.product.ProductPatch
 import gg.aquatic.bot.product.ProductResult
@@ -136,8 +137,8 @@ class AccessPolicyStoreIT {
         val subuserSide = product("crates")
         set(subuserSide, AccessPolicy(subuserRoleId = 900L))
 
-        val failure = assertFailsWith<Exception> { product("tags", role = 900L) }
-        assertTrue("role_in_use" in generateSequence<Throwable>(failure) { it.cause }.mapNotNull { it.message }.joinToString(), failure.toString())
+        val created = assertIs<Validation.Valid<ProductInput>>(ProductRules.input("tags", "Tags", 900L, 7L, "https://example.com/v", "1.21")).value
+        assertEquals(ProductResult.Rejected(ProductError.RoleTaken(900L)), runBlocking { products.create(staff, reason, created) })
 
         val roleSide = product("pets", role = 800L)
         val direct = assertFailsWith<Exception> {
@@ -157,8 +158,6 @@ class AccessPolicyStoreIT {
         product("tags")
         val patch = assertIs<Validation.Valid<ProductPatch>>(ProductRules.patch(discordRoleId = Change.To(900L))).value
 
-        val failure = assertFailsWith<Exception> { runBlocking { products.update(staff, reason, "tags", patch) } }
-
-        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "role_in_use" in it.message.orEmpty() }, failure.toString())
+        assertEquals(ProductResult.Rejected(ProductError.RoleTaken(900L)), runBlocking { products.update(staff, reason, "tags", patch) })
     }
 }

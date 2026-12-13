@@ -17,7 +17,10 @@ import gg.aquatic.bot.discord.JdaDirectMessages
 import gg.aquatic.bot.expiry.ExpiryJob
 import gg.aquatic.bot.expiry.LicenseExpirySweep
 import gg.aquatic.bot.license.AccessPolicyStore
+import gg.aquatic.bot.license.LicenseCascade
+import gg.aquatic.bot.license.LicenseCommand
 import gg.aquatic.bot.license.LicenseInactiveListener
+import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
 import gg.aquatic.bot.panel.audit.LoggingPanelAuditTrail
@@ -76,9 +79,22 @@ class BotApplication(private val config: BotConfig) {
         now = clock::instant,
     )
 
+    private val directMessages = JdaDirectMessages({ discord.guild()?.jda })
+
+    private val accessPolicies = AccessPolicyStore()
+
+    private val licenseService = LicenseService(
+        AuditedTransactions(database),
+        LicenseStore(database, roleReconciler),
+        accessPolicies,
+        LicenseCascade(subuserGrants, accessPolicies, directMessages, roleReconciler, LicenseInactiveListener.None, clock),
+        clock,
+    )
+
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
+        register(LicenseCommand(licenseService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
         register(
             ProductCommand(
                 ProductService(AuditedTransactions(database), roleReconciler),
@@ -97,9 +113,9 @@ class BotApplication(private val config: BotConfig) {
                 LicenseExpirySweep(
                     database,
                     AuditedTransactions(database),
-                    AccessPolicyStore(),
+                    accessPolicies,
                     subuserGrants,
-                    JdaDirectMessages({ discord.guild()?.jda }),
+                    directMessages,
                     roleReconciler,
                     LicenseInactiveListener.None,
                     clock,
