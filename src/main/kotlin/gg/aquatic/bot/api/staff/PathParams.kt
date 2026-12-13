@@ -11,8 +11,10 @@ internal object PathParams {
     private const val MAX_ID_DIGITS = 19
 
     /** A positive Discord or row id: digits only, so no sign, space, exponent or overflow gets to the services. */
-    fun id(call: ApplicationCall, name: String): Long {
-        val raw = call.parameters[name].orEmpty()
+    fun id(call: ApplicationCall, name: String): Long = id(call.parameters[name].orEmpty(), name)
+
+    /** The same rule for an id given as text, [name] being the field or parameter reported when it is bad. */
+    fun id(raw: String, name: String): Long {
         if (raw.length !in 1..MAX_ID_DIGITS || !raw.all { it in '0'..'9' }) throw WriteBody.Invalid(ApiError.INVALID_FIELD, name)
         return raw.toLongOrNull()?.takeIf { it > 0 } ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, name)
     }

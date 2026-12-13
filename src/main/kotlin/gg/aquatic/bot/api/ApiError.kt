@@ -30,6 +30,11 @@ enum class ApiError(val code: String, val status: HttpStatusCode) {
     NO_LICENSE("no_license", HttpStatusCode.NotFound),
     NO_EXPIRY("no_expiry", HttpStatusCode.Conflict),
     NOT_SUBUSER("not_subuser", HttpStatusCode.NotFound),
+    ALREADY_ACTIVE("already_active", HttpStatusCode.Conflict),
+    NOT_ACTIVE("not_active", HttpStatusCode.Conflict),
+    PROTECTED_MEMBER("protected_member", HttpStatusCode.Forbidden),
+    OUTRANKED("outranked", HttpStatusCode.Forbidden),
+    NOT_IN_GUILD("not_in_guild", HttpStatusCode.Conflict),
     ;
 
     /** Body `{"error":"<code>"}`, plus `"field"` when the error is about one request field. */

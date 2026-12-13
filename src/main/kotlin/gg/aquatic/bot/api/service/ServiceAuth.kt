@@ -19,6 +19,9 @@ class ServiceAuth(
 ) {
     private val logger = LoggerFactory.getLogger(ServiceAuth::class.java)
 
+    /** The per-client limit, taken before the body is read; true when the call may go on, false after the 429 has been sent. */
+    suspend fun admitClient(call: ApplicationCall): Boolean = guard.admitClient(call)
+
     /**
      * The Discord user id the call acts for, or null after the refusal has been answered. A call refused for its
      * signature or as a replay is reported through [rejected] with the route (never the caller's own path text) and a code.
@@ -46,7 +49,10 @@ class ServiceAuth(
             is RequestSignature.Verdict.Rejected -> return unauthenticated(call, route, verdict.code, rejected)
             is RequestSignature.Verdict.Valid -> verdict
         }
-        if (!guard.admitTotal(call)) return null
+        if (!guard.admitTotal(call)) {
+            rejected(route, "rate_limited")
+            return null
+        }
         when (replay.admit(valid.signature)) {
             ReplayGuard.Outcome.REPLAY -> return unauthenticated(call, route, "replay", rejected)
             ReplayGuard.Outcome.FULL -> {

@@ -209,7 +209,9 @@ class StaffPermissionRoutesTest {
         assertEquals(HttpStatusCode.OK, first.status)
         assertEquals(HttpStatusCode.TooManyRequests, second.status)
         assertNotNull(second.headers[HttpHeaders.RetryAfter])
-        assertEquals(emptyList(), trail.events)
+        val entry = trail.events.single()
+        assertEquals(StaffAuditAction.API_READ_REJECTED, entry.action)
+        assertEquals("rate_limited", entry.detail)
         assertNull(askedAbout)
     }
 

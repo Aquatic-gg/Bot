@@ -126,9 +126,11 @@ class AuditLog(private val database: Database) {
         after = this[AuditTable.afterState]?.let(Snapshot::fromJson),
     )
 
-    private companion object {
-        const val DEFAULT_LIMIT = 25
-        const val MAX_LIMIT = 500
+    companion object {
+        private const val DEFAULT_LIMIT = 25
+        private const val MAX_LIMIT = 500
+
+        /** The most entries one search page holds. */
         const val MAX_PAGE = 50
     }
 }

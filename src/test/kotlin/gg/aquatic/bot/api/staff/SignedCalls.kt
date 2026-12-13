@@ -22,7 +22,8 @@ internal object SignedCalls {
         body: String = "",
         actor: Long = STAFF,
         signed: Boolean = true,
-    ): HttpResponse = client.request(path) {
+        query: String = "",
+    ): HttpResponse = client.request(path + query) {
         this.method = method
         setBody(body)
         header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
