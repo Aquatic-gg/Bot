@@ -135,13 +135,14 @@ class VerifyFlowIT {
         fixture.licenses, punishments, channel, flags, fixture.dms, { id -> runBlocking { catalog.adminList() }.firstOrNull { it.id == id }?.name },
         fixture.clock,
     )
+    private var holderLookupFails = false
     private val service = VerifyService(
         providers,
         { listOf(ListingRef(product, RESOURCE.toString())) },
         linker,
         AttemptLimiter(fixture.clock),
         flags,
-        { links.claimantOf(it) ?: reviewStore.approvedClaimantOf(it) },
+        { if (holderLookupFails) error("database unavailable") else links.claimantOf(it) ?: reviewStore.approvedClaimantOf(it) },
         reviews,
         { catalog.adminList() },
         fixture.audited,
@@ -255,6 +256,21 @@ class VerifyFlowIT {
         assertEquals(1, auditRows("verify.claim_conflict"))
         assertEquals(emptyList(), runBlocking { fixture.licenses.licensesOf(other) })
         assertEquals(holder, runBlocking { fixture.licenses.licensesOf(holder) }.single().holderDiscordId)
+    }
+
+    @Test
+    fun `a failing holder lookup leaves the reply of a conflicting claim as it is and flags nothing`() {
+        val holder = 1_111_111L
+        val other = 2_222_222L
+        builtByBit.answer = ProviderResult.Ok(listOf(purchase(Marketplace.BUILTBYBIT)))
+        claim(holder, Marketplace.BUILTBYBIT)
+        fixture.clock.advance(Duration.ofMinutes(1))
+        holderLookupFails = true
+
+        val reply = claim(other, Marketplace.BUILTBYBIT)
+
+        assertEquals(VerifyText.CLAIMED, reply)
+        assertEquals(emptyList(), channel.flags)
     }
 
     @Test

@@ -87,7 +87,7 @@ class VerifyService(
     private suspend fun link(userId: Long, marketplace: Marketplace, linker: PurchaseLinker, purchases: List<MarketplacePurchase>): String {
         val outcomes = purchases.map { it to linker.link(userId, it) }
         outcomes.filter { it.second == LinkResult.AlreadyClaimed }.forEach { (purchase, _) ->
-            holderOf(purchase.payment)?.let { flags.conflict(purchase.payment, userId, it, purchase.productId) }
+            flagConflict(purchase, userId)
         }
         val licenses = outcomes.mapNotNull {
             when (val result = it.second) {
@@ -108,6 +108,17 @@ class VerifyService(
             else -> VerifyText.NO_MATCH
         }
         return failed(userId, marketplace, text)
+    }
+
+    /** Best effort: a failing holder lookup must not turn the purchases linked in the same claim into a failure. */
+    private suspend fun flagConflict(purchase: MarketplacePurchase, userId: Long) {
+        try {
+            holderOf(purchase.payment)?.let { flags.conflict(purchase.payment, userId, it, purchase.productId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error("The claim conflict of {} could not be flagged", purchase.payment.marketplace, e)
+        }
     }
 
     /** Stores a proof for staff to review. [name], [contentType], [size] and [url] describe the attachment as Discord reports it; the file is never fetched. */
