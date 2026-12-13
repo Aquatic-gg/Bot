@@ -180,6 +180,9 @@ class ProductService(
     private fun <T> guarded(slug: String, discordRoleId: Long?, statement: () -> T): T = try {
         statement()
     } catch (failure: ExposedSQLException) {
+        if (discordRoleId != null && generateSequence<Throwable>(failure) { it.cause }.any { ROLE_IN_USE in it.message.orEmpty() }) {
+            reject(ProductError.RoleTaken(discordRoleId))
+        }
         if (failure.sqlState != UNIQUE_VIOLATION) throw failure
         val constraint = (failure.cause as? PSQLException)?.serverErrorMessage?.constraint
         reject(
@@ -232,6 +235,7 @@ class ProductService(
 
     private companion object {
         const val UNIQUE_VIOLATION = "23505"
+        const val ROLE_IN_USE = "role_in_use"
         val CREATE = AuditAction("product.create")
         val UPDATE = AuditAction("product.update")
         val ARCHIVE = AuditAction("product.archive")

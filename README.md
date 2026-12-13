@@ -108,6 +108,45 @@ Discord roles are a projection of the licenses: a member holds a product role ex
 - Role changes are paced at five per second; a member who left the guild is skipped, and a failure for one member is logged and never stops the others. If the database cannot be read, no role is removed.
 - The bot's own role must sit above every product role and the customer role, otherwise Discord refuses the change; the refusal is logged.
 
+### Expiry, grace and warnings
+
+A license with an expiry keeps its access for the product's **grace** after it (0 to 720 hours, none by default). The database is the timer: a job runs every 30 seconds, claims each notice and each expiry in a row keyed on the license and its `expires_at`, and so neither repeats nor skips one across a restart. Holder and active subusers get one direct message at 7 days and one at 1 day before expiry (after downtime only the most urgent pending one is sent); a member with closed DMs is skipped and logged. A renewal or an extension changes `expires_at`, which arms fresh warnings and cancels a pending expiry. A message lost between its claim and its delivery is not repeated.
+
+### `/license`
+
+Staff (Manage Server, checked again when the command runs) manage licenses by hand; every action takes a reason of 3 to 500 characters and is recorded in the audit log with the invoking member. Answers are private.
+
+- `/license grant user product reason [duration]`: a manual license, with `duration` such as `12h`, `30d` or `4w` (1 hour to 3650 days) a temporary one that the expiry job ends like a marketplace license. Refused while the member already has a license of the product that gives access.
+- `/license revoke user product reason`: every license the member has of the product becomes revoked and staff-suspended, so no marketplace report brings it back. The subuser grants behind it end and those subusers are told by direct message.
+- `/license extend user product duration reason`: moves the expiry of the member's latest active license on, from its expiry or from now once it has passed; refused for a license without expiry.
+- `/license policy product reason [grace-hours] [subuser-role] [clear-subuser-role] [subuser-limit] [swap-limit] [swap-window-days]`: the per-product grace, the role subusers get (never a product role or a role of another product), how many subusers a license can have, and how many subusers a holder can remove within a window of days.
+
+Marketplace integrations report through `LicenseSync.apply` inside their own audited write: a license staff suspended or revoked answers `Locked` and is never changed, and a revoked or refunded report ends the license with the same cascade as `/license revoke` (`LicenseCascade`). `LicenseInactiveListener` is called after the change has committed for each license that stops granting; it is the seam for marking open tickets. Delivery is at least once: a license withheld by a suspension or blacklist is announced again when it is later revoked, refunded or expires, so a listener must be idempotent.
+
+## Subusers
+
+A member who holds a license can share a product with other members (staff turn it on per product with `/license policy`: a subuser role and a limit above zero). A subuser gets the product's **subuser role** and nothing else: never the product role or the customer role. Any member can use `/subuser`; what they may do comes from the licenses they hold, checked again on every call. Answers are private.
+
+- `/subuser add user product`: the caller must hold a license of the product that gives access (a subuser does not, so subusers cannot chain). The invited member must be in the server, not a bot, not a holder of the product, not blacklisted, and not already invited or a subuser; the places taken (active grants and open invitations) must be below the product's limit. The bot sends them a private message with **Accept** and **Decline** buttons; a member whose DMs are closed cannot be reached, so the invitation ends and the holder is told; when Discord only fails to answer in time, the message may still arrive, so the invitation stays open (the holder is told, and can withdraw it with `/subuser remove`). An invitation gives no access until accepted and is void after 7 days.
+- `/subuser remove user product`: ends a grant or withdraws an invitation. Removing a member who had access counts against the **swap quota** (3 removals per 30 days by default, set with `/license policy`); grants that end because the license ends, and invitations never accepted, do not count.
+- `/subuser list`: who the caller shares with and who shares with them (open grants and live invitations only).
+
+Accepting is one write under the license row lock: the clicker must be the invited member (the custom id is never trusted), the invitation still pending and younger than 7 days, the license still giving access (grace included), the limit holding and the member not blacklisted. Every grant ends with its license: expiry, revocation and refund end active grants and open invitations, tell the members who had access, and reconcile their roles. Suspension and blacklist of the holder only withhold the roles, which return when it lapses.
+
+## Punishments
+
+Staff (Manage Server, checked again when the command runs) punish and pardon members; every action takes a reason of 3 to 500 characters and is recorded in the audit log against the member. Answers are private. Yourself, bots and members with the Administrator permission cannot be punished.
+
+- `/punish user type reason [product] [duration] [marketplace payment-ref]`: `type` is `warn`, `mute`, `ticket-ban`, `license-suspend` or `blacklist`. Without `product` it covers every product; without `duration` it lasts until pardoned. A payment (`payment-ref` is 1 to 64 letters, digits, `_` or `-`) can be named with a blacklist.
+- `/pardon id reason`: ends an active punishment, by the number `/punish` answered.
+
+What each type does:
+
+- **License suspend** and **blacklist** withhold the roles of the member's licenses (of one product, or all) and, with them, the roles of the subusers of those licenses; licenses the member only shares with others, and other members' licenses, are not touched. When the punishment is pardoned or its duration passes, the same reconcile gives the roles back, with no staff action: a job runs every 30 seconds with the expiry job, marks the punishment lapsed and reconciles the member and those subusers (access is already withheld exactly until the expiry, the job only triggers the role change).
+- A **blacklist** also ends the member's pending subuser invitations, and a payment named with it is blacklisted too: `VerificationGuard.check(user, payment)` refuses a blacklisted member and a blacklisted payment, whoever presents it. `ChargebackHook.chargeback(payment, holder)` is the entry for a marketplace chargeback: a global blacklist by the system actor `chargeback`, once per payment however often it is reported. A chargeback (or staff blacklist) for a member who is already blacklisted blacklists the new payment under that blacklist, and only then is it audited; staff are told the payment was added. Pardon and lapse take the member's lock first, so a payment is never attached to a blacklist that ends meanwhile. Pardoning or lapsing a blacklist frees only the payments it holds (a payment two blacklists name stays blocked until both end). The audit entries carry the number of payments, never the payment reference, which would outlive the erasure of the person.
+- **Mute** needs a duration of at most 28 days (Discord's cap). It is recorded first, then the timeout is set; if Discord refuses, the staff member is told and the record stays. The bot needs the **Moderate Members** permission and a role above the muted member's. A pardon lifts the timeout.
+- **Warn** and **ticket-ban** are records only and touch no roles and no subusers. `PunishmentStore.activeOf(user, product, type)` is the seam a ticket system asks for an active ticket ban.
+
 ## Staff panel
 
 A server-rendered web panel under `/panel` for staff, off unless the panel variables are set. Staff sign in with Discord; what they may do follows their guild roles.
@@ -254,7 +293,9 @@ src/main/kotlin/gg/aquatic/bot
   discord/           DiscordService: login, guild command sync, member joins, gateway probe
   reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
   license/           licenses: LicenseStore
-  command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
+  punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
+  subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
+  command/           SlashCommand, CommandRegistry, ButtonRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   ticket/            tickets: TicketService, TicketStore, TicketInteractions, TicketCommand, lifecycle jobs, VersionLookup
@@ -279,6 +320,7 @@ Panel events without a staff member (a refused or failed login at the callback) 
 `BotApplication` is the one place that lists everything; a feature appends to its lists.
 
 - **Slash command**: implement `SlashCommand` and `register` it on the `CommandRegistry`. Names are unique (a duplicate fails at startup). A command that throws answers the user with an ephemeral error. Answer within three seconds, or defer.
+- **Button**: implement `ButtonHandler` (a `prefix` of lowercase letters, digits and dashes, and `handle`) and `register` it on `CommandRegistry.buttons`. A button's custom id is `<prefix>:<payload>` (100 characters at most); an unknown prefix or a throwing handler answers the clicker privately. The payload and the clicker come from Discord: parse the payload strictly (a positive number, a known word), check that the clicker is the member the button was meant for, acknowledge within three seconds and answer ephemerally. `ButtonMessages` sends a private message carrying buttons.
 - **Autocomplete**: override `SlashCommand.complete` and mark the option `autoComplete`; the registry sends at most 25 choices and answers with none if it fails. Answer within three seconds, so bound any database read.
 - **FAQ entry**: add `src/main/resources/faq/<id>.md` (see FAQ above); no code or index change.
 - **HTTP route**: implement `HttpRoutes` and add it to the routes list. For a webhook (for example a marketplace) verify the signature over the raw body before parsing it, compare in constant time, and limit the body size.

@@ -6,6 +6,7 @@ import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.Snapshot
 import gg.aquatic.bot.persistence.Database
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
@@ -68,20 +69,63 @@ class LicenseStore(
     }
 
     fun setStatus(scope: AuditScope, id: Long, status: LicenseStatus): LicenseChange =
-        change(scope, id, SET_STATUS, "status", { it.status.name }, status.name) {
+        change(scope, id, SET_STATUS, { mapOf("status" to it.status.name) }, mapOf("status" to status.name)) {
             it[LicenseTable.status] = status.name
         }
 
     fun setStaffSuspended(scope: AuditScope, id: Long, suspended: Boolean): LicenseChange =
-        change(scope, id, SET_STAFF_SUSPENDED, "staff_suspended", { it.staffSuspended.toString() }, suspended.toString()) {
+        change(
+            scope, id, SET_STAFF_SUSPENDED,
+            { mapOf("staff_suspended" to it.staffSuspended.toString()) },
+            mapOf("staff_suspended" to suspended.toString()),
+        ) {
             it[LicenseTable.staffSuspended] = suspended
         }
 
     /** A null [expiresAt] means the license does not expire. */
     fun setExpiry(scope: AuditScope, id: Long, expiresAt: Instant?): LicenseChange =
-        change(scope, id, SET_EXPIRY, "expires_at", { it.expiresAt?.toString() }, expiresAt?.toString()) {
+        change(scope, id, SET_EXPIRY, { mapOf("expires_at" to it.expiresAt?.toString()) }, mapOf("expires_at" to expiresAt?.toString())) {
             it[LicenseTable.expiresAt] = expiresAt?.atOffset(ZoneOffset.UTC)
         }
+
+    /** A staff revocation: status REVOKED and staff-suspended in one update and one audit entry, so no sync can undo it. */
+    fun revoke(scope: AuditScope, id: Long): LicenseChange =
+        change(
+            scope, id, REVOKE,
+            { mapOf("status" to it.status.name, "staff_suspended" to it.staffSuspended.toString()) },
+            mapOf("status" to LicenseStatus.REVOKED.name, "staff_suspended" to true.toString()),
+        ) {
+            it[LicenseTable.status] = LicenseStatus.REVOKED.name
+            it[LicenseTable.staffSuspended] = true
+        }
+
+    /** Takes the row lock of [id], so an expiry, a renewal or a grant accept waits for the caller's write. */
+    fun lock(scope: AuditScope, id: Long): License? = scope.tx.run {
+        LicenseTable.selectAll().where { LicenseTable.id eq id }.forUpdate().singleOrNull()?.toLicense()
+    }
+
+    /** Takes the row locks of every license [holderDiscordId] has of [productId], whatever its status. */
+    fun lockOf(scope: AuditScope, holderDiscordId: Long, productId: Long): List<License> = scope.tx.run {
+        LicenseTable.selectAll()
+            .where { (LicenseTable.holderDiscordId eq holderDiscordId) and (LicenseTable.productId eq productId) }
+            .orderBy(LicenseTable.id, SortOrder.ASC).forUpdate().map { it.toLicense() }
+    }
+
+    /** The licenses [holderDiscordId] has, those of [productId] only when it is given, read without locking. */
+    fun readOf(tx: JdbcTransaction, holderDiscordId: Long, productId: Long? = null): List<License> = tx.run {
+        LicenseTable.selectAll()
+            .where {
+                (LicenseTable.holderDiscordId eq holderDiscordId) and
+                    (if (productId == null) Op.TRUE else LicenseTable.productId eq productId)
+            }
+            .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    /** The licenses with the given [ids], read without locking. */
+    fun read(tx: JdbcTransaction, ids: Collection<Long>): List<License> = tx.run {
+        if (ids.isEmpty()) return@run emptyList()
+        LicenseTable.selectAll().where { LicenseTable.id inList ids }.orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
 
     suspend fun licensesOf(discordUserId: Long): List<License> = database.transaction {
         LicenseTable.selectAll().where { LicenseTable.holderDiscordId eq discordUserId }
@@ -116,9 +160,8 @@ class LicenseStore(
         scope: AuditScope,
         id: Long,
         action: AuditAction,
-        field: String,
-        current: (License) -> String?,
-        next: String?,
+        current: (License) -> Map<String, String?>,
+        next: Map<String, String?>,
         set: (UpdateStatement) -> Unit,
     ): LicenseChange = scope.tx.run {
         val row = LicenseTable.selectAll().where { LicenseTable.id eq id }.forUpdate().singleOrNull()
@@ -136,7 +179,7 @@ class LicenseStore(
             set(it)
             it[updatedAt] = CurrentTimestampWithTimeZone
         }
-        scope.record(action, target(id), Snapshot(mapOf(field to before)), Snapshot(mapOf(field to next)), affected = license.holderDiscordId)
+        scope.record(action, target(id), Snapshot(before), Snapshot(next), affected = license.holderDiscordId)
         reconcileAfterCommit(scope, license.holderDiscordId)
         LicenseChange.Changed(checkNotNull(find(id)) { "License $id vanished inside its own transaction" })
     }
@@ -165,5 +208,6 @@ class LicenseStore(
         val SET_STATUS = AuditAction("license.set_status")
         val SET_STAFF_SUSPENDED = AuditAction("license.set_staff_suspended")
         val SET_EXPIRY = AuditAction("license.set_expiry")
+        val REVOKE = AuditAction("license.revoke")
     }
 }

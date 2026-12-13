@@ -25,6 +25,15 @@ import gg.aquatic.bot.health.HealthProbe
 import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
+import gg.aquatic.bot.discord.JdaDirectMessages
+import gg.aquatic.bot.discord.JdaMemberModeration
+import gg.aquatic.bot.expiry.ExpiryJob
+import gg.aquatic.bot.expiry.LicenseExpirySweep
+import gg.aquatic.bot.license.AccessPolicyStore
+import gg.aquatic.bot.license.LicenseCascade
+import gg.aquatic.bot.license.LicenseCommand
+import gg.aquatic.bot.license.LicenseInactiveListener
+import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.panel.Panel
 import gg.aquatic.bot.panel.audit.DatabasePanelAuditTrail
@@ -37,11 +46,21 @@ import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductCommand
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.product.RoleGuard
+import gg.aquatic.bot.punishment.PardonCommand
+import gg.aquatic.bot.punishment.PunishCommand
+import gg.aquatic.bot.punishment.PunishmentCascade
+import gg.aquatic.bot.punishment.PunishmentStore
+import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
+import gg.aquatic.bot.subuser.SubuserButtons
+import gg.aquatic.bot.subuser.SubuserCommand
+import gg.aquatic.bot.subuser.SubuserGrantStore
+import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
+import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketGate
 import gg.aquatic.bot.ticket.TicketModule
 import kotlinx.coroutines.CancellationException
@@ -73,20 +92,67 @@ class BotApplication(private val config: BotConfig) {
         Panel(it, StaffDirectory { userId -> discord.memberRoles(userId) }, checkNotNull(panelAuditTrail), Clock.systemUTC())
     }
 
+    private val clock: Clock = Clock.systemUTC()
+
     private val productCatalog = ProductCatalog(database)
     private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
     private val rebuildHook = config.api.rebuildHook?.let { RebuildHook(it, KtorHookTransport(), Clock.systemUTC()) }
+
+    private val subuserGrants = SubuserGrantStore(clock)
+
+    private val directMessages = JdaDirectMessages({ discord.guild()?.jda })
+
+    // A policy's subuser-role change is passed on to the reconciler, which is built later: it is reached through a lambda.
+    private val accessPolicies = AccessPolicyStore { productId, oldRole -> roleReconciler.roleChanged(productId, oldRole) }
+
+    // The store is the reconciler's access blocks and reconciles through it: the trigger reaches the reconciler through a lambda.
+    private val punishments: PunishmentStore = PunishmentStore(
+        database,
+        AuditedTransactions(database),
+        PunishmentCascade({ roleReconciler.enqueue(it) }, directMessages, LicenseInactiveListener.None),
+        subuserGrants,
+        LicenseStore(database),
+        accessPolicies,
+        clock,
+    )
 
     /** The bundled FAQ entries; the entry point for features that answer from them. */
     val faq: FaqCatalog = FaqCatalog.fromClasspath()
 
     // The reconciler is the ReconcileTrigger for every license writer built later: `LicenseStore(database, roleReconciler)`.
     // It is also told when a product's role changes. The gateway reaches Discord through a lambda: the service is built after it.
-    private val roleReconciler = RoleReconciler(
+    private val roleReconciler: RoleReconciler = RoleReconciler(
         database,
         LicenseStore(database),
         JdaGuildRoleGateway { discord.guild() },
         config.customerRoleId,
+        grants = subuserGrants,
+        blocks = punishments,
+        policies = accessPolicies,
+        now = clock::instant,
+    )
+
+    private val memberModeration = JdaMemberModeration { discord.guild() }
+
+    private val licenseService = LicenseService(
+        AuditedTransactions(database),
+        LicenseStore(database, roleReconciler),
+        accessPolicies,
+        LicenseCascade(subuserGrants, accessPolicies, directMessages, roleReconciler, LicenseInactiveListener.None, clock),
+        clock,
+    )
+
+    private val subuserService = SubuserService(
+        database,
+        AuditedTransactions(database),
+        LicenseStore(database, roleReconciler),
+        accessPolicies,
+        subuserGrants,
+        punishments,
+        directMessages,
+        directMessages,
+        roleReconciler,
+        clock,
     )
 
     // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
@@ -130,9 +196,17 @@ class BotApplication(private val config: BotConfig) {
     )
 
     private val commands: CommandRegistry = CommandRegistry().apply {
-        tickets?.let { register(it.command) }
+        tickets?.let { module ->
+            register(module.command)
+            buttons.register(TicketButtons(module.interactions))
+        }
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
+        register(LicenseCommand(licenseService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
+        register(PunishCommand(punishments, productCatalog, memberModeration))
+        register(PardonCommand(punishments, memberModeration))
+        register(SubuserCommand(subuserService, productCatalog))
+        buttons.register(SubuserButtons(subuserService))
         register(FaqCommand(faq, productCatalog::publicProducts))
         register(ProductCommand(productService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
     }
@@ -141,7 +215,6 @@ class BotApplication(private val config: BotConfig) {
         config.guildId,
         commands,
         onMemberJoin = roleReconciler::enqueue,
-        onButton = { tickets?.interactions?.onButton(it) },
         onModal = { tickets?.interactions?.onModal(it) },
         onGuildMessage = { tickets?.interactions?.onMessage(it) },
         readMessages = tickets != null,
@@ -150,6 +223,21 @@ class BotApplication(private val config: BotConfig) {
     private val jobs: List<ScheduledJob> = listOfNotNull(
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
+        ExpiryJob(
+            listOf(
+                LicenseExpirySweep(
+                    database,
+                    AuditedTransactions(database),
+                    accessPolicies,
+                    subuserGrants,
+                    directMessages,
+                    roleReconciler,
+                    LicenseInactiveListener.None,
+                    clock,
+                ),
+                PunishmentSweep(punishments),
+            ),
+        ),
         panel?.sweepJob,
         panelAuditTrail,
         rejectionAudit,

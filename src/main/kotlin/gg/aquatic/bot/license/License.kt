@@ -1,5 +1,6 @@
 package gg.aquatic.bot.license
 
+import java.time.Duration
 import java.time.Instant
 
 data class License(
@@ -11,7 +12,10 @@ data class License(
     val expiresAt: Instant?,
     val staffSuspended: Boolean,
 ) {
-    /** Whether the license gives its holder the product at [now]; the product's own status plays no part. */
-    fun grants(now: Instant): Boolean =
-        status == LicenseStatus.ACTIVE && !staffSuspended && (expiresAt == null || expiresAt.isAfter(now))
+    /**
+     * Whether the license gives its holder the product at [now]; the product's own status plays no part. An expired
+     * license keeps granting for [grace] after its expiry.
+     */
+    fun grants(now: Instant, grace: Duration = Duration.ZERO): Boolean =
+        status == LicenseStatus.ACTIVE && !staffSuspended && (expiresAt == null || expiresAt.plus(grace).isAfter(now))
 }

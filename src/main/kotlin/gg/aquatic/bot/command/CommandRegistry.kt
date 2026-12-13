@@ -13,6 +13,9 @@ class CommandRegistry {
     private val logger = LoggerFactory.getLogger(CommandRegistry::class.java)
     private val commands = ConcurrentHashMap<String, SlashCommand>()
 
+    /** The buttons that go with the commands; the Discord service routes every button click here. */
+    val buttons = ButtonRegistry()
+
     fun register(command: SlashCommand) {
         val name = command.data.name
         require(commands.putIfAbsent(name, command) == null) { "Slash command /$name is registered twice" }

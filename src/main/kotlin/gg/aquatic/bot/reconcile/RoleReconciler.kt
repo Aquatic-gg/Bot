@@ -1,6 +1,7 @@
 package gg.aquatic.bot.reconcile
 
 import gg.aquatic.bot.app.Service
+import gg.aquatic.bot.license.AccessPolicyStore
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.persistence.Database
@@ -34,6 +35,7 @@ class RoleReconciler(
     private val customerRoleId: Long?,
     private val grants: SubuserGrants = SubuserGrants.None,
     private val blocks: AccessBlocks = AccessBlocks.None,
+    private val policies: AccessPolicyStore = AccessPolicyStore(ProductRoleListener.None),
     private val limiter: RoleChangeLimiter = RoleChangeLimiter(),
     private val now: () -> Instant = Instant::now,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -144,7 +146,9 @@ class RoleReconciler(
     }
 
     private suspend fun isInUse(roleId: Long): Boolean =
-        roleId == customerRoleId || database.transaction { ProductQueries.roleIds(this).containsValue(roleId) }
+        roleId == customerRoleId || database.transaction {
+            ProductQueries.roleIds(this).containsValue(roleId) || policies.all(this).values.any { it.subuserRoleId == roleId }
+        }
 
     /** Reconciles one member now; the queue calls it, tests may too. */
     suspend fun reconcile(userId: Long) {
@@ -178,15 +182,25 @@ class RoleReconciler(
         return result
     }
 
-    /** With [userId] only that member's own and shared licenses are read; without it, all of them. */
+    /** With [userId] only that member's own and shared licenses, grants and the blocks that reach them are read; without it, all of them. */
     private suspend fun loadState(userId: Long? = null): RoleState = database.transaction {
-        val shared = grants.all()
+        val shared = if (userId == null) grants.all() else grants.of(userId)
         val relevant = if (userId == null) {
             licenses.all(this)
         } else {
-            licenses.relevantTo(this, userId, shared.filter { it.userId == userId }.map { it.licenseId })
+            licenses.relevantTo(this, userId, shared.map { it.licenseId })
         }
-        RoleState(ProductQueries.roleIds(this), relevant, shared, blocks.all(), ProductQueries.retiredRoles(this))
+        val blocked = if (userId == null) blocks.all() else blocks.of(relevant.mapTo(HashSet()) { it.holderDiscordId } + userId)
+        val policy = policies.all(this)
+        RoleState(
+            ProductQueries.roleIds(this),
+            relevant,
+            shared,
+            blocked,
+            ProductQueries.retiredRoles(this),
+            policy.mapValues { it.value.grace },
+            policy.mapNotNull { (productId, p) -> p.subuserRoleId?.let { productId to it } }.toMap(),
+        )
     }
 
     private companion object {

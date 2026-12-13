@@ -2,10 +2,15 @@ package gg.aquatic.bot.persistence
 
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.SubjectTable
+import gg.aquatic.bot.expiry.LicenseNoticeTable
+import gg.aquatic.bot.license.AccessPolicyTable
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.product.ProductListingTable
 import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.product.RetiredRoleTable
+import gg.aquatic.bot.punishment.BlacklistedPaymentTable
+import gg.aquatic.bot.punishment.PunishmentTable
+import gg.aquatic.bot.subuser.SubuserGrantTable
 import gg.aquatic.bot.ticket.TicketTable
 import gg.aquatic.bot.ticket.TicketTranscriptTable
 import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
@@ -16,7 +21,11 @@ import kotlin.test.assertTrue
 
 @Tag("integration")
 class SchemaDriftIT {
-    private val allTables = listOf(SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable, TicketTable, TicketTranscriptTable)
+    private val allTables = listOf(
+        SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable,
+        AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
+        TicketTable, TicketTranscriptTable,
+    )
 
     @Test
     fun `migrations produce the schema the Exposed tables declare`() {

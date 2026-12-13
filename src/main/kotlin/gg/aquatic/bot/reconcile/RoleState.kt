@@ -1,6 +1,7 @@
 package gg.aquatic.bot.reconcile
 
 import gg.aquatic.bot.license.License
+import java.time.Duration
 
 /** Everything the desired roles depend on, read in one transaction. */
 class RoleState(
@@ -11,6 +12,10 @@ class RoleState(
     blocks: List<AccessBlock> = emptyList(),
     /** Roles no product has any more that members may still hold; managed until taken from everyone. */
     val retired: Set<Long> = emptySet(),
+    /** Grace each product gives an expired license; a product missing from the map gives none. */
+    val grace: Map<Long, Duration> = emptyMap(),
+    /** The role a product gives the users a license is shared with; a product missing from the map gives them none. */
+    val subuserRoles: Map<Long, Long> = emptyMap(),
 ) {
     private val licensesById: Map<Long, License> = licenses.associateBy { it.id }
     private val blocked: Set<AccessBlock> = blocks.toSet()
