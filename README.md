@@ -88,6 +88,16 @@ Staff (Manage Server, checked again when the command runs) manage licenses by ha
 
 Marketplace integrations report through `LicenseSync.apply` inside their own audited write: a license staff suspended or revoked answers `Locked` and is never changed, and a revoked or refunded report ends the license with the same cascade as `/license revoke` (`LicenseCascade`). `LicenseInactiveListener` is called once per license that stops granting, after the change has committed; it is the seam for marking open tickets.
 
+## Subusers
+
+A member who holds a license can share a product with other members (staff turn it on per product with `/license policy`: a subuser role and a limit above zero). A subuser gets the product's **subuser role** and nothing else: never the product role or the customer role. Any member can use `/subuser`; what they may do comes from the licenses they hold, checked again on every call. Answers are private.
+
+- `/subuser add user product`: the caller must hold a license of the product that gives access (a subuser does not, so subusers cannot chain). The invited member must be in the server, not a bot, not a holder of the product, not blacklisted, and not already invited or a subuser; the places taken (active grants and open invitations) must be below the product's limit. The bot sends them a private message with **Accept** and **Decline** buttons; a member whose DMs are closed cannot be reached, so the invitation ends and the holder is told. An invitation gives no access until accepted and is void after 7 days.
+- `/subuser remove user product`: ends a grant or withdraws an invitation. Removing a member who had access counts against the **swap quota** (3 removals per 30 days by default, set with `/license policy`); grants that end because the license ends, and invitations never accepted, do not count.
+- `/subuser list`: who the caller shares with and who shares with them (open grants and live invitations only).
+
+Accepting is one write under the license row lock: the clicker must be the invited member (the custom id is never trusted), the invitation still pending and younger than 7 days, the license still giving access (grace included), the limit holding and the member not blacklisted. Every grant ends with its license: expiry, revocation and refund end active grants and open invitations, tell the members who had access, and reconcile their roles. Suspension and blacklist of the holder only withhold the roles, which return when it lapses.
+
 ## Punishments
 
 Staff (Manage Server, checked again when the command runs) punish and pardon members; every action takes a reason of 3 to 500 characters and is recorded in the audit log against the member. Answers are private. Yourself, bots and members with the Administrator permission cannot be punished.
@@ -132,7 +142,8 @@ src/main/kotlin/gg/aquatic/bot
   reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
   license/           licenses: LicenseStore
   punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
-  command/           SlashCommand, CommandRegistry, StaffGate, HealthCommand
+  subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
+  command/           SlashCommand, CommandRegistry, ButtonRegistry, StaffGate, HealthCommand
   audit/             audit log: AuditedTransactions, AuditLog, AuditCommand, AuditRetentionJob
   product/           products and listings: ProductService, ProductCatalog, ProductRules, ProductCommand
   http/              HttpServer, HttpRoutes, HealthRoutes
@@ -151,6 +162,7 @@ Services start in order (database, panel, HTTP, Discord, role reconciler, schedu
 `BotApplication` is the one place that lists everything; a feature appends to its lists.
 
 - **Slash command**: implement `SlashCommand` and `register` it on the `CommandRegistry`. Names are unique (a duplicate fails at startup). A command that throws answers the user with an ephemeral error. Answer within three seconds, or defer.
+- **Button**: implement `ButtonHandler` (a `prefix` of lowercase letters, digits and dashes, and `handle`) and `register` it on `CommandRegistry.buttons`. A button's custom id is `<prefix>:<payload>` (100 characters at most); an unknown prefix or a throwing handler answers the clicker privately. The payload and the clicker come from Discord: parse the payload strictly (a positive number, a known word), check that the clicker is the member the button was meant for, acknowledge within three seconds and answer ephemerally. `ButtonMessages` sends a private message carrying buttons.
 - **HTTP route**: implement `HttpRoutes` and add it to the routes list. For a webhook (for example a marketplace) verify the signature over the raw body before parsing it, compare in constant time, and limit the body size.
 - **Scheduled job**: implement `ScheduledJob` (`interval` is a fixed delay after each run, so runs never overlap) and add it to the jobs list. A failing run is logged and the job runs again.
 - **Panel screen**: implement `PanelScreen`, register its routes with `page` (GET) or `action` (POST) giving the `Permission` each needs (add a key to `Permission` and to the docs above for a new one), and add it to the screens in `Panel`. The routing runs the session, CSRF and permission checks before the handler, audits every action, and rejects a duplicate method and path at startup. Panel HTML contains no inline script or style.

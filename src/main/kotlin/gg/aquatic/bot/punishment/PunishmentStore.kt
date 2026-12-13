@@ -45,7 +45,7 @@ class PunishmentStore(
     private val cascade: PunishmentCascade,
     private val grants: SubuserGrantStore,
     private val clock: Clock,
-) : AccessBlocks, Blacklist {
+) : AccessBlocks, Blacklist, BlacklistLookup {
     override fun all(): List<AccessBlock> {
         val now = clock.instant()
         return PunishmentTable.selectAll()
@@ -74,6 +74,14 @@ class PunishmentStore(
     }
 
     override suspend fun blocks(payment: PaymentRef): Boolean = database.transaction { paymentKnown(payment) }
+
+    override fun blacklisted(userId: Long, productId: Long): Boolean =
+        PunishmentTable.selectAll()
+            .where {
+                (PunishmentTable.userDiscordId eq userId) and (PunishmentTable.type eq PunishmentType.BLACKLIST.name) and
+                    active(clock.instant()) and (PunishmentTable.productId.isNull() or (PunishmentTable.productId eq productId))
+            }
+            .any()
 
     /**
      * Records the punishment, with [newPaymentOnly] only when its payment is not blacklisted yet. A BLACKLIST also ends the

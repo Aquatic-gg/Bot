@@ -39,7 +39,10 @@ import gg.aquatic.bot.punishment.PunishmentSweep
 import gg.aquatic.bot.reconcile.JdaGuildRoleGateway
 import gg.aquatic.bot.reconcile.RoleReconcileJob
 import gg.aquatic.bot.reconcile.RoleReconciler
+import gg.aquatic.bot.subuser.SubuserButtons
+import gg.aquatic.bot.subuser.SubuserCommand
 import gg.aquatic.bot.subuser.SubuserGrantStore
+import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
@@ -109,12 +112,27 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
+    private val subuserService = SubuserService(
+        database,
+        AuditedTransactions(database),
+        LicenseStore(database, roleReconciler),
+        accessPolicies,
+        subuserGrants,
+        punishments,
+        directMessages,
+        directMessages,
+        roleReconciler,
+        clock,
+    )
+
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
         register(LicenseCommand(licenseService, productCatalog, RoleGuard(setOfNotNull(config.customerRoleId))))
         register(PunishCommand(punishments, productCatalog, memberModeration))
         register(PardonCommand(punishments, memberModeration))
+        register(SubuserCommand(subuserService, productCatalog))
+        buttons.register(SubuserButtons(subuserService))
         register(
             ProductCommand(
                 ProductService(AuditedTransactions(database), roleReconciler),

@@ -4,6 +4,8 @@ import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.reconcile.RoleChangeLimiter
 import kotlinx.coroutines.CancellationException
 import net.dv8tion.jda.api.JDA
+import net.dv8tion.jda.api.components.actionrow.ActionRow
+import net.dv8tion.jda.api.components.buttons.Button
 import net.dv8tion.jda.api.exceptions.ErrorResponseException
 import net.dv8tion.jda.api.requests.ErrorResponse
 
@@ -15,13 +17,19 @@ import net.dv8tion.jda.api.requests.ErrorResponse
 class JdaDirectMessages(
     private val jda: () -> JDA?,
     private val limiter: RoleChangeLimiter = RoleChangeLimiter(),
-) : DirectMessages {
-    override suspend fun send(userId: Long, text: String): DirectMessageResult {
+) : DirectMessages, ButtonMessages {
+    override suspend fun send(userId: Long, text: String): DirectMessageResult = send(userId, text, emptyList())
+
+    override suspend fun send(userId: Long, text: String, buttons: List<DirectButton>): DirectMessageResult {
         val client = jda() ?: return DirectMessageResult.Failed("the bot is not connected")
         return try {
             limiter.acquire()
             val channel = client.openPrivateChannelById(userId).await()
-            channel.sendMessage(text).setAllowedMentions(emptySet()).await()
+            val message = channel.sendMessage(text).setAllowedMentions(emptySet())
+            if (buttons.isNotEmpty()) {
+                message.setComponents(ActionRow.of(buttons.map { if (it.danger) Button.danger(it.customId, it.label) else Button.success(it.customId, it.label) }))
+            }
+            message.await()
             DirectMessageResult.Sent
         } catch (cancelled: CancellationException) {
             throw cancelled
