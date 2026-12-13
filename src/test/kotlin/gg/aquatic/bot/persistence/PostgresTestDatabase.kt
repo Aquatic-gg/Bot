@@ -4,6 +4,7 @@ import gg.aquatic.bot.config.BotConfig
 import kotlinx.coroutines.runBlocking
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.DriverManager
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import org.jetbrains.exposed.v1.jdbc.Database as ExposedDatabase
 
@@ -41,6 +42,20 @@ internal object PostgresTestDatabase {
         )
     }
 
-    /** A started [Database] service on a fresh migrated database. */
-    fun startedService(): Database = Database(freshConfig()).also { runBlocking { it.start() } }
+    private val started = ConcurrentLinkedQueue<Database>()
+
+    /** A started [Database] service on a fresh migrated database; its pool is closed when the test ends. */
+    fun startedService(config: BotConfig = freshConfig()): Database {
+        val database = Database(config)
+        started.add(database)
+        runBlocking { database.start() }
+        return database
+    }
+
+    fun closeStarted() {
+        while (true) {
+            val database = started.poll() ?: return
+            runBlocking { database.stop() }
+        }
+    }
 }

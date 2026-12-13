@@ -4,7 +4,6 @@ import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.config.BotConfig
-import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.persistence.PostgresTestDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -23,7 +22,7 @@ import kotlin.test.assertTrue
 @Tag("integration")
 class SlugLockIT {
     private val config: BotConfig = PostgresTestDatabase.freshConfig()
-    private val database = Database(config).also { runBlocking { it.start() } }
+    private val database = PostgresTestDatabase.startedService(config)
     private val service = ProductService(AuditedTransactions(database))
     private val catalog = ProductCatalog(database)
     private val staff = Actor.Staff(111L)
