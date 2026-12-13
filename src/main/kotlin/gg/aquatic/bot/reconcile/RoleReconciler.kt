@@ -113,13 +113,22 @@ class RoleReconciler(
         }
     }
 
-    /** Callers hold [moves]. Stops as soon as a product or the customer role has taken [roleId] over, then forgets it. */
+    /**
+     * Callers hold [moves]. Stops as soon as a product or the customer role has taken [roleId] over. Forgets the role
+     * only when no holder kept it, so a removal Discord refused or failed leaves it retired for the next full pass.
+     */
     private suspend fun release(roleId: Long) {
+        var kept = 0
         if (!isInUse(roleId)) {
             for (userId in gateway.membersWithAnyRole(setOf(roleId))) {
                 if (isInUse(roleId)) break
-                apply(userId, roleId, "remove") { gateway.remove(userId, roleId, REASON) }
+                val result = apply(userId, roleId, "remove") { gateway.remove(userId, roleId, REASON) }
+                if (result is RoleChangeResult.Denied || result is RoleChangeResult.Failed) kept++
             }
+        }
+        if (kept > 0) {
+            logger.warn("Retired role {} stays retired: {} member(s) still hold it, the next full pass retries", roleId, kept)
+            return
         }
         database.transaction { ProductQueries.forgetRetired(this, roleId) }
     }
@@ -139,26 +148,24 @@ class RoleReconciler(
         val diff = RoleDiff.between(current, DesiredRoles.desired(userId, state, now(), customerRoleId), managed)
         if (diff.isEmpty) return
         for (roleId in diff.add) {
-            if (!apply(userId, roleId, "add") { gateway.add(userId, roleId, REASON) }) return
+            if (apply(userId, roleId, "add") { gateway.add(userId, roleId, REASON) } == RoleChangeResult.NotMember) return
         }
         for (roleId in diff.remove) {
-            if (!apply(userId, roleId, "remove") { gateway.remove(userId, roleId, REASON) }) return
+            if (apply(userId, roleId, "remove") { gateway.remove(userId, roleId, REASON) } == RoleChangeResult.NotMember) return
         }
     }
 
-    /** False when the member is gone and the remaining changes are pointless. */
-    private suspend fun apply(userId: Long, roleId: Long, verb: String, change: suspend () -> RoleChangeResult): Boolean {
+    /** Makes one change and logs its result; after [RoleChangeResult.NotMember] the member's other changes are pointless. */
+    private suspend fun apply(userId: Long, roleId: Long, verb: String, change: suspend () -> RoleChangeResult): RoleChangeResult {
         limiter.acquire()
-        when (val result = change()) {
+        val result = change()
+        when (result) {
             RoleChangeResult.Applied -> logger.info("Role change: {} role {} for user {}", verb, roleId, userId)
-            RoleChangeResult.NotMember -> {
-                logger.debug("User {} left the guild during the pass", userId)
-                return false
-            }
+            RoleChangeResult.NotMember -> logger.debug("User {} left the guild during the pass", userId)
             is RoleChangeResult.Denied -> logger.warn("Cannot {} role {} for user {}: {}. The bot's role must sit above it.", verb, roleId, userId, result.detail)
             is RoleChangeResult.Failed -> logger.warn("Could not {} role {} for user {}: {}", verb, roleId, userId, result.detail)
         }
-        return true
+        return result
     }
 
     /** With [userId] only that member's own and shared licenses are read; without it, all of them. */
