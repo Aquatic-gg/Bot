@@ -35,10 +35,13 @@ import java.time.Duration
  * marketplace claim of the same payment take turns. An approval never writes a purchase row: the poller would not find the
  * purchase and take the license back.
  *
- * The blacklist is asked before the write, as the purchase linker does: [Blacklist] answers in a transaction of its own and
- * the audited block cannot suspend, so it cannot be asked inside. A blacklisting that commits in the milliseconds between
- * the answer and the write does not stop that one approval; staff can revoke the license, and a refund still blacklists
- * the payment for the next claim.
+ * The blacklist is asked before the write, as the purchase linker does. [PunishmentStore.blacklisted] could be asked inside
+ * the write, but only the punishment writers' own locks would make that answer final, and those are not this service's to
+ * take; so a blacklisting that commits in the milliseconds between the answer and the write does not stop that one approval.
+ * Staff can revoke the license, and a refund still blacklists the payment for the next claim.
+ *
+ * A manual review names its payment the way the marketplace's purchases do (the provider derives it from the member's own
+ * id), so a payment claimed on one route is claimed on the other.
  */
 class ReviewService(
     private val audited: AuditedTransactions,
@@ -61,12 +64,12 @@ class ReviewService(
         userId: Long,
         marketplace: Marketplace,
         productId: Long,
-        paymentRaw: String?,
+        payment: PaymentRef?,
         noteRaw: String?,
         proof: Proof,
     ): SubmitResult {
         val name = productName(productId) ?: return SubmitResult.UnknownProduct
-        val payment = paymentRaw?.trim()?.takeIf { it.isNotEmpty() }?.let { PaymentRef.parse(marketplace, it) ?: return SubmitResult.InvalidPayment }
+        if (channel.problems().isNotEmpty()) return SubmitResult.StaffUnreachable
         val blocked = if (payment != null) guard.check(userId, payment, productId) != VerificationVerdict.Allowed else blacklist.blocks(userId, productId)
         if (blocked) return SubmitResult.Blacklisted
         val note = noteRaw?.filterNot { Character.isISOControl(it) && it != '\n' }?.trim()?.takeIf { it.isNotEmpty() }?.let { LineCut.cut(it, MAX_NOTE) }
@@ -79,6 +82,7 @@ class ReviewService(
                 scope.noChange()
                 return@write if (owner == userId) SubmitResult.AlreadyYours else SubmitResult.ClaimedByOther
             }
+            store.lockMember(scope, userId)
             if (store.countPending(scope, userId) >= MAX_PENDING) {
                 scope.noChange()
                 return@write SubmitResult.TooManyPending

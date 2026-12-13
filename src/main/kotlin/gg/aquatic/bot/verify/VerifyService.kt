@@ -119,15 +119,16 @@ class VerifyService(
         contentType: String?,
         size: Long,
         url: String?,
-        paymentRaw: String?,
+        buyerRaw: String?,
         noteRaw: String?,
     ): String {
         limiter.lockedOut(userId)?.let { return VerifyText.lockedOut(it) }
         val proof = ProofCheck.check(name, contentType, size, url) ?: return VerifyText.INVALID_PROOF
         val product = products().firstOrNull { it.slug == slug && it.status == ProductStatus.ACTIVE } ?: return VerifyText.UNKNOWN_PRODUCT
-        return when (reviews.submit(userId, marketplace, product.id, paymentRaw, noteRaw, proof)) {
+        val payment = paymentOf(marketplace, product.id, buyerRaw)
+        if (payment is ManualPayment.Invalid) return VerifyText.INVALID_PAYMENT
+        return when (reviews.submit(userId, marketplace, product.id, (payment as? ManualPayment.Named)?.payment, noteRaw, proof)) {
             is SubmitResult.Submitted -> VerifyText.submitted()
-            SubmitResult.InvalidPayment -> VerifyText.INVALID_PAYMENT
             SubmitResult.UnknownProduct -> VerifyText.UNKNOWN_PRODUCT
             SubmitResult.Blacklisted -> failed(userId, marketplace, VerifyText.BLACKLISTED)
             SubmitResult.ClaimedByOther -> failed(userId, marketplace, VerifyText.CLAIMED)
@@ -136,6 +137,22 @@ class VerifyService(
             SubmitResult.AlreadyPending -> VerifyText.ALREADY_PENDING
             SubmitResult.StaffUnreachable -> VerifyText.STAFF_UNREACHABLE
         }
+    }
+
+    // The buyer id means nothing without a provider and a listing of the product to build the payment from; it is then left out.
+    private suspend fun paymentOf(marketplace: Marketplace, productId: Long, buyerRaw: String?): ManualPayment {
+        val buyer = buyerRaw?.trim()?.takeIf { it.isNotEmpty() } ?: return ManualPayment.None
+        val provider = providers[marketplace] ?: return ManualPayment.None
+        val listing = listingRefs(marketplace).firstOrNull { it.productId == productId } ?: return ManualPayment.None
+        return provider.manualPayment(buyer, listing)?.let(ManualPayment::Named) ?: ManualPayment.Invalid
+    }
+
+    private sealed interface ManualPayment {
+        data object None : ManualPayment
+
+        data object Invalid : ManualPayment
+
+        data class Named(val payment: PaymentRef) : ManualPayment
     }
 
     private suspend fun failed(userId: Long, marketplace: Marketplace, text: String): String {

@@ -31,7 +31,7 @@ class VerifyCommand(
     private val providers: MarketplaceProviders,
     private val service: VerifyService,
     private val products: suspend () -> List<Product>,
-    private val available: () -> Boolean,
+    private val available: suspend () -> Boolean,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : SlashCommand {
     private val logger = LoggerFactory.getLogger(VerifyCommand::class.java)
@@ -45,7 +45,7 @@ class VerifyCommand(
             marketplace(Marketplace.entries.toList(), "Where you bought it"),
             OptionData(OptionType.STRING, PRODUCT, "The product you bought", true, true),
             OptionData(OptionType.ATTACHMENT, PROOF, "A PNG, JPEG, WebP or PDF of the receipt", true),
-            OptionData(OptionType.STRING, PAYMENT, "The payment or transaction id, if the receipt shows one").setMaxLength(MAX_PAYMENT),
+            OptionData(OptionType.STRING, BUYER, "Your buyer id on the marketplace, if you know it").setMaxLength(MAX_BUYER),
             OptionData(OptionType.STRING, NOTE, "Anything staff should know").setMaxLength(MAX_NOTE),
         )
         if (providers.marketplaces.isEmpty()) return listOf(manual)
@@ -56,7 +56,7 @@ class VerifyCommand(
 
     private fun marketplace(offered: List<Marketplace>, description: String) =
         OptionData(OptionType.STRING, MARKETPLACE, description, true).apply {
-            offered.forEach { addChoice(VerifyText.marketplaceName(it), it.name) }
+            offered.forEach { addChoice(it.displayName, it.name) }
         }
 
     override suspend fun complete(event: CommandAutoCompleteInteractionEvent): List<Command.Choice> {
@@ -109,7 +109,7 @@ class VerifyCommand(
                 proof.contentType,
                 proof.size.toLong(),
                 proof.url,
-                event.getOption(PAYMENT)?.asString,
+                event.getOption(BUYER)?.asString,
                 event.getOption(NOTE)?.asString,
             )
         }
@@ -120,9 +120,9 @@ class VerifyCommand(
         const val MARKETPLACE = "marketplace"
         const val PRODUCT = "product"
         const val PROOF = "proof"
-        const val PAYMENT = "payment"
+        const val BUYER = "buyer"
         const val NOTE = "note"
-        const val MAX_PAYMENT = 64
+        const val MAX_BUYER = 64
         const val MAX_NOTE = 300
         val PRODUCT_BUDGET = 2.seconds
     }

@@ -43,9 +43,10 @@ class ReviewServiceIT {
         val flags = mutableListOf<ClaimFlag>()
         val decided = mutableListOf<Pair<Long, String>>()
         var failPost = false
+        var unfit = false
         private var nextId = 9000L
 
-        override suspend fun problems(): List<String> = emptyList()
+        override suspend fun problems(): List<String> = if (unfit) listOf("@everyone can view the review channel") else emptyList()
 
         override suspend fun postReview(card: ReviewCard): Long {
             if (failPost) throw ReviewChannelUnavailable("down")
@@ -106,7 +107,7 @@ class ReviewServiceIT {
     private val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
 
     private fun submit(user: Long, product: Long = this.product, ref: String? = "42-7") =
-        runBlocking { service.submit(user, Marketplace.BUILTBYBIT, product, ref, "my note", proof) }
+        runBlocking { service.submit(user, Marketplace.BUILTBYBIT, product, ref?.let { PaymentRef(Marketplace.BUILTBYBIT, it) }, "my note", proof) }
 
     private fun approve(reviewId: Long, by: Long = staff, duration: Duration? = null, isStaff: Boolean = true) =
         runBlocking { service.decide(by, isStaff, reviewId, true, reason, duration) }
@@ -194,6 +195,30 @@ class ReviewServiceIT {
         assertIs<SubmitResult.Submitted>(submit(1L, others[1], null))
         assertEquals(SubmitResult.TooManyPending, submit(1L, others[2], null))
         assertEquals(3, channel.posted.size)
+    }
+
+    @Test
+    fun `concurrent submissions of one member never leave more than three pending`() {
+        val many = (1..8).map { fixture.product("q$it").also { id -> names[id] = "Q$it" } }
+
+        val results = runBlocking {
+            many.map { id -> async(Dispatchers.IO) { service.submit(1L, Marketplace.BUILTBYBIT, id, null, null, proof) } }.awaitAll()
+        }
+
+        assertEquals(3, results.count { it is SubmitResult.Submitted })
+        assertEquals(5, results.count { it == SubmitResult.TooManyPending })
+    }
+
+    @Test
+    fun `a review channel that became unfit takes no submission and stores nothing, and the same member can submit once it is fixed`() {
+        channel.unfit = true
+
+        assertEquals(SubmitResult.StaffUnreachable, submit(1L))
+
+        assertEquals(0, auditRows("verify.review_submit"))
+        assertEquals(0, channel.posted.size)
+        channel.unfit = false
+        assertIs<SubmitResult.Submitted>(submit(1L))
     }
 
     @Test

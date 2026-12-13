@@ -2,6 +2,7 @@ package gg.aquatic.bot.verify
 
 import gg.aquatic.bot.audit.AuditBurstLimit
 import gg.aquatic.bot.audit.AuditTable
+import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.license.LicenseCascade
 import gg.aquatic.bot.license.LicenseInactiveListener
@@ -20,6 +21,9 @@ import gg.aquatic.bot.marketplace.PurchaseLinker
 import gg.aquatic.bot.marketplace.PurchaseLinks
 import gg.aquatic.bot.marketplace.PurchaseState
 import gg.aquatic.bot.marketplace.TrackedPurchase
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitLicense
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.punishment.ChargebackHook
@@ -28,6 +32,7 @@ import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.verify.review.ClaimFlag
+import gg.aquatic.bot.verify.review.DecideResult
 import gg.aquatic.bot.verify.review.ReviewCard
 import gg.aquatic.bot.verify.review.ReviewChannel
 import gg.aquatic.bot.verify.review.ReviewOtherClaims
@@ -54,6 +59,10 @@ class VerifyFlowIT {
         override val maxBatch: Int = 10
         override val prompt: ClaimPrompt = ClaimPrompt("Transaction", 50, "Account", 50)
 
+        // The real BuiltByBit mapping, so a manual payment and a purchase are spelled by the code under test, not by the test.
+        override fun manualPayment(input: String, listing: ListingRef): PaymentRef? =
+            if (marketplace == Marketplace.BUILTBYBIT) REAL.manualPayment(input, listing) else null
+
         override suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>> {
             calls++
             return answer
@@ -61,14 +70,22 @@ class VerifyFlowIT {
 
         override suspend fun refresh(tracked: List<TrackedPurchase>): ProviderResult<Map<PaymentRef, PurchaseState>> =
             ProviderResult.Ok(emptyMap())
+
+        private companion object {
+            val REAL = BuiltByBitProvider(BuiltByBitClient({ error("the manual route never calls the marketplace") }, "test-token-not-real"))
+        }
     }
 
     private class RecordingChannel : ReviewChannel {
         val flags = mutableListOf<ClaimFlag>()
+        val cards = mutableListOf<ReviewCard>()
 
         override suspend fun problems(): List<String> = emptyList()
 
-        override suspend fun postReview(card: ReviewCard): Long = 1L
+        override suspend fun postReview(card: ReviewCard): Long {
+            cards += card
+            return 1L
+        }
 
         override suspend fun postFlag(flag: ClaimFlag) {
             flags += flag
@@ -120,7 +137,7 @@ class VerifyFlowIT {
     )
     private val service = VerifyService(
         providers,
-        { emptyList() },
+        { listOf(ListingRef(product, RESOURCE.toString())) },
         linker,
         AttemptLimiter(fixture.clock),
         flags,
@@ -132,6 +149,11 @@ class VerifyFlowIT {
     )
     private val claim = PurchaseClaim("42-7", "account")
 
+    private companion object {
+        const val RESOURCE = 42L
+        const val STAFF = 111L
+    }
+
     private fun purchase(marketplace: Marketplace, ref: String = "42-7") =
         MarketplacePurchase(PaymentRef(marketplace, ref), "7", product, null, PurchaseState.Active(null))
 
@@ -142,6 +164,65 @@ class VerifyFlowIT {
     }
 
     private fun provider(marketplace: Marketplace) = if (marketplace == Marketplace.BUILTBYBIT) builtByBit else spigot
+
+    private fun bought(buyer: Long) = BuiltByBitLicense(RESOURCE, buyer, PurchaseState.Active(null)).toPurchase(product)
+
+    private fun manual(user: Long, buyer: String?) = runBlocking {
+        service.manual(user, Marketplace.BUILTBYBIT, "crates", "proof.png", "image/png", 1000, "https://cdn.discordapp.com/attachments/1/2/proof.png", buyer, null)
+    }
+
+    private fun lastReview() = checkNotNull(runBlocking { reviewStore.find(channel.cards.last().reviewId) })
+
+    private fun approve(reviewId: Long) = runBlocking {
+        reviews.decide(STAFF, true, reviewId, true, checkNotNull(Reason.parse("proof checked")), null)
+    }
+
+    @Test
+    fun `a manual review names the payment of the purchase flow, so a member approved by staff blocks the same buyer's purchase claim`() {
+        assertEquals(VerifyText.submitted(), manual(1L, "7"))
+        assertEquals("$RESOURCE-7", lastReview().paymentRef)
+        assertTrue(approve(lastReview().id) is DecideResult.Approved)
+
+        builtByBit.answer = ProviderResult.Ok(listOf(bought(7)))
+
+        assertEquals(VerifyText.CLAIMED, claim(2L, Marketplace.BUILTBYBIT))
+        assertEquals(listOf(ClaimFlag(Marketplace.BUILTBYBIT, "$RESOURCE-7", 2L, 1L)), channel.flags)
+        assertEquals(emptyList(), runBlocking { fixture.licenses.licensesOf(2L) })
+    }
+
+    @Test
+    fun `a payment a purchase linked is refused to a manual review of the same buyer id and flagged`() {
+        builtByBit.answer = ProviderResult.Ok(listOf(bought(7)))
+        claim(1L, Marketplace.BUILTBYBIT)
+
+        assertEquals(VerifyText.CLAIMED, manual(2L, "7"))
+
+        assertEquals(listOf(ClaimFlag(Marketplace.BUILTBYBIT, "$RESOURCE-7", 2L, 1L)), channel.flags)
+        assertEquals(emptyList(), channel.cards)
+        assertEquals(VerifyText.ALREADY_LINKED, manual(1L, "7"))
+    }
+
+    @Test
+    fun `a review pending before the purchase linked the same payment cannot be approved afterwards`() {
+        assertEquals(VerifyText.submitted(), manual(2L, "7"))
+        val pending = lastReview().id
+        builtByBit.answer = ProviderResult.Ok(listOf(bought(7)))
+        claim(1L, Marketplace.BUILTBYBIT)
+
+        assertEquals(DecideResult.ClaimedByOther, approve(pending))
+
+        assertEquals(emptyList(), runBlocking { fixture.licenses.licensesOf(2L) })
+    }
+
+    @Test
+    fun `a buyer id the provider cannot read is refused, and a review without one names no payment`() {
+        assertEquals(VerifyText.INVALID_PAYMENT, manual(1L, "not-a-number"))
+        assertEquals(VerifyText.INVALID_PAYMENT, manual(1L, "0"))
+        assertEquals(emptyList(), channel.cards)
+
+        assertEquals(VerifyText.submitted(), manual(1L, null))
+        assertNull(lastReview().paymentRef)
+    }
 
     @Test
     fun `a valid claim gives a license of the marketplace and a purchase row, and the reply names the product`() {

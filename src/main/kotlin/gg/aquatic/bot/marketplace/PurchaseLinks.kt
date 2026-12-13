@@ -64,17 +64,15 @@ class PurchaseLinks(private val database: Database) {
     }
 
     /** The Discord id of the member whose license [payment] gave, or null when the payment is not linked; read without locking. */
-    suspend fun claimantOf(payment: PaymentRef): Long? = database.transaction {
-        val licenseId = MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()
-            ?.get(MarketplacePurchaseTable.licenseId) ?: return@transaction null
-        LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.singleOrNull()?.get(LicenseTable.holderDiscordId)
-    }
+    suspend fun claimantOf(payment: PaymentRef): Long? = database.transaction { holderOf(payment) }
 
     /** [claimantOf] inside the caller's transaction, for a caller that already holds [lockPayment]. */
-    fun claimantIn(scope: AuditScope, payment: PaymentRef): Long? = scope.tx.run {
+    fun claimantIn(scope: AuditScope, payment: PaymentRef): Long? = scope.tx.run { holderOf(payment) }
+
+    private fun holderOf(payment: PaymentRef): Long? {
         val licenseId = MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()
-            ?.get(MarketplacePurchaseTable.licenseId) ?: return@run null
-        LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.singleOrNull()?.get(LicenseTable.holderDiscordId)
+            ?.get(MarketplacePurchaseTable.licenseId) ?: return null
+        return LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.singleOrNull()?.get(LicenseTable.holderDiscordId)
     }
 
     /**

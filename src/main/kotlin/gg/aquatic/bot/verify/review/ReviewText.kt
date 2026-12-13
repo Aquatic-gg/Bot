@@ -20,8 +20,6 @@ internal object ReviewText {
 
     fun denied(staffId: Long, reason: String) = "Denied by <@$staffId>: $reason"
 
-    fun discarded() = "Not decided: the review could not be delivered."
-
     fun dmApproved(productName: String) = "Staff checked your proof: you are verified as a buyer of $productName."
 
     fun dmDenied(productName: String, reason: String) = "Staff did not accept your proof for $productName: $reason"

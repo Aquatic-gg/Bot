@@ -20,7 +20,7 @@ class VerifyModals(
     private val providers: MarketplaceProviders,
     private val service: VerifyService,
     private val reviews: ReviewService,
-    private val available: () -> Boolean,
+    private val available: suspend () -> Boolean,
 ) : ModalHandler {
     override val prefix: String = VerifyCustomId.PREFIX
 

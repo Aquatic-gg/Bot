@@ -5,7 +5,8 @@ import java.time.Duration
 
 /**
  * Everything `/verify` says to a member or to staff in reply. No reply names another member: a claim that fails because
- * someone else holds the payment reads like any other refusal, and staff are told in their own channel instead.
+ * someone else holds the payment says only that the purchase is linked to another account, and staff are told in their own
+ * channel instead.
  */
 object VerifyText {
     const val NOT_AVAILABLE = "Verification is not available right now. Please ask a staff member."
@@ -19,11 +20,10 @@ object VerifyText {
     const val PROVIDER_DOWN = "The marketplace could not be reached. Please try again in a few minutes."
     const val UNKNOWN_PRODUCT = "That product is not available for verification. Pick one from the list."
     const val INVALID_PROOF = "The proof must be a PNG, JPEG, WebP or PDF file of up to 8 MiB uploaded to Discord."
-    const val INVALID_PAYMENT = "That payment reference is not valid. Use the id exactly as the marketplace shows it."
+    const val INVALID_PAYMENT = "That buyer id is not valid. Use the number your marketplace profile shows, or leave it out."
     const val ALREADY_PENDING = "You already have a request for that product waiting for staff."
     const val TOO_MANY_PENDING = "You already have several requests waiting for staff. Please wait for a decision."
     const val STAFF_UNREACHABLE = "Staff could not be reached right now. Please try again later."
-    const val FAILED = "Something went wrong. Please try again."
     const val NOT_STAFF = "Only staff can decide a verification request."
     const val OWN_REQUEST = "You cannot decide your own request."
     const val MISSING_REVIEW = "That request no longer exists."
@@ -35,11 +35,7 @@ object VerifyText {
     const val BAD_REASON = "The reason must be 3 to 500 characters."
     const val BAD_DURATION = "The duration must look like 12h, 30d or 4w, between an hour and 3650 days."
 
-    private val NAMES = mapOf(Marketplace.BUILTBYBIT to "BuiltByBit", Marketplace.SPIGOTMC to "SpigotMC", Marketplace.POLYMART to "Polymart")
-
-    fun marketplaceName(marketplace: Marketplace): String = NAMES.getValue(marketplace)
-
-    fun modalTitle(marketplace: Marketplace) = "Verify your ${marketplaceName(marketplace)} purchase"
+    fun modalTitle(marketplace: Marketplace) = "Verify your ${marketplace.displayName} purchase"
 
     fun submitted() = "Your request was sent to staff. You will get a message when it is decided."
 

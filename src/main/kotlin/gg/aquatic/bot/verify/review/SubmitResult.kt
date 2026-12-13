@@ -4,8 +4,6 @@ package gg.aquatic.bot.verify.review
 sealed interface SubmitResult {
     data class Submitted(val reviewId: Long) : SubmitResult
 
-    data object InvalidPayment : SubmitResult
-
     data object UnknownProduct : SubmitResult
 
     data object Blacklisted : SubmitResult

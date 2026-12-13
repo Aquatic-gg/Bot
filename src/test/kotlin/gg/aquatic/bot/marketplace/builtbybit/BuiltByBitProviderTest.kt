@@ -80,4 +80,14 @@ class BuiltByBitProviderTest {
         assertEquals(ProviderResult.InvalidClaim, lookup(fetcher, "7", "TX-1&buyer_ids%5B%5D=8"))
         assertEquals(emptyList(), fetcher.requests)
     }
+
+    @Test
+    fun `a manual buyer id names the payment a license of that buyer names, and an id or listing that cannot be read names none`() {
+        val provider = provider(FakeFetcher())
+
+        assertEquals(PaymentRef(Marketplace.BUILTBYBIT, "42-7"), provider.manualPayment(" 7 ", listings[0]))
+        assertEquals(BuiltByBitLicense(42, 7, PurchaseState.Absent).payment, provider.manualPayment("7", listings[0]))
+        listOf("", "0", "007", "-7", "7-8", "abc", "12345678901").forEach { assertEquals(null, provider.manualPayment(it, listings[0]), it) }
+        assertEquals(null, provider.manualPayment("7", listings[1]))
+    }
 }

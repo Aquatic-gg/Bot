@@ -5,6 +5,7 @@ import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -43,6 +44,12 @@ class ReviewStore(private val database: Database) {
         if (stored.insertedCount == 0) null else stored[VerificationReviewTable.id]
     }
 
+    /** Holds the member's submissions until the transaction ends, so a cap read after it counts every review committed before. */
+    fun lockMember(scope: AuditScope, userId: Long) {
+        val key = "verification_review:$userId"
+        scope.tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(MEMBER_KEY_LENGTH) to key)) { it.next() }
+    }
+
     fun countPending(scope: AuditScope, userId: Long): Long = scope.tx.run {
         VerificationReviewTable.selectAll()
             .where { (VerificationReviewTable.userDiscordId eq userId) and (VerificationReviewTable.status eq ReviewStatus.PENDING.name) }
@@ -60,18 +67,12 @@ class ReviewStore(private val database: Database) {
     }
 
     /** The member whose review of [payment] was approved, or null when none was. */
-    fun approvedClaimant(scope: AuditScope, payment: PaymentRef): Long? = scope.tx.run {
-        VerificationReviewTable.selectAll()
-            .where {
-                (VerificationReviewTable.marketplace eq payment.marketplace.name) and
-                    (VerificationReviewTable.paymentRef eq payment.reference) and
-                    (VerificationReviewTable.status eq ReviewStatus.APPROVED.name)
-            }
-            .singleOrNull()?.get(VerificationReviewTable.userDiscordId)
-    }
+    fun approvedClaimant(scope: AuditScope, payment: PaymentRef): Long? = scope.tx.run { approvedHolder(payment) }
 
     /** [approvedClaimant] outside a write, for the staff flag that names the holder. */
-    suspend fun approvedClaimantOf(payment: PaymentRef): Long? = database.transaction {
+    suspend fun approvedClaimantOf(payment: PaymentRef): Long? = database.transaction { approvedHolder(payment) }
+
+    private fun approvedHolder(payment: PaymentRef): Long? =
         VerificationReviewTable.selectAll()
             .where {
                 (VerificationReviewTable.marketplace eq payment.marketplace.name) and
@@ -79,7 +80,6 @@ class ReviewStore(private val database: Database) {
                     (VerificationReviewTable.status eq ReviewStatus.APPROVED.name)
             }
             .singleOrNull()?.get(VerificationReviewTable.userDiscordId)
-    }
 
     /** The message that carries the review [id], recorded once it is posted. */
     fun attachMessage(scope: AuditScope, id: Long, messageId: Long) {
@@ -100,7 +100,11 @@ class ReviewStore(private val database: Database) {
         }
     }
 
-    private fun ResultRow.toReview() = VerificationReview(
+    private companion object {
+        const val MEMBER_KEY_LENGTH = 64
+    }
+
+    private fun ResultRow.toReview() =VerificationReview(
         id = this[VerificationReviewTable.id],
         userId = this[VerificationReviewTable.userDiscordId],
         marketplace = Marketplace.valueOf(this[VerificationReviewTable.marketplace]),
