@@ -13,6 +13,8 @@ import gg.aquatic.bot.product.RetiredRoleTable
 import gg.aquatic.bot.punishment.BlacklistedPaymentTable
 import gg.aquatic.bot.punishment.PunishmentTable
 import gg.aquatic.bot.release.ReleaseClaimTable
+import gg.aquatic.bot.reviewfeed.store.ReviewFeedTable
+import gg.aquatic.bot.reviewfeed.store.ReviewSourceTable
 import gg.aquatic.bot.showcase.ShowcaseMessageTable
 import gg.aquatic.bot.stats.ProductStatsTable
 import gg.aquatic.bot.subuser.SubuserGrantTable
@@ -32,6 +34,7 @@ class SchemaDriftIT {
         AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
         TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable, ReleaseClaimTable,
         MarketplacePurchaseTable, MarketplacePollStateTable, VerificationReviewTable,
+        ReviewFeedTable, ReviewSourceTable,
     )
 
     @Test
