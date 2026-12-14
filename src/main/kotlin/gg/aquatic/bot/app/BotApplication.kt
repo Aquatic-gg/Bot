@@ -72,6 +72,14 @@ import gg.aquatic.bot.release.JdaReleaseChannel
 import gg.aquatic.bot.release.ReleaseAnnouncer
 import gg.aquatic.bot.release.ReleaseRetryJob
 import gg.aquatic.bot.release.ReleaseWebhookRoutes
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitReviewProvider
+import gg.aquatic.bot.reviewfeed.BuyerBadges
+import gg.aquatic.bot.reviewfeed.FeedWriter
+import gg.aquatic.bot.reviewfeed.ReviewFeedJob
+import gg.aquatic.bot.reviewfeed.ReviewFeedPlanner
+import gg.aquatic.bot.reviewfeed.ReviewFeedService
+import gg.aquatic.bot.reviewfeed.channel.JdaReviewFeedChannel
+import gg.aquatic.bot.reviewfeed.store.DatabaseReviewFeedStore
 import gg.aquatic.bot.showcase.DatabaseShowcaseMessageStore
 import gg.aquatic.bot.showcase.JdaShowcaseChannel
 import gg.aquatic.bot.showcase.ShowcaseJob
@@ -95,6 +103,7 @@ import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Composition root: the ordered service list below is the only place that knows every part.
@@ -256,6 +265,21 @@ class BotApplication(private val config: BotConfig) {
         )
     }
 
+    // Off unless REVIEW_FEED_CHANNEL_ID and BUILTBYBIT_API_TOKEN are both set. Its own stateless client shares the stats fetcher, so api.builtbybit.com is still paced once.
+    private val reviewFeed: ReviewFeedService? = config.reviewFeed?.let { feed ->
+        config.stats.builtByBitToken?.let { token ->
+            val store = DatabaseReviewFeedStore(database)
+            val channel = JdaReviewFeedChannel(feed.channelId) { discord.guild() }
+            ReviewFeedService(
+                listOf(BuiltByBitReviewProvider(BuiltByBitClient(stats.fetcher, token, config.marketplace.authScheme))),
+                { productCatalog.adminList() },
+                channel,
+                ReviewFeedPlanner(store, BuyerBadges(database)),
+                FeedWriter(store, channel),
+            )
+        }
+    }
+
     // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll, stats.store)
@@ -378,6 +402,7 @@ class BotApplication(private val config: BotConfig) {
         marketplace?.pollJob,
         showcase?.let { ShowcaseJob(it) },
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
+        reviewFeed?.let { ReviewFeedJob(it, config.marketplace.pollMinutes.minutes) },
     ) + tickets?.jobs.orEmpty()
 
     private val services: List<Service> = listOfNotNull(
@@ -399,6 +424,11 @@ class BotApplication(private val config: BotConfig) {
     init {
         if (marketplace == null) logger.info("BuiltByBit verification disabled")
         if (verify == null) logger.info("Verification disabled: VERIFY_REVIEW_CHANNEL_ID is not set")
+        if (config.reviewFeed == null) {
+            logger.info("Review feed disabled: REVIEW_FEED_CHANNEL_ID is not set")
+        } else if (reviewFeed == null) {
+            logger.info("Review feed disabled: it needs BUILTBYBIT_API_TOKEN")
+        }
     }
 
     /**
