@@ -11,7 +11,6 @@ import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
-import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.notInList
@@ -134,19 +133,6 @@ class PurchaseLinks(private val database: Database) {
             .map { it.toRecord() }
     }
 
-    /** True when [buyerRef] bought [productId] on [marketplace] and the purchase was not refunded; an ended temporary license still counts. */
-    suspend fun isVerifiedBuyer(marketplace: Marketplace, buyerRef: String, productId: Long): Boolean = database.transaction {
-        MarketplacePurchaseTable.selectAll()
-            .where {
-                (MarketplacePurchaseTable.marketplace eq marketplace.name) and
-                    (MarketplacePurchaseTable.buyerRef eq buyerRef) and
-                    (MarketplacePurchaseTable.productId eq productId) and
-                    (MarketplacePurchaseTable.state inList VERIFYING)
-            }
-            .limit(1)
-            .any()
-    }
-
     /**
      * A sighting of an active purchase: clears the misses and keeps the end the marketplace reported. That end is stored as
      * the marketplace gave it, apart from the license's own expiry, which staff may have extended: it is what an absent
@@ -248,6 +234,5 @@ class PurchaseLinks(private val database: Database) {
     private companion object {
         const val MAX_MISSES = 10
         const val PAYMENT_KEY_LENGTH = 160
-        val VERIFYING = listOf(PurchaseLinkStatus.ACTIVE.name, PurchaseLinkStatus.EXPIRED.name)
     }
 }

@@ -117,6 +117,22 @@ class BuiltByBitClientTest {
     }
 
     @Test
+    fun `reviews follow max_page and ask for the one resource only, and more pages than the cap fail`() {
+        val reviews = "https://api.builtbybit.com/v2/resources/creator/reviews?resource_ids%5B%5D=42"
+        fun review(id: Int) = """{"review_id":$id,"resource_id":42,"reviewer_id":7,"stars":5,"message":"ok","created_at":1700000000}"""
+        fun body(max: Int, id: Int) = """{"data":{"reviews":[${review(id)}],"stats":{"max_page":$max}}}"""
+        val fetcher = FakeFetcher()
+            .answerJson("$reviews&page=1&per_page=100", body(2, 1))
+            .answerJson("$reviews&page=2&per_page=100", body(2, 2))
+
+        val result = runBlocking { BuiltByBitClient(fetcher, token).reviews(42L) }
+
+        assertEquals(listOf(1L, 2L), assertIs<ProviderResult.Ok<List<BuiltByBitReview>>>(result).value.map { it.reviewId })
+        val capped = FakeFetcher().answerJson("$reviews&page=1&per_page=100", body(BuiltByBitClient.MAX_PAGES + 1, 1))
+        assertEquals(ProviderResult.Failed("too many pages", unreadable = true), runBlocking { BuiltByBitClient(capped, token).reviews(42L) })
+    }
+
+    @Test
     fun `a query that names nobody is not sent, since it would list every buyer`() {
         val fetcher = FakeFetcher()
 

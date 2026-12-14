@@ -1,6 +1,7 @@
 package gg.aquatic.bot.release
 
 import gg.aquatic.bot.text.LineCut
+import gg.aquatic.bot.text.UntrustedText
 
 /** Turns the text of a release payload, which anybody who can publish a release controls, into text that is safe to post. */
 internal object ReleaseText {
@@ -8,17 +9,8 @@ internal object ReleaseText {
     const val MAX_CHANGELOG = 3500
     const val NO_CHANGELOG = "No changelog was provided."
 
-    private const val ZERO_WIDTH_SPACE = "​"
-
-    /** No control characters, no working mention syntax (the `@` is followed by an invisible space), cut to [MAX_CHANGELOG]. */
-    fun changelog(raw: String): String {
-        val cleaned = raw
-            .replace("\r\n", "\n")
-            .filter { it == '\n' || it == '\t' || !Character.isISOControl(it) }
-            .replace("@", "@$ZERO_WIDTH_SPACE")
-            .trim()
-        return if (cleaned.isEmpty()) NO_CHANGELOG else LineCut.cut(cleaned, MAX_CHANGELOG)
-    }
+    /** [UntrustedText.clean] cut to [MAX_CHANGELOG], or [NO_CHANGELOG] when nothing is left. */
+    fun changelog(raw: String): String = UntrustedText.clean(raw, MAX_CHANGELOG).ifEmpty { NO_CHANGELOG }
 
     fun title(productName: String, releaseName: String?, tag: String): String {
         val label = releaseName?.trim()?.takeIf { it.isNotEmpty() && !it.contains(tag, ignoreCase = true) }
