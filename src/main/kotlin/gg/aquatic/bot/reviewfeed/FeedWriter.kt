@@ -26,14 +26,17 @@ class FeedWriter(
         var budget = maxWrites
         var recent: List<FeedMessage>? = null
         var recentFailed = false
+        suspend fun recentMessages(write: FeedWrite): List<FeedMessage>? {
+            if (recent == null && !recentFailed) {
+                recent = guarded("read recent messages", write) { channel.recent(RECOVERY_WINDOW) }
+                recentFailed = recent == null
+            }
+            return recent
+        }
         for (post in writes.filterIsInstance<FeedWrite.Post>().sortedBy { it.createdAt }) {
             if (post.recovering) {
-                if (recent == null && !recentFailed) {
-                    recent = guarded("read recent messages", post) { channel.recent(RECOVERY_WINDOW) }
-                    recentFailed = recent == null
-                }
-                if (recentFailed) continue
-                val adopted = recent?.firstOrNull { it.footer == post.card.footer }
+                val messages = recentMessages(post) ?: continue
+                val adopted = messages.firstOrNull { it.footer == post.card.footer }
                 if (adopted != null) {
                     guarded("adopt message", post) {
                         store.markPosted(post.marketplace, post.reviewRef, channel.channelId, adopted.id, ADOPTED_HASH)
@@ -49,8 +52,17 @@ class FeedWriter(
             guarded("edit", edit) { edit(edit) }
         }
         for (delete in writes.filterIsInstance<FeedWrite.Delete>()) {
+            var messageId = delete.messageId
+            if (messageId == null) {
+                val messages = recentMessages(delete) ?: continue
+                messageId = messages.firstOrNull { it.footer == delete.footer }?.id
+            }
+            if (messageId == null) {
+                guarded("remove row", delete) { store.setState(delete.marketplace, delete.reviewRef, setOf(delete.from), FeedState.REMOVED) }
+                continue
+            }
             if (budget-- <= 0) return
-            guarded("delete", delete) { delete(delete) }
+            guarded("delete", delete) { delete(delete, messageId) }
         }
     }
 
@@ -86,10 +98,10 @@ class FeedWriter(
         }
     }
 
-    private suspend fun delete(delete: FeedWrite.Delete) {
+    private suspend fun delete(delete: FeedWrite.Delete, messageId: Long) {
         limiter.acquire()
-        channel.delete(delete.messageId)
-        store.setState(delete.marketplace, delete.reviewRef, setOf(FeedState.POSTED), FeedState.REMOVED)
+        channel.delete(messageId)
+        store.setState(delete.marketplace, delete.reviewRef, setOf(delete.from), FeedState.REMOVED)
     }
 
     private suspend fun <T> guarded(what: String, write: FeedWrite, block: suspend () -> T): T? = try {

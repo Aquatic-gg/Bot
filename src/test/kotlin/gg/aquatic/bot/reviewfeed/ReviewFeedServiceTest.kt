@@ -196,6 +196,53 @@ class ReviewFeedServiceTest {
     }
 
     @Test
+    fun `a review removed after a crash between post and store has its message deleted too`() = runTest {
+        seededWith()
+        store.claim(Marketplace.BUILTBYBIT, ListingRef(1L, "100"), "3")
+        channel.plant(ReviewFeedCard("t", "d", false, footer("3"), null))
+        val other = channel.plant(ReviewFeedCard("t", "d", false, footer("9"), null))
+        lists()
+
+        service.pass()
+        service.pass()
+
+        assertEquals(listOf(other), channel.messages.keys.toList())
+        assertEquals(FeedState.REMOVED, store.row("3").state)
+    }
+
+    @Test
+    fun `a claimed review with no message anywhere is removed without a delete`() = runTest {
+        seededWith()
+        store.claim(Marketplace.BUILTBYBIT, ListingRef(1L, "100"), "3")
+        lists()
+
+        service.pass()
+        service.pass()
+
+        assertEquals(0, channel.deletes)
+        assertEquals(FeedState.REMOVED, store.row("3").state)
+    }
+
+    @Test
+    fun `a claimed review is not removed while the channel history cannot be read`() = runTest {
+        seededWith()
+        store.claim(Marketplace.BUILTBYBIT, ListingRef(1L, "100"), "3")
+        val planted = channel.plant(ReviewFeedCard("t", "d", false, footer("3"), null))
+        channel.failReads = true
+        lists()
+
+        service.pass()
+        service.pass()
+        assertEquals(FeedState.PENDING, store.row("3").state)
+
+        channel.failReads = false
+        service.pass()
+
+        assertTrue(planted !in channel.messages)
+        assertEquals(FeedState.REMOVED, store.row("3").state)
+    }
+
+    @Test
     fun `a miss followed by a sighting does not add up with a later miss`() = runTest {
         seededWith()
         lists(review("3"), review("4"))

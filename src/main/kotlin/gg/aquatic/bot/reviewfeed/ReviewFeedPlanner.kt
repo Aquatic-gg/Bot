@@ -67,8 +67,8 @@ class ReviewFeedPlanner(
         for (entry in missing) {
             if (store.recordMiss(marketplace, entry.reviewRef) < MISSES_TO_REMOVE) continue
             val messageId = entry.messageId
-            if (entry.state == FeedState.POSTED && messageId != null) {
-                writes += FeedWrite.Delete(marketplace, entry.reviewRef, messageId)
+            if (entry.state == FeedState.PENDING || (entry.state == FeedState.POSTED && messageId != null)) {
+                writes += FeedWrite.Delete(marketplace, entry.reviewRef, messageId, ReviewFeedCard.footer(marketplace, entry.reviewRef), entry.state)
             } else {
                 store.setState(marketplace, entry.reviewRef, MISSABLE, FeedState.REMOVED)
             }

@@ -1,6 +1,7 @@
 package gg.aquatic.bot.reviewfeed
 
 import gg.aquatic.bot.product.Marketplace
+import gg.aquatic.bot.reviewfeed.store.FeedState
 import java.time.Instant
 
 /** One change the planner wants made in the channel; the [FeedWriter] performs it and records the outcome. */
@@ -24,9 +25,12 @@ sealed interface FeedWrite {
         val card: ReviewFeedCard,
     ) : FeedWrite
 
+    /** [messageId] is null for a claimed row whose post may have gone out unstored; its message is then found by [footer]. */
     data class Delete(
         override val marketplace: Marketplace,
         override val reviewRef: String,
-        val messageId: Long,
+        val messageId: Long?,
+        val footer: String,
+        val from: FeedState,
     ) : FeedWrite
 }
