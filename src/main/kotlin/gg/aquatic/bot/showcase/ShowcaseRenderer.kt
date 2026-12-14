@@ -1,7 +1,6 @@
 package gg.aquatic.bot.showcase
 
 import gg.aquatic.bot.product.Listing
-import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.stats.DisplayVersion
 import gg.aquatic.bot.stats.ProductStats
@@ -60,13 +59,7 @@ class ShowcaseRenderer {
         listings
             .filter { it.url.startsWith("https://") && it.url.length <= MAX_URL }
             .take(MAX_BUTTONS)
-            .map { ShowcaseButton(cut("${label(it.marketplace)} - ${price(it)}", MAX_LABEL), it.url) }
-
-    private fun label(marketplace: Marketplace) = when (marketplace) {
-        Marketplace.BUILTBYBIT -> "BuiltByBit"
-        Marketplace.SPIGOTMC -> "SpigotMC"
-        Marketplace.POLYMART -> "Polymart"
-    }
+            .map { ShowcaseButton(cut("${it.marketplace.displayName} - ${price(it)}", MAX_LABEL), it.url) }
 
     private fun price(listing: Listing): String =
         if (listing.priceMinor == 0) "Free" else String.format(Locale.US, "%d.%02d %s", listing.priceMinor / 100, listing.priceMinor % 100, listing.currency.name)

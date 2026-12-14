@@ -18,6 +18,7 @@ import gg.aquatic.bot.stats.ProductStatsTable
 import gg.aquatic.bot.subuser.SubuserGrantTable
 import gg.aquatic.bot.ticket.TicketTable
 import gg.aquatic.bot.ticket.TicketTranscriptTable
+import gg.aquatic.bot.verify.review.VerificationReviewTable
 import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
 import io.github.mrlarkyy.exposedshift.testing.SchemaDrift
 import org.junit.jupiter.api.Tag
@@ -30,7 +31,7 @@ class SchemaDriftIT {
         SubjectTable, AuditTable, ProductTable, ProductListingTable, LicenseTable, RetiredRoleTable,
         AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
         TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable, ReleaseClaimTable,
-        MarketplacePurchaseTable, MarketplacePollStateTable,
+        MarketplacePurchaseTable, MarketplacePollStateTable, VerificationReviewTable,
     )
 
     @Test

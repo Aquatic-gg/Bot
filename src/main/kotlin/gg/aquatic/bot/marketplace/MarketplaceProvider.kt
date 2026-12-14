@@ -16,6 +16,13 @@ interface MarketplaceProvider {
     /** The fields `/verify` shows for this marketplace; one proof field unless the provider needs a second factor. */
     val prompt: ClaimPrompt get() = ClaimPrompt("Proof", ClaimPrompt.MAX_FIELD)
 
+    /**
+     * The payment a member's own id [input] names for the product listed as [listing], so a manual review and a purchase of
+     * the same payment share one reference. Null when [input] is not a valid id here or this marketplace cannot derive a
+     * payment from one: a wrong reference is never made up.
+     */
+    fun manualPayment(input: String, listing: ListingRef): PaymentRef? = null
+
     /** The purchases [claim] proves among the [listings] of this marketplace. */
     suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>>
 

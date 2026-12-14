@@ -38,6 +38,10 @@ import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.lookup.LookupCommand
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.MarketplaceModule
+import gg.aquatic.bot.marketplace.PurchaseLinks
+import gg.aquatic.bot.verify.VerifyModule
+import gg.aquatic.bot.verify.review.ReviewOtherClaims
+import gg.aquatic.bot.verify.review.ReviewStore
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.staff.audit.DatabaseStaffAuditTrail
 import gg.aquatic.bot.staff.audit.LoggingStaffAuditTrail
@@ -82,6 +86,7 @@ import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketGate
+import gg.aquatic.bot.ticket.TicketModals
 import gg.aquatic.bot.ticket.TicketModule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -188,6 +193,9 @@ class BotApplication(private val config: BotConfig) {
     )
 
     // Off unless BUILTBYBIT_API_TOKEN is set. It shares the stats fetcher so that api.builtbybit.com is paced once; BOT-16 claims and BOT-27 checks go through it.
+    // A payment an approved manual review holds is claimed for the marketplace link too, so the review store is built first.
+    private val reviewStore = ReviewStore(database)
+
     val marketplace: MarketplaceModule? = config.stats.builtByBitToken?.let { token ->
         val licenses = LicenseStore(database, roleReconciler)
         MarketplaceModule(
@@ -199,6 +207,25 @@ class BotApplication(private val config: BotConfig) {
             licenses,
             LicenseSync(licenses, licenseCascade),
             punishments,
+            { productCatalog.adminList() },
+            clock,
+            otherClaims = ReviewOtherClaims(reviewStore),
+        )
+    }
+
+    // Off unless VERIFY_REVIEW_CHANNEL_ID is set. Without BuiltByBit only /verify manual exists.
+    private val verify: VerifyModule? = config.verify?.let {
+        VerifyModule(
+            it,
+            { discord.guild() },
+            AuditedTransactions(database),
+            reviewStore,
+            PurchaseLinks(database),
+            licenseService,
+            LicenseStore(database, roleReconciler),
+            punishments,
+            directMessages,
+            marketplace,
             { productCatalog.adminList() },
             clock,
         )
@@ -300,6 +327,12 @@ class BotApplication(private val config: BotConfig) {
         tickets?.let { module ->
             register(module.command)
             buttons.register(TicketButtons(module.interactions))
+            modals.register(TicketModals(module.interactions))
+        }
+        verify?.let { module ->
+            register(module.command)
+            buttons.register(module.buttons)
+            modals.register(module.modals)
         }
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
@@ -317,7 +350,6 @@ class BotApplication(private val config: BotConfig) {
         config.guildId,
         commands,
         onMemberJoin = roleReconciler::enqueue,
-        onModal = { tickets?.interactions?.onModal(it) },
         onGuildMessage = { tickets?.interactions?.onMessage(it) },
         readMessages = tickets != null,
     )
@@ -358,6 +390,7 @@ class BotApplication(private val config: BotConfig) {
         showcase,
         releaseAnnouncer,
         tickets,
+        verify,
         roleReconciler,
         JobScheduler(jobs),
     )
@@ -365,6 +398,7 @@ class BotApplication(private val config: BotConfig) {
 
     init {
         if (marketplace == null) logger.info("BuiltByBit verification disabled")
+        if (verify == null) logger.info("Verification disabled: VERIFY_REVIEW_CHANNEL_ID is not set")
     }
 
     /**

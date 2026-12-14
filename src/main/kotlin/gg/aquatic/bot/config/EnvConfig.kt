@@ -103,6 +103,7 @@ object EnvConfig {
         val marketplace = MarketplaceEnvConfig.load(env, problems)
         val showcase = ShowcaseEnvConfig.load(env, problems, tickets?.channelId)
         val release = ReleaseEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId)
+        val verify = VerifyEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId, release?.channelId)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
@@ -129,6 +130,7 @@ object EnvConfig {
             showcase = showcase,
             release = release,
             marketplace = marketplace,
+            verify = verify,
         )
     }
 

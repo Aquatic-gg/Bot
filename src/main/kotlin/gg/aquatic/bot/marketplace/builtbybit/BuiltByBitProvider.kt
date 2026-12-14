@@ -24,6 +24,12 @@ class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProv
     override val maxBatch = MAX_BATCH
     override val prompt = ClaimPrompt("BuiltByBit buyer id", BUYER_MAX, "Transaction id", TRANSACTION_MAX)
 
+    override fun manualPayment(input: String, listing: ListingRef): PaymentRef? {
+        val buyer = input.trim().takeIf { BUYER.matches(it) }?.toLongOrNull() ?: return null
+        val resource = resourceOf(listing) ?: return null
+        return BuiltByBitLicense.paymentOf(resource, buyer)
+    }
+
     override suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>> {
         val buyer = claim.proof.takeIf { BUYER.matches(it) }?.toLongOrNull() ?: return ProviderResult.InvalidClaim
         val transaction = claim.account?.takeIf { TRANSACTION.matches(it) } ?: return ProviderResult.InvalidClaim

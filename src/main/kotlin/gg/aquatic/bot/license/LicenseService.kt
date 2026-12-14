@@ -9,6 +9,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 
 /**
  * What staff do to licenses by hand. Each action is one audited write under the license row locks; the follow-up (role
@@ -26,14 +27,21 @@ class LicenseService(
     suspend fun grant(actor: Actor, reason: Reason, productId: Long, holder: Long, duration: Duration?): LicenseResult =
         audited.write(actor, reason) { scope ->
             if (isSelf(actor, holder)) return@write unchanged(scope, LicenseResult.SelfAction)
-            if (!lockProduct(scope, productId)) return@write unchanged(scope, LicenseResult.UnknownProduct)
-            val now = clock.instant()
-            val grace = policies.of(scope.tx, productId).grace
-            if (licenses.lockOf(scope, holder, productId).any { it.grants(now, grace) }) {
-                return@write unchanged(scope, LicenseResult.AlreadyGranting)
-            }
-            LicenseResult.Granted(licenses.create(scope, productId, holder, LicenseSource.MANUAL, duration?.let { now.plus(it) }))
+            grantIn(scope, productId, holder, LicenseSource.MANUAL, duration?.let { clock.instant().plus(it) })
         }
+
+    /**
+     * The grant inside the caller's audited write: locks the product, refuses a holder who already has a granting license of it
+     * ([LicenseResult.AlreadyGranting], nothing written) and otherwise creates the license of [source] expiring at [expiresAt].
+     */
+    internal fun grantIn(scope: AuditScope, productId: Long, holder: Long, source: LicenseSource, expiresAt: Instant?): LicenseResult {
+        if (!lockProduct(scope, productId)) return unchanged(scope, LicenseResult.UnknownProduct)
+        val grace = policies.of(scope.tx, productId).grace
+        if (licenses.lockOf(scope, holder, productId).any { it.grants(clock.instant(), grace) }) {
+            return unchanged(scope, LicenseResult.AlreadyGranting)
+        }
+        return LicenseResult.Granted(licenses.create(scope, productId, holder, source, expiresAt))
+    }
 
     /**
      * Revokes every license [holder] has of [productId] that staff have not revoked yet: status REVOKED and staff-suspended,

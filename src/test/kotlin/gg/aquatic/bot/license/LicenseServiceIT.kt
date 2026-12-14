@@ -92,6 +92,24 @@ class LicenseServiceIT {
     }
 
     @Test
+    fun `a grant inside another write carries the given source and expiry and refuses a holder who already has access`() {
+        val product = fixture.product()
+        val expiresAt = clock.instant().plus(Duration.ofDays(5))
+        val inWrite = { source: LicenseSource ->
+            runBlocking {
+                fixture.audited.write(staff, reason) { scope -> service.grantIn(scope, product, holder, source, expiresAt) }
+            }
+        }
+
+        val granted = assertIs<LicenseResult.Granted>(inWrite(LicenseSource.BUILTBYBIT)).license
+
+        assertEquals(LicenseSource.BUILTBYBIT, granted.source)
+        assertEquals(expiresAt, granted.expiresAt)
+        assertEquals(LicenseResult.AlreadyGranting, inWrite(LicenseSource.SPIGOTMC))
+        assertEquals(listOf(granted), runBlocking { fixture.licenses.licensesOf(holder) })
+    }
+
+    @Test
     fun `a grant of an unknown product is refused and records nothing`() {
         assertEquals(LicenseResult.UnknownProduct, grant(99_999L))
         assertEquals(emptyList(), runBlocking { fixture.licenses.licensesOf(holder) })

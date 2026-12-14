@@ -10,7 +10,7 @@ import gg.aquatic.bot.punishment.PaymentRef
  * purchase is named `<resource_id>-<buyer_id>`: the pair the marketplace allows once.
  */
 data class BuiltByBitLicense(val contentId: Long, val buyerId: Long, val state: PurchaseState) {
-    val payment = PaymentRef(Marketplace.BUILTBYBIT, "$contentId-$buyerId")
+    val payment = paymentOf(contentId, buyerId)
 
     /** The purchase of our product [productId], which lists this resource. */
     fun toPurchase(productId: Long) = MarketplacePurchase(
@@ -20,4 +20,9 @@ data class BuiltByBitLicense(val contentId: Long, val buyerId: Long, val state: 
         expiresAt = (state as? PurchaseState.Active)?.expiresAt,
         state = state,
     )
+
+    companion object {
+        /** The one place that spells a BuiltByBit payment, so a license and a manual review of the same buyer name the same one. */
+        fun paymentOf(contentId: Long, buyerId: Long) = PaymentRef(Marketplace.BUILTBYBIT, "$contentId-$buyerId")
+    }
 }
