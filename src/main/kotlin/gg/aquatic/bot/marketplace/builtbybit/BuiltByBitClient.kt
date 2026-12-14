@@ -60,6 +60,12 @@ class BuiltByBitClient(
         return list("purchases", "purchase", query, BuiltByBitPurchase::read)
     }
 
+    /** Every review of [resourceId], all pages. */
+    suspend fun reviews(resourceId: Long): ProviderResult<List<BuiltByBitReview>> {
+        if (resourceId < 1) return ProviderResult.Failed("invalid id")
+        return list("reviews", "review", ids("resource_ids", listOf(resourceId)), BuiltByBitReview::read)
+    }
+
     private suspend fun <T : Any> list(
         endpoint: String,
         noun: String,
