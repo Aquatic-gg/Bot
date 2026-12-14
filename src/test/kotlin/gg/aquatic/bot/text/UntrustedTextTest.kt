@@ -9,10 +9,10 @@ class UntrustedTextTest {
     @Test
     fun `mention syntax is made inert`() {
         val cases = mapOf(
-            "@everyone" to "@​everyone",
-            "ping @here now" to "ping @​here now",
-            "<@123>" to "<@​123>",
-            "<@&456>" to "<@​&456>",
+            "@everyone" to "@\u200Beveryone",
+            "ping @here now" to "ping @\u200Bhere now",
+            "<@123>" to "<@\u200B123>",
+            "<@&456>" to "<@\u200B&456>",
         )
 
         cases.forEach { (raw, expected) -> assertEquals(expected, UntrustedText.clean(raw, 100), raw) }
