@@ -1,0 +1,85 @@
+package gg.aquatic.bot.reviewfeed
+
+import gg.aquatic.bot.marketplace.ListingRef
+import gg.aquatic.bot.product.Product
+import gg.aquatic.bot.reviewfeed.store.FeedEntry
+import gg.aquatic.bot.reviewfeed.store.FeedState
+import gg.aquatic.bot.reviewfeed.store.ReviewFeedStore
+import org.slf4j.LoggerFactory
+
+/**
+ * Compares one complete answer about a listing with what the feed stored and decides the writes. It changes the store only
+ * for bookkeeping that cannot be repeated by mistake (seeding, claiming, misses); the channel is touched by the [FeedWriter].
+ */
+class ReviewFeedPlanner(
+    private val store: ReviewFeedStore,
+    private val badges: BuyerBadgeSource,
+    private val renderer: ReviewFeedRenderer = ReviewFeedRenderer(),
+) {
+    private val logger = LoggerFactory.getLogger(ReviewFeedPlanner::class.java)
+
+    suspend fun plan(provider: ReviewProvider, listing: ListingRef, product: Product, answer: List<MarketplaceReview>): List<FeedWrite> {
+        val marketplace = provider.marketplace
+        val reviews = answer.distinctBy { it.reviewRef }
+        if (!store.isSeeded(marketplace, listing)) {
+            store.seed(marketplace, listing, reviews.map { it.reviewRef })
+            return emptyList()
+        }
+        val entries = store.entriesOf(marketplace, listing).associateBy { it.reviewRef }
+        val listed = reviews.mapTo(HashSet()) { it.reviewRef }
+        val writes = mutableListOf<FeedWrite>()
+        planMisses(provider, listing, entries.values, listed, writes)
+
+        val manual = reviews.mapNotNull { review -> provider.manualPayment(review, listing)?.let { review.reviewerRef to it } }.toMap()
+        val badged = badges.verified(marketplace, listing, reviews.map { it.reviewerRef }.distinct(), manual)
+        val url = product.listings.filter { it.marketplace == marketplace }.singleOrNull()?.url
+        for (review in reviews) {
+            val entry = entries[review.reviewRef]
+            if (entry != null && entry.misses > 0) store.clearMisses(marketplace, review.reviewRef)
+            fun card() = renderer.render(review, marketplace, product.name, url, review.reviewerRef in badged)
+            when (entry?.state) {
+                null, FeedState.REMOVED ->
+                    if (store.claim(marketplace, listing, review.reviewRef)) {
+                        writes += FeedWrite.Post(marketplace, review.reviewRef, card(), review.createdAt, recovering = false)
+                    }
+                FeedState.PENDING -> writes += FeedWrite.Post(marketplace, review.reviewRef, card(), review.createdAt, recovering = true)
+                FeedState.POSTED -> {
+                    val shown = card()
+                    val messageId = entry.messageId
+                    if (messageId != null && shown.hash != entry.contentHash) {
+                        writes += FeedWrite.Edit(marketplace, review.reviewRef, messageId, shown)
+                    }
+                }
+                FeedState.SEEDED, FeedState.HIDDEN, FeedState.FAILED -> Unit
+            }
+        }
+        return writes
+    }
+
+    private suspend fun planMisses(provider: ReviewProvider, listing: ListingRef, entries: Collection<FeedEntry>, listed: Set<String>, writes: MutableList<FeedWrite>) {
+        val marketplace = provider.marketplace
+        val live = entries.filter { it.state in MISSABLE }
+        val missing = live.filter { it.reviewRef !in listed }
+        if (live.size >= MIN_FOR_CANARY && missing.size == live.size) {
+            logger.error("{} listed none of the {} reviews the feed holds for listing {}; nothing is removed, check the token and the account", marketplace, live.size, listing.externalId)
+            return
+        }
+        for (entry in missing) {
+            if (store.recordMiss(marketplace, entry.reviewRef) < MISSES_TO_REMOVE) continue
+            val messageId = entry.messageId
+            if (entry.state == FeedState.POSTED && messageId != null) {
+                writes += FeedWrite.Delete(marketplace, entry.reviewRef, messageId)
+            } else {
+                store.setState(marketplace, entry.reviewRef, MISSABLE, FeedState.REMOVED)
+            }
+        }
+    }
+
+    private companion object {
+        const val MISSES_TO_REMOVE = 2
+        const val MIN_FOR_CANARY = 2
+
+        /** HIDDEN is left out: a review staff took down must stay hidden even if the marketplace drops and restores it. */
+        val MISSABLE = setOf(FeedState.PENDING, FeedState.POSTED, FeedState.SEEDED)
+    }
+}
