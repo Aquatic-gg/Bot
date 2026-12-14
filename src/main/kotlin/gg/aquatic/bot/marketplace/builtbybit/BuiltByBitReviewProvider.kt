@@ -39,4 +39,10 @@ class BuiltByBitReviewProvider(private val client: BuiltByBitClient) : ReviewPro
             },
         )
     }
+
+    override fun manualPayment(review: MarketplaceReview, listing: ListingRef): String? {
+        val resource = listing.externalId.toLongOrNull()?.takeIf { it >= 1 } ?: return null
+        val reviewer = review.reviewerRef.toLongOrNull()?.takeIf { it >= 1 } ?: return null
+        return BuiltByBitLicense.paymentOf(resource, reviewer).reference
+    }
 }

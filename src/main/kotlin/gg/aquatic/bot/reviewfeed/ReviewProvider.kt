@@ -10,4 +10,7 @@ interface ReviewProvider {
 
     /** Every review of [listing]; a page that could not be read or a list that is cut short is a failure, never a shorter list. */
     suspend fun reviews(listing: ListingRef): ProviderResult<List<MarketplaceReview>>
+
+    /** The payment reference staff would have approved for [review]'s author on [listing], or null when the marketplace has no such mapping. */
+    fun manualPayment(review: MarketplaceReview, listing: ListingRef): String? = null
 }

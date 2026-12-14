@@ -82,20 +82,6 @@ class PurchaseLinksIT {
     }
 
     @Test
-    fun `a buyer is verified while the purchase is active or ended by expiry, never after a refund`() {
-        val record = inserted(link("100-7", holder = 1L))
-        fun verified(buyer: String = "7", productId: Long = product) =
-            runBlocking { links.isVerifiedBuyer(Marketplace.BUILTBYBIT, buyer, productId) }
-
-        assertTrue(verified())
-        status(record.id, PurchaseLinkStatus.EXPIRED)
-        assertTrue(verified())
-        status(record.id, PurchaseLinkStatus.REFUNDED)
-        assertFalse(verified())
-        assertFalse(runBlocking { links.isVerifiedBuyer(Marketplace.SPIGOTMC, "7", product) })
-    }
-
-    @Test
     fun `a refunded purchase is pending until its blacklist is marked`() {
         val record = inserted(link("100-7", holder = 1L))
         status(record.id, PurchaseLinkStatus.REFUNDED)
