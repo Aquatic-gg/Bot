@@ -78,6 +78,7 @@ import gg.aquatic.bot.reviewfeed.FeedWriter
 import gg.aquatic.bot.reviewfeed.ReviewFeedJob
 import gg.aquatic.bot.reviewfeed.ReviewFeedPlanner
 import gg.aquatic.bot.reviewfeed.ReviewFeedService
+import gg.aquatic.bot.reviewfeed.ReviewFeedStartup
 import gg.aquatic.bot.reviewfeed.channel.JdaReviewFeedChannel
 import gg.aquatic.bot.reviewfeed.store.DatabaseReviewFeedStore
 import gg.aquatic.bot.showcase.DatabaseShowcaseMessageStore
@@ -266,7 +267,8 @@ class BotApplication(private val config: BotConfig) {
     }
 
     // Off unless REVIEW_FEED_CHANNEL_ID and BUILTBYBIT_API_TOKEN are both set. Its own stateless client shares the stats fetcher, so api.builtbybit.com is still paced once.
-    private val reviewFeed: ReviewFeedService? = config.reviewFeed?.let { feed ->
+    private val reviewFeedStartup = ReviewFeedStartup.decide(config.reviewFeed?.channelId, config.stats.builtByBitToken != null)
+    private val reviewFeed: ReviewFeedService? = (reviewFeedStartup as? ReviewFeedStartup.On)?.let { feed ->
         config.stats.builtByBitToken?.let { token ->
             val store = DatabaseReviewFeedStore(database)
             val channel = JdaReviewFeedChannel(feed.channelId) { discord.guild() }
@@ -424,11 +426,7 @@ class BotApplication(private val config: BotConfig) {
     init {
         if (marketplace == null) logger.info("BuiltByBit verification disabled")
         if (verify == null) logger.info("Verification disabled: VERIFY_REVIEW_CHANNEL_ID is not set")
-        if (config.reviewFeed == null) {
-            logger.info("Review feed disabled: REVIEW_FEED_CHANNEL_ID is not set")
-        } else if (reviewFeed == null) {
-            logger.info("Review feed disabled: it needs BUILTBYBIT_API_TOKEN")
-        }
+        (reviewFeedStartup as? ReviewFeedStartup.Off)?.let { logger.info(it.reason) }
     }
 
     /**
