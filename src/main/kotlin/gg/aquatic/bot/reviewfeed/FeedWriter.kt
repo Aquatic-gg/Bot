@@ -100,8 +100,12 @@ class FeedWriter(
 
     private suspend fun delete(delete: FeedWrite.Delete, messageId: Long) {
         limiter.acquire()
-        channel.delete(messageId)
-        store.setState(delete.marketplace, delete.reviewRef, setOf(delete.from), FeedState.REMOVED)
+        if (channel.delete(messageId)) {
+            store.setState(delete.marketplace, delete.reviewRef, setOf(delete.from), FeedState.REMOVED)
+        } else {
+            store.setState(delete.marketplace, delete.reviewRef, setOf(delete.from), FeedState.HIDDEN)
+            logger.info("Review {} {} was already deleted from the channel by staff and stays hidden", delete.marketplace, delete.reviewRef)
+        }
     }
 
     private suspend fun <T> guarded(what: String, write: FeedWrite, block: suspend () -> T): T? = try {

@@ -25,8 +25,15 @@ class BuyerBadgesIT {
     private val badges = BuyerBadges(fixture.database)
     private var holders = 0L
 
-    private fun purchase(buyer: String, state: PurchaseLinkStatus, license: LicenseStatus = LicenseStatus.ACTIVE, productId: Long = product, marketplace: Marketplace = Marketplace.BUILTBYBIT) {
-        val licenseId = newLicense(productId, license)
+    private fun purchase(
+        buyer: String,
+        state: PurchaseLinkStatus,
+        license: LicenseStatus = LicenseStatus.ACTIVE,
+        productId: Long = product,
+        marketplace: Marketplace = Marketplace.BUILTBYBIT,
+        suspended: Boolean = false,
+    ) {
+        val licenseId = newLicense(productId, license, suspended)
         runBlocking {
             fixture.database.transaction {
                 MarketplacePurchaseTable.insert {
@@ -41,8 +48,8 @@ class BuyerBadgesIT {
         }
     }
 
-    private fun proof(payment: String?, status: ReviewStatus, license: LicenseStatus = LicenseStatus.ACTIVE, productId: Long = product) {
-        val licenseId = newLicense(productId, license)
+    private fun proof(payment: String?, status: ReviewStatus, license: LicenseStatus = LicenseStatus.ACTIVE, productId: Long = product, suspended: Boolean = false) {
+        val licenseId = newLicense(productId, license, suspended)
         runBlocking {
             fixture.database.transaction {
                 VerificationReviewTable.insert {
@@ -61,10 +68,17 @@ class BuyerBadgesIT {
         }
     }
 
-    private fun newLicense(productId: Long, status: LicenseStatus): Long {
+    private fun newLicense(productId: Long, status: LicenseStatus, suspended: Boolean): Long {
         val license = fixture.license(productId, ++holders, null)
-        if (status != LicenseStatus.ACTIVE) {
-            runBlocking { fixture.database.transaction { LicenseTable.update({ LicenseTable.id eq license.id }) { it[LicenseTable.status] = status.name } } }
+        if (status != LicenseStatus.ACTIVE || suspended) {
+            runBlocking {
+                fixture.database.transaction {
+                    LicenseTable.update({ LicenseTable.id eq license.id }) {
+                        it[LicenseTable.status] = status.name
+                        it[LicenseTable.staffSuspended] = suspended
+                    }
+                }
+            }
         }
         return license.id
     }
@@ -87,6 +101,18 @@ class BuyerBadgesIT {
         purchase("3", PurchaseLinkStatus.ACTIVE, license = LicenseStatus.REFUNDED)
 
         assertEquals(emptySet(), verified("1", "2", "3"))
+    }
+
+    @Test
+    fun `a license that staff suspended gives no badge through a purchase or an approved proof`() {
+        purchase("1", PurchaseLinkStatus.ACTIVE, suspended = true)
+        purchase("2", PurchaseLinkStatus.ACTIVE)
+        proof("100-3", ReviewStatus.APPROVED, suspended = true)
+        proof("100-4", ReviewStatus.APPROVED)
+
+        val badged = verified("1", "2", "3", "4", manual = mapOf("3" to "100-3", "4" to "100-4"))
+
+        assertEquals(setOf("2", "4"), badged)
     }
 
     @Test

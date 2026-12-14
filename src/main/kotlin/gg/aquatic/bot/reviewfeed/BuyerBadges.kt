@@ -16,8 +16,8 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 
 /**
  * The badge rule: the author holds an ACTIVE license of the product that is linked to a purchase of theirs (active, or ended
- * by expiry) or to an approved proof whose payment is theirs. A refunded purchase or a revoked or refunded license takes the
- * badge away, so the rule is judged on every pass and never remembered.
+ * by expiry) or to an approved proof whose payment is theirs. A refunded purchase, a revoked or refunded license or one that
+ * staff suspended takes the badge away, so the rule is judged on every pass and never remembered.
  */
 class BuyerBadges(private val database: Database) : BuyerBadgeSource {
     override suspend fun verified(
@@ -35,7 +35,8 @@ class BuyerBadges(private val database: Database) : BuyerBadgeSource {
                             (MarketplacePurchaseTable.productId eq listing.productId) and
                             (MarketplacePurchaseTable.buyerRef inList chunk) and
                             (MarketplacePurchaseTable.state inList PURCHASE_STATES) and
-                            (LicenseTable.status eq LicenseStatus.ACTIVE.name)
+                            (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
+                            (LicenseTable.staffSuspended eq false)
                     }
                     .map { it[MarketplacePurchaseTable.buyerRef] }
             }
@@ -46,7 +47,8 @@ class BuyerBadges(private val database: Database) : BuyerBadgeSource {
                             (VerificationReviewTable.productId eq listing.productId) and
                             (VerificationReviewTable.status eq ReviewStatus.APPROVED.name) and
                             (VerificationReviewTable.paymentRef inList chunk) and
-                            (LicenseTable.status eq LicenseStatus.ACTIVE.name)
+                            (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
+                            (LicenseTable.staffSuspended eq false)
                     }
                     .mapNotNull { it[VerificationReviewTable.paymentRef] }
             }

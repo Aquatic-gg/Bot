@@ -53,12 +53,11 @@ class JdaReviewFeedChannel(
         if (isMissing(failure)) FeedEdit.Missing else throw failure
     }
 
-    override suspend fun delete(messageId: Long) {
-        try {
-            textChannel(requireGuild()).deleteMessageById(messageId).await()
-        } catch (failure: ErrorResponseException) {
-            if (!isMissing(failure)) throw failure
-        }
+    override suspend fun delete(messageId: Long): Boolean = try {
+        textChannel(requireGuild()).deleteMessageById(messageId).await()
+        true
+    } catch (failure: ErrorResponseException) {
+        if (isMissing(failure)) false else throw failure
     }
 
     private fun textChannel(current: Guild): TextChannel =

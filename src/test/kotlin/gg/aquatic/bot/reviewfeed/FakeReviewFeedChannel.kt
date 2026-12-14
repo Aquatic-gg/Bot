@@ -38,8 +38,8 @@ class FakeReviewFeedChannel : ReviewFeedChannel {
         return FeedEdit.Edited
     }
 
-    override suspend fun delete(messageId: Long) {
+    override suspend fun delete(messageId: Long): Boolean {
         deletes++
-        messages.remove(messageId)
+        return messages.remove(messageId) != null
     }
 }

@@ -9,13 +9,13 @@ interface ReviewFeedChannel {
     /** What stops the channel from working now (not connected, channel unseen, missing permission); empty when it is usable. */
     suspend fun problems(): List<String>
 
-    /** The bot's own newest messages, newest first, at most [max]. */
+    /** The bot's own messages among the channel's newest [max], newest first; so fewer than [max] when others wrote there too. */
     suspend fun recent(max: Int): List<FeedMessage>
 
     suspend fun send(card: ReviewFeedCard): Long
 
     suspend fun edit(messageId: Long, card: ReviewFeedCard): FeedEdit
 
-    /** Deletes the message; one that is already gone is not an error. */
-    suspend fun delete(messageId: Long)
+    /** Deletes the message; false when it was already gone (staff took it down), which is not an error. */
+    suspend fun delete(messageId: Long): Boolean
 }

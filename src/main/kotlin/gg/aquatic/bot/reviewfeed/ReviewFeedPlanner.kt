@@ -18,7 +18,8 @@ class ReviewFeedPlanner(
 ) {
     private val logger = LoggerFactory.getLogger(ReviewFeedPlanner::class.java)
 
-    suspend fun plan(provider: ReviewProvider, listing: ListingRef, product: Product, answer: List<MarketplaceReview>): List<FeedWrite> {
+    /** [channelId] is the feed channel now configured: a message in any other channel is left as it is, never edited or deleted. */
+    suspend fun plan(provider: ReviewProvider, listing: ListingRef, product: Product, answer: List<MarketplaceReview>, channelId: Long): List<FeedWrite> {
         val marketplace = provider.marketplace
         val reviews = answer.distinctBy { it.reviewRef }
         if (!store.isSeeded(marketplace, listing)) {
@@ -28,7 +29,7 @@ class ReviewFeedPlanner(
         val entries = store.entriesOf(marketplace, listing).associateBy { it.reviewRef }
         val listed = reviews.mapTo(HashSet()) { it.reviewRef }
         val writes = mutableListOf<FeedWrite>()
-        planMisses(provider, listing, entries.values, listed, writes)
+        planMisses(provider, listing, entries.values, listed, channelId, writes)
 
         val manual = reviews.mapNotNull { review -> provider.manualPayment(review, listing)?.let { review.reviewerRef to it } }.toMap()
         val badged = badges.verified(marketplace, listing, reviews.map { it.reviewerRef }.distinct(), manual)
@@ -46,7 +47,7 @@ class ReviewFeedPlanner(
                 FeedState.POSTED -> {
                     val shown = card()
                     val messageId = entry.messageId
-                    if (messageId != null && shown.hash != entry.contentHash) {
+                    if (messageId != null && entry.channelId == channelId && shown.hash != entry.contentHash) {
                         writes += FeedWrite.Edit(marketplace, review.reviewRef, messageId, shown)
                     }
                 }
@@ -56,21 +57,34 @@ class ReviewFeedPlanner(
         return writes
     }
 
-    private suspend fun planMisses(provider: ReviewProvider, listing: ListingRef, entries: Collection<FeedEntry>, listed: Set<String>, writes: MutableList<FeedWrite>) {
+    /**
+     * A SEEDED row only feeds the canary: it was never posted, so its absence changes nothing, and counting its misses
+     * would let a later sighting of it look like a removed review that came back.
+     */
+    private suspend fun planMisses(
+        provider: ReviewProvider,
+        listing: ListingRef,
+        entries: Collection<FeedEntry>,
+        listed: Set<String>,
+        channelId: Long,
+        writes: MutableList<FeedWrite>,
+    ) {
         val marketplace = provider.marketplace
-        val live = entries.filter { it.state in MISSABLE }
-        val missing = live.filter { it.reviewRef !in listed }
-        if (live.size >= MIN_FOR_CANARY && missing.size == live.size) {
+        val live = entries.filter { it.state in LIVE }
+        val absent = live.filter { it.reviewRef !in listed }
+        if (live.size >= MIN_FOR_CANARY && absent.size == live.size) {
             logger.error("{} listed none of the {} reviews the feed holds for listing {}; nothing is removed, check the token and the account", marketplace, live.size, listing.externalId)
             return
         }
-        for (entry in missing) {
+        for (entry in absent) {
+            if (entry.state == FeedState.SEEDED) continue
             if (store.recordMiss(marketplace, entry.reviewRef) < MISSES_TO_REMOVE) continue
             val messageId = entry.messageId
-            if (entry.state == FeedState.PENDING || (entry.state == FeedState.POSTED && messageId != null)) {
+            val ours = entry.state == FeedState.PENDING || (entry.state == FeedState.POSTED && messageId != null && entry.channelId == channelId)
+            if (ours) {
                 writes += FeedWrite.Delete(marketplace, entry.reviewRef, messageId, ReviewFeedCard.footer(marketplace, entry.reviewRef), entry.state)
             } else {
-                store.setState(marketplace, entry.reviewRef, MISSABLE, FeedState.REMOVED)
+                store.setState(marketplace, entry.reviewRef, MISSED, FeedState.REMOVED)
             }
         }
     }
@@ -80,6 +94,7 @@ class ReviewFeedPlanner(
         const val MIN_FOR_CANARY = 2
 
         /** HIDDEN is left out: a review staff took down must stay hidden even if the marketplace drops and restores it. */
-        val MISSABLE = setOf(FeedState.PENDING, FeedState.POSTED, FeedState.SEEDED)
+        val MISSED = setOf(FeedState.PENDING, FeedState.POSTED)
+        val LIVE = MISSED + FeedState.SEEDED
     }
 }

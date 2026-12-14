@@ -15,6 +15,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ReviewFeedServiceTest {
@@ -431,5 +432,89 @@ class ReviewFeedServiceTest {
         archived.pass()
 
         assertEquals(0, provider.asked)
+    }
+
+    @Test
+    fun `a seeded review that goes missing twice and is listed again is not posted`() = runTest {
+        seededWith(review("1"), review("2"))
+
+        lists(review("2"))
+        repeat(3) { service.pass() }
+        lists(review("1"), review("2"))
+        service.pass()
+
+        assertEquals(0, channel.sends)
+        assertEquals(FeedState.SEEDED, store.row("1").state)
+        assertEquals(0, store.row("1").misses)
+    }
+
+    @Test
+    fun `an answer that lists none of two seeded reviews removes nothing and posts nothing`() = runTest {
+        seededWith(review("1"), review("2"))
+
+        lists()
+        repeat(3) { service.pass() }
+        lists(review("1"), review("2"))
+        service.pass()
+
+        assertEquals(0, channel.sends)
+        assertEquals(setOf(FeedState.SEEDED), store.rows.values.map { it.state }.toSet())
+    }
+
+    @Test
+    fun `two products on one resource are asked once per pass and their reviews posted once`() = runTest {
+        val twin = product.copy(id = 2L, slug = "crates-twin", name = "Crates Twin")
+        val shared = ReviewFeedService(
+            listOf(provider),
+            { listOf(twin, product) },
+            channel,
+            ReviewFeedPlanner(store, BuyerBadgeSource { _, _, _, _ -> emptySet() }),
+            FeedWriter(store, channel, RoleChangeLimiter(4, 5_000, { now }, { now += it })),
+        )
+        lists()
+        shared.pass()
+        lists(review("3"))
+        val askedBefore = provider.asked
+
+        repeat(3) { shared.pass() }
+
+        assertEquals(3, provider.asked - askedBefore)
+        assertEquals(1, channel.sends)
+        assertEquals(1L, store.row("3").productId)
+        assertFalse(channel.messages.values.single().title.contains("Twin"))
+        assertEquals(0, store.row("3").misses)
+    }
+
+    @Test
+    fun `a message in another channel is neither edited nor deleted`() = runTest {
+        seededWith()
+        lists(review("3", text = "good"), review("4"))
+        service.pass()
+        for (entry in store.rows.values.toList()) store.rows[entry.marketplace to entry.reviewRef] = entry.copy(channelId = 111L)
+
+        lists(review("3", text = "good, edited"))
+        repeat(3) { service.pass() }
+
+        assertEquals(0, channel.edits)
+        assertEquals(0, channel.deletes)
+        assertEquals(FeedState.REMOVED, store.row("4").state)
+        assertEquals(FeedState.POSTED, store.row("3").state)
+        assertEquals(2, channel.messages.size)
+    }
+
+    @Test
+    fun `a removed review whose message staff already deleted is hidden, not removed`() = runTest {
+        seededWith()
+        lists(review("3"), review("4"))
+        service.pass()
+        channel.messages.remove(store.row("3").messageId)
+
+        lists(review("4"))
+        repeat(2) { service.pass() }
+        lists(review("3"), review("4"))
+        service.pass()
+
+        assertEquals(FeedState.HIDDEN, store.row("3").state)
+        assertEquals(2, channel.sends)
     }
 }
