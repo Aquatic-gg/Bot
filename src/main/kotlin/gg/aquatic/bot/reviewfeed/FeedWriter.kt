@@ -76,7 +76,7 @@ class FeedWriter(
             val attempts = store.recordFailure(post.marketplace, post.reviewRef)
             if (attempts >= MAX_ATTEMPTS) {
                 store.setState(post.marketplace, post.reviewRef, setOf(FeedState.PENDING), FeedState.FAILED)
-                logger.error("Review {} {} failed to post {} times and is given up", post.marketplace, post.reviewRef, attempts, e)
+                logger.error("Review {} {} failed to post {} times, retrying after 24 hours if still listed", post.marketplace, post.reviewRef, attempts, e)
             } else {
                 logger.warn("Review {} {} could not be posted (attempt {})", post.marketplace, post.reviewRef, attempts, e)
             }

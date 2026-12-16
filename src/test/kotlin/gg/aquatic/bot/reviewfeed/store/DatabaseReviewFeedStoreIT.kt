@@ -49,6 +49,22 @@ class DatabaseReviewFeedStoreIT {
     }
 
     @Test
+    fun `a restarted feed reopens a failure only once across concurrent passes`() = runBlocking {
+        val listing = listing("feed-retry")
+        store.claim(market, listing, "15")
+        repeat(5) { store.recordFailure(market, "15") }
+        assertTrue(store.setState(market, "15", setOf(FeedState.PENDING), FeedState.FAILED))
+        val restarted = DatabaseReviewFeedStore(database)
+        val failed = restarted.entriesOf(market, listing).single()
+        assertFalse(restarted.retryFailed(failed.copy(updatedAt = failed.updatedAt.minusDays(1))))
+        val winners = (1..12).map { async(Dispatchers.IO) { restarted.retryFailed(failed) } }.awaitAll()
+        assertEquals(1, winners.count { it })
+        val reopened = store.entriesOf(market, listing).single()
+        assertEquals(FeedState.PENDING, reopened.state)
+        assertEquals(0, reopened.attempts)
+    }
+
+    @Test
     fun `a post is stored only for a pending row, and a second store of it is refused`() = runBlocking {
         val listing = listing("feed-posted")
         store.seed(market, listing, listOf("1"))
