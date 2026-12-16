@@ -47,6 +47,21 @@ class ConfigValidatorTest {
         assertFalse("hidden" in reply)
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "[10, 0xA]|$[1]` is a duplicate",
+        "[10, 0o12]|$[1]` is a duplicate",
+        "[{count: 10}, {count: 0xA}]|$[1]` is a duplicate",
+        "[{count: 10}, {count: 0o12}]|$[1]` is a duplicate",
+        "[10, '10', '0xA', '0o12']|matches the config schema",
+        "[9007199254740992, 0x20000000000001]|matches the config schema",
+        delimiter = '|', quoteCharacter = '"',
+    )
+    fun `unique items compare numbers by value without coercing quoted text`(yaml: String, expected: String) = runTest {
+        bundle(schema = """{"type":"array","uniqueItems":true,"items":{"type":["integer","string","object"]}}""")
+        assertContains(validator().validate("waves", "1.0", null, input(yaml)), expected)
+    }
+
     @Test
     fun `exact version changes the accepted type even with a warm cache`() = runTest {
         bundle()

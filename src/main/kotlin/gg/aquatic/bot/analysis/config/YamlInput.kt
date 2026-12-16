@@ -71,10 +71,10 @@ internal class YamlInput private constructor(private val events: Iterator<Event>
         "false", "False", "FALSE" -> JsonPrimitive(false)
         else -> {
             val number = when {
-                HEX.matches(value) -> value.drop(2).toBigInteger(16)
-                OCTAL.matches(value) -> value.drop(2).toBigInteger(8)
-                else -> value.toBigDecimalOrNull()?.stripTrailingZeros()
-            }
+                HEX.matches(value) -> value.drop(2).toBigInteger(16).toBigDecimal()
+                OCTAL.matches(value) -> value.drop(2).toBigInteger(8).toBigDecimal()
+                else -> value.toBigDecimalOrNull()
+            }?.stripTrailingZeros()
             if (number == null) JsonPrimitive(value) else JsonPrimitive(number)
         }
     }
