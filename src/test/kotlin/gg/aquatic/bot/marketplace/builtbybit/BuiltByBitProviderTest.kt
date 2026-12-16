@@ -10,6 +10,7 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.stats.source.FakeFetcher
 import kotlinx.coroutines.runBlocking
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -56,6 +57,47 @@ class BuiltByBitProviderTest {
 
         assertEquals(listOf(5L), result.value.map { it.productId })
         assertEquals(listOf(PaymentRef(Marketplace.BUILTBYBIT, "42-7")), result.value.map { it.payment })
+    }
+
+    private fun claimedPurchase(vararg records: String): MarketplacePurchase {
+        val rows = records.joinToString(",") { """{"content_type":"resource","content_id":42,"buyer_id":7,$it}""" }
+        val body = """{"result":"success","data":{"licenses":[$rows],
+            "stats":{"page":1,"per_page":100,"total":${records.size},"max_page":1}}}"""
+        val fetcher = FakeFetcher().answerJson(purchasesUrl, purchases(7, "TX-1")).answerJson(licensesUrl, body)
+        return assertIs<ProviderResult.Ok<List<MarketplacePurchase>>>(lookup(fetcher, "7", "TX-1")).value.single()
+    }
+
+    @Test
+    fun `a permanent license wins in either order when claiming one payment`() {
+        val permanent = """"permanent":true,"active":true"""
+        val temporary = """"permanent":false,"end_date":1900000000"""
+        val purchase = claimedPurchase(temporary, permanent)
+
+        assertEquals(PurchaseState.Active(null), purchase.state)
+        assertEquals(null, purchase.expiresAt)
+        assertEquals(purchase, claimedPurchase(permanent, temporary))
+    }
+
+    @Test
+    fun `a claim takes the longest active temporary license regardless of inactive records`() {
+        val purchase = claimedPurchase(
+            """"permanent":false,"end_date":1900000000""",
+            """"permanent":false,"end_date":2000000000""",
+            """"permanent":true,"active":false""",
+        )
+        val expiry = Instant.ofEpochSecond(2000000000)
+        assertEquals(PurchaseState.Active(expiry), purchase.state)
+        assertEquals(expiry, purchase.expiresAt)
+    }
+
+    @Test
+    fun `only inactive records produce one absent payment`() {
+        val purchase = claimedPurchase(
+            """"permanent":false,"active":false,"end_date":2000000000""",
+            """"permanent":true,"active":false""",
+        )
+        assertEquals(PurchaseState.Absent, purchase.state)
+        assertEquals(null, purchase.expiresAt)
     }
 
     @Test
