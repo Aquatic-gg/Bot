@@ -11,6 +11,7 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.schedule.ScheduledJob
 import gg.aquatic.bot.stats.StatsStore
 import net.dv8tion.jda.api.entities.Guild
@@ -29,7 +30,7 @@ class TicketModule(
     audited: AuditedTransactions,
     catalog: ProductCatalog,
     guild: () -> Guild?,
-    gate: TicketGate,
+    punishments: PunishmentStore,
     stats: StatsStore,
     texts: AnalysisModule,
     operations: MemberOperations,
@@ -44,7 +45,10 @@ class TicketModule(
     private var ready = false
 
     private val discord = JdaTicketDiscord(config.channelId, guild)
-    private val store = TicketStore(database, SupportPriority(LicenseStore(database)), config.maxOpen, clock)
+    private val store = TicketStore(database, SupportPriority(LicenseStore(database)), punishments, config.maxOpen, clock)
+    private val gate = TicketGate {
+        if (ready) TicketGate.Decision.Allowed else TicketGate.Decision.Denied("Tickets are not available right now. Please ask a staff member.")
+    }
     private val replies = TicketAnalysis(store, discord, texts.validator::validate)
     private val analysis = AnalysisRunner(
         fetch = texts.fetcher::fetch,
@@ -53,7 +57,7 @@ class TicketModule(
         validate = replies::validate,
     )
     private val service = TicketService(
-        store, audited, discord, gateWhenReady(gate), catalog,
+        store, audited, discord, gate, catalog,
         TranscriptWriter(transcripts, discord), config.supportRoleId, operations, VersionLookup(stats), analysis,
     )
 
@@ -72,9 +76,5 @@ class TicketModule(
 
     override suspend fun stop() {
         analysis.stop()
-    }
-
-    private fun gateWhenReady(inner: TicketGate) = TicketGate { userId ->
-        if (ready) inner.check(userId) else TicketGate.Decision.Denied("Tickets are not available right now. Please ask a staff member.")
     }
 }

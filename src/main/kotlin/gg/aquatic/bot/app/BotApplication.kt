@@ -99,7 +99,6 @@ import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.schedule.JobScheduler
 import gg.aquatic.bot.schedule.ScheduledJob
 import gg.aquatic.bot.ticket.TicketButtons
-import gg.aquatic.bot.ticket.TicketGate
 import gg.aquatic.bot.ticket.TicketModals
 import gg.aquatic.bot.ticket.TicketModule
 import kotlinx.coroutines.CancellationException
@@ -292,11 +291,10 @@ class BotApplication(private val config: BotConfig) {
 
     private val analysis = AnalysisModule(config.guildId, productCatalog)
 
-    // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(
             it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() },
-            TicketGate.AllowAll, stats.store, analysis, erasure.operations, erasure.transcripts,
+            punishments, stats.store, analysis, erasure.operations, erasure.transcripts,
         )
     }
 

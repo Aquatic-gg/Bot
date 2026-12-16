@@ -11,6 +11,7 @@ import gg.aquatic.bot.config.TicketConfig
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.product.ProductTable
+import gg.aquatic.bot.punishment.PunishmentStore
 import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
@@ -43,11 +44,13 @@ import java.time.ZoneOffset
 class TicketStore(
     private val database: Database,
     private val priority: SupportPriority,
+    private val punishments: PunishmentStore,
     private val maxOpen: Int = TicketConfig.DEFAULT_MAX_OPEN,
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    /** Inserts the ticket PENDING, or refuses when the opener already has [maxOpen] tickets PENDING or OPEN. */
+    /** Check the ban before resolving the subject so a refused request cannot relink an erased member. */
     suspend fun open(ticket: NewTicket): OpenResult = database.transaction {
+        if (punishments.ticketBanned(this, ticket.openerDiscordId, ticket.productId)) return@transaction OpenResult.Banned
         val subject = Subjects.idOf(this, ticket.openerDiscordId)
         check(SubjectTable.selectAll().where { SubjectTable.id eq subject }.forUpdate().toList().size == 1) { "Subject $subject vanished" }
         val active = TicketTable.selectAll()

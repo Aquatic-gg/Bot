@@ -72,12 +72,11 @@ class PunishmentStore(
 
     /**
      * The active punishment of [type] on [userId] that covers [productId] (a global one always does), or the global one
-     * when [productId] is null. The seam for a ticket system: tickets are not part of this bot yet.
+     * when [productId] is null.
      */
     suspend fun activeOf(userId: Long, productId: Long?, type: PunishmentType): Punishment? = database.transaction {
-        val scope = if (productId == null) PunishmentTable.productId.isNull() else PunishmentTable.productId.isNull() or (PunishmentTable.productId eq productId)
         PunishmentTable.selectAll()
-            .where { (PunishmentTable.userDiscordId eq userId) and (PunishmentTable.type eq type.name) and active(clock.instant()) and scope }
+            .where { activeFor(userId, productId, type) }
             .orderBy(PunishmentTable.id)
             .firstOrNull()
             ?.toPunishment()
@@ -117,12 +116,13 @@ class PunishmentStore(
     override suspend fun blocks(payment: PaymentRef): Boolean = database.transaction { paymentKnown(payment) }
 
     override fun blacklisted(userId: Long, productId: Long): Boolean =
-        PunishmentTable.selectAll()
-            .where {
-                (PunishmentTable.userDiscordId eq userId) and (PunishmentTable.type eq PunishmentType.BLACKLIST.name) and
-                    active(clock.instant()) and (PunishmentTable.productId.isNull() or (PunishmentTable.productId eq productId))
-            }
-            .any()
+        PunishmentTable.selectAll().where { activeFor(userId, productId, PunishmentType.BLACKLIST) }.any()
+
+    /** Keep the member lock through ticket insertion so a ban cannot commit between the check and the write. */
+    internal fun ticketBanned(tx: JdbcTransaction, userId: Long, productId: Long): Boolean {
+        serialise(tx, userKey(userId))
+        return PunishmentTable.selectAll().where { activeFor(userId, productId, PunishmentType.TICKET_BAN) }.any()
+    }
 
     /**
      * Records the punishment, with [newPaymentOnly] only when its payment is not blacklisted yet. A BLACKLIST also ends the
@@ -176,8 +176,8 @@ class PunishmentStore(
         if (request.productId != null && ProductTable.selectAll().where { ProductTable.id eq request.productId }.empty()) {
             return unchanged(scope, PunishResult.UnknownProduct)
         }
-        serialise(scope, userKey(request.userId))
-        if (payment != null) serialise(scope, "punishment_payment:${payment.marketplace.name}:${payment.reference}")
+        serialise(scope.tx, userKey(request.userId))
+        if (payment != null) serialise(scope.tx, "punishment_payment:${payment.marketplace.name}:${payment.reference}")
         if (newPaymentOnly && payment != null && paymentKnown(payment)) return unchanged(scope, PunishResult.PaymentKnown)
         if (request.type != PunishmentType.WARN) {
             val existing = openOf(request)
@@ -276,7 +276,7 @@ class PunishmentStore(
     /** Locks [punishmentId]'s user first, as [add] does, so a payment is never attached to a punishment that ends meanwhile. */
     private fun lock(scope: AuditScope, punishmentId: Long): Punishment? {
         val userId = PunishmentTable.selectAll().where { PunishmentTable.id eq punishmentId }.singleOrNull()?.get(PunishmentTable.userDiscordId) ?: return null
-        serialise(scope, userKey(userId))
+        serialise(scope.tx, userKey(userId))
         return PunishmentTable.selectAll().where { PunishmentTable.id eq punishmentId }.forUpdate().singleOrNull()?.toPunishment()
     }
 
@@ -299,14 +299,20 @@ class PunishmentStore(
         }.insertedCount > 0
 
     /** Serialises the writers of one [key] until the transaction ends; the user lock is always taken before the payment lock. */
-    private fun serialise(scope: AuditScope, key: String) {
-        scope.tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(160) to key)) { it.next() }
+    private fun serialise(tx: JdbcTransaction, key: String) {
+        tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(160) to key)) { it.next() }
     }
 
     private fun paymentKnown(payment: PaymentRef): Boolean =
         BlacklistedPaymentTable.selectAll()
             .where { (BlacklistedPaymentTable.marketplace eq payment.marketplace.name) and (BlacklistedPaymentTable.paymentRef eq payment.reference) }
             .any()
+
+    private fun activeFor(userId: Long, productId: Long?, type: PunishmentType): Op<Boolean> {
+        val global = PunishmentTable.productId.isNull()
+        val scope = if (productId == null) global else global or (PunishmentTable.productId eq productId)
+        return (PunishmentTable.userDiscordId eq userId) and (PunishmentTable.type eq type.name) and active(clock.instant()) and scope
+    }
 
     private fun active(now: Instant): Op<Boolean> =
         PunishmentTable.endedAt.isNull() and (PunishmentTable.expiresAt.isNull() or (PunishmentTable.expiresAt greater now.atOffset(ZoneOffset.UTC)))
