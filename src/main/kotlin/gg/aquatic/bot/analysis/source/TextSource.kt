@@ -8,6 +8,7 @@ sealed interface TextSource {
     /** A file attached to a message; [size] is what Discord reports, never trusted for limits. */
     data class Attachment(val name: String, val size: Long, val url: String) : TextSource {
         override val label: String get() = name
+        val isYaml: Boolean get() = TextFetcher.hasYamlExtension(name)
     }
 
     /** A log on mclo.gs, by its id. */

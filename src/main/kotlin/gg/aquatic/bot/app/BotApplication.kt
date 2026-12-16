@@ -1,5 +1,6 @@
 package gg.aquatic.bot.app
 
+import gg.aquatic.bot.analysis.AnalysisModule
 import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.OpenApiRoutes
 import gg.aquatic.bot.api.hook.KtorHookTransport
@@ -282,9 +283,14 @@ class BotApplication(private val config: BotConfig) {
         }
     }
 
+    private val analysis = AnalysisModule(config.guildId, productCatalog)
+
     // Off unless the ticket environment group is set. The gate is the one place a ticket ban plugs in.
     private val tickets: TicketModule? = config.tickets?.let {
-        TicketModule(it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() }, TicketGate.AllowAll, stats.store)
+        TicketModule(
+            it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() },
+            TicketGate.AllowAll, stats.store, analysis,
+        )
     }
 
     // A committed product write drops the cached catalog first, then tells the website, the stats refresher and the showcase.
@@ -348,6 +354,7 @@ class BotApplication(private val config: BotConfig) {
 
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(ReleasesCommand(pingRoles))
+        register(analysis.command)
         buttons.register(PingButton(pingRoles))
         selects.register(PingSelect(pingRoles))
         tickets?.let { module ->
@@ -413,6 +420,7 @@ class BotApplication(private val config: BotConfig) {
         staffAuditTrail,
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
+        analysis,
         discord,
         stats,
         showcase,

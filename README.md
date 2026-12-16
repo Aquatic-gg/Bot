@@ -378,6 +378,31 @@ Flow:
 
 Data: a ticket stores the reported versions and log link, the timestamps, the rating and the transcript text. People are kept as pseudonymous subject ids, never as a Discord id (see Audit: personal data), so erasing a person means clearing the Discord id in `subjects`; the transcript table is keyed by the same subject id and can be deleted by it. The transcript holds what everyone wrote in the thread, up to 2 MB, plus attachment links. With `TICKET_TRANSCRIPT_RETENTION_DAYS` set a daily job deletes transcripts older than that; the ticket row stays. Staff claims and closes are audited with the opener as the affected subject; reading a transcript with `/ticket transcript` is not.
 
+## YAML validation
+
+Use `/validate product:crates version:4.2.0 path:settings.yml` with either `yaml` (paste plain YAML) or `attachment`
+(a `.yml` or `.yaml` file). The reply is private and the command works even when tickets are disabled. Use the slug of
+an active product and the exact installed version. For attachments the filename is the default path. For pasted text
+you may omit the path if the bundle covers one file type. Supply the relative path if several directories match.
+The bot accepts two commands at once and asks later callers to try again when busy.
+
+An open private ticket checks YAML attachments against the ticket's product and reported plugin version. Logs and
+configs share the three-source limit and the queue described above. Results fit in one reply in the thread. The bot
+remembers the last 1,024 private thread message ids in memory to ignore duplicate deliveries. Remove secrets
+before submitting a config. Validation stores no YAML and never prints values in its diagnostics. Regular ticket
+transcripts still include messages and attachment links.
+
+Send a single UTF-8 document up to 128 KiB, 50,000 lines and 2,000 characters per line or scalar. The parser allows
+24 nested collections and 8,192 nodes. Keys must be unique, nonblank and at most 128 characters. Anchors, aliases,
+explicit tags and truncated input are refused. A missing or ambiguous schema gives a message instead of a pass.
+
+Mount the plugin's Waves export ZIP read-only at `/app/schemas/<slug>/<version>.zip`. For example, a Compose volume
+can map `./schemas/crates-4.2.0-config-schema.zip:/app/schemas/crates/4.2.0.zip:ro`. Keep the exported files intact.
+The bot reads the format 1 `index.json` and the selected `<id>.schema.json` locally. Plugin names match slugs ignoring
+case, spaces and hyphens. Versions must match exactly. Only filenames support the `*` pattern in the index.
+The maximum ZIP size is 4 MiB with up to 128 schemas and a 512 KiB limit per JSON document. The cache holds eight
+successful selections for up to five minutes.
+
 ## Product stats
 
 A job refreshes, for every active product, the latest version, supported Minecraft versions, rating and review count from its marketplace, and the server and player counts from bStats. The numbers are stored in `product_stats`, so a restart loses nothing and the ticket version hint reads them.
@@ -466,7 +491,7 @@ src/main/kotlin/gg/aquatic/bot
   reviewfeed/        BuiltByBit review feed: ReviewFeedService, ReviewFeedPlanner, FeedWriter, ReviewFeedRenderer, BuyerBadges, ReviewFeedJob, ReviewProvider; store/ (ReviewFeedStore), channel/ (ReviewFeedChannel, JdaReviewFeedChannel)
   api/               HTTP API: read/ (catalog routes, cache, ETags), write/ (signed product writes), service/ (ServiceAuth, permissions endpoint), hook/ (rebuild hook), OpenApiRoutes, ApiEndpoint
   faq/               FAQ: FaqEntry, FaqParser, FaqCatalog, FaqSearch, FaqText, FaqCommand
-  analysis/          log analysis: AnalysisRunner (limits, queue), AnalysisReply, the Analyzer seam; log/ (LogAnalyzer, rule parser and catalog), source/ (message sources, TextFetcher)
+  analysis/          AnalysisRunner (limits, queue), AnalysisReply, ValidateCommand, config/ (versioned YAML schemas), log/ (LogAnalyzer, rule parser and catalog), source/ (message sources, TextFetcher)
   http/              HttpServer, HttpRoutes, HealthRoutes
   health/            HealthCheck and its probes
   persistence/       Database (Hikari + Exposed), Migrations
@@ -492,7 +517,7 @@ Staff events without a staff member (a refused API call) are written to the audi
 - **Autocomplete**: override `SlashCommand.complete` and mark the option `autoComplete`; the registry sends at most 25 choices and answers with none if it fails. Answer within three seconds, so bound any database read.
 - **FAQ entry**: add `src/main/resources/faq/<id>.md` (see FAQ above); no code or index change.
 - **Log rule**: add a rule to a file in `src/main/resources/log-rules/<name>.yml`, a root `rules:` list of maps with exactly the keys `id` (lower-case letters, digits, dashes, 1 to 48, unique in the file), `product` (same alphabet, 1 to 32; `general` for any), `pattern` (a Java regular expression of at most 300 characters, matched against each log line; a group that repeats without bound inside a group that repeats without bound is refused), `severity` (`info`, `warning` or `error`), `explanation` and `fix` (at most 500 characters each, no `@everyone`, `@here` or `<@`). A new file needs no code: the Gradle task `logRuleIndex` lists the files in `log-rules/index.txt`. A bad rule or file is skipped and logged with its file and id, never a startup failure, and `BundledLogRulesTest` fails the build on any problem. Test fixtures in `src/test/resources/logs` must be synthetic.
-- **Analyzer**: implement `Analyzer` (`accepts` a source, `analyze` within the `Deadline`) and add it to the analyzers of the `AnalysisRunner` in `TicketModule`; a later YAML validator plugs in here.
+- **Log analyzer**: implement `Analyzer` (`accepts` a source, `analyze` within the `Deadline`) and add it to the analyzers of the `AnalysisRunner` in `TicketModule`. YAML attachments go separately to `TicketAnalysis` for the ticket's exact version.
 - **HTTP route**: implement `HttpRoutes` and add it to the routes list. For a webhook (for example a marketplace) verify the signature over the raw body before parsing it, compare in constant time, and limit the body size.
 - **Scheduled job**: implement `ScheduledJob` (`interval` is a fixed delay after each run, so runs never overlap) and add it to the jobs list. A failing run is logged and the job runs again.
 - **Marketplace review feed**: implement `ReviewProvider` (`marketplace`, `reviews(listing)` returning the complete list or a failure, never a partial list, and `manualPayment` when the marketplace has payment references) and add it to the providers of the `ReviewFeedService` in `BotApplication`; the feed, the badge and the channel need no change.

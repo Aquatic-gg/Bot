@@ -9,6 +9,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -44,6 +45,7 @@ class TicketLogAnalysisTest {
     private val runner = AnalysisRunner(
         fetch = TextFetcher(client)::fetch,
         analyzers = listOf(LogAnalyzer(LogRuleCatalog.fromClasspath())),
+        validate = { threadId, input -> "$threadId/${input.name} needs a number" },
         post = { threadId, text ->
             discord.post(threadId, text)
             answered.complete(Unit)
@@ -76,6 +78,7 @@ class TicketLogAnalysisTest {
         every { thread.idLong } returns THREAD
         every { thread.parentChannel } returns parent
         val sent = mockk<Message>()
+        every { sent.idLong } returns 999L
         every { sent.contentRaw } returns content
         every { sent.attachments } returns attachments.toList()
         val event = mockk<MessageReceivedEvent>()
@@ -104,6 +107,19 @@ class TicketLogAnalysisTest {
         assertContains(post.text, "Minecraft: `1.21.4`")
         assertTrue(post.text.length <= AnalysisReply.MAX_LENGTH)
         assertEquals(listOf("https://cdn.discordapp.com/attachments/1/2/latest.log"), requested)
+    }
+
+    @Test
+    fun `a repeated Discord event checks a YAML attachment once without reporting log details`() = runBlocking {
+        coEvery { service.onMessage(THREAD, false) } returns true
+        val event = message("", attachment("Config.YAML"))
+        interactions.onMessage(event)
+        withTimeout(10.seconds) { answered.await() }
+        interactions.onMessage(event)
+
+        coVerify(exactly = 1) { service.onMessage(THREAD, false) }
+        assertEquals("YAML #1: 4/Config.YAML needs a number", discord.posts.single().text)
+        assertEquals(listOf("https://cdn.discordapp.com/attachments/1/2/Config.YAML"), requested)
     }
 
     @Test

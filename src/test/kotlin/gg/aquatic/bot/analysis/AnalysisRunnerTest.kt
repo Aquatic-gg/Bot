@@ -37,6 +37,44 @@ class AnalysisRunnerTest {
     private fun text() = AnalysisInput("log.log", listOf("[10:00:00 INFO]: hello"), truncated = false)
 
     @Test
+    fun `only log sources reach log analyzers in a mixed message with one bounded reply`() = runTest {
+        val analyzed = mutableListOf<String>()
+        val recording = object : Analyzer by analyzer {
+            override fun analyze(input: AnalysisInput, deadline: Deadline): AnalysisResult {
+                analyzed += input.name
+                return analyzer.analyze(input, deadline)
+            }
+        }
+        val runner = AnalysisRunner(
+            fetch = { source -> AnalysisInput(source.label, listOf("private"), false) },
+            analyzers = listOf(recording),
+            post = { id, text -> posts += id to text },
+            dispatcher = StandardTestDispatcher(testScheduler),
+            validate = { threadId, input -> "$threadId/${input.name} requires a number " + "x".repeat(1400) },
+        )
+        val config = source(1).copy(name = "config.yml")
+        runner.submit(7L, listOf(config, config.copy(name = "other.yaml"), source(2)))
+        advanceUntilIdle()
+
+        val answer = posts.single().second
+        assertEquals(listOf("log2.log"), analyzed)
+        assertContains(answer, "7/config.yml requires a number")
+        assertContains(answer, "7/other.yaml requires a number")
+        assertContains(answer, "Paper 1.21.4")
+        assertTrue(answer.length <= 2_000)
+        runner.stop()
+    }
+
+    @Test
+    fun `an unreadable YAML attachment produces no log diagnosis or private filename`() = runTest {
+        val runner = runner({ null })
+        runner.submit(7L, listOf(source(1).copy(name = "private.yaml")))
+        advanceUntilIdle()
+        assertEquals("YAML #1: Could not read the YAML file.", posts.single().second)
+        runner.stop()
+    }
+
+    @Test
     fun `a submit beyond sixteen running or waiting is dropped and posts nothing`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val runner = runner({ gate.await(); text() })

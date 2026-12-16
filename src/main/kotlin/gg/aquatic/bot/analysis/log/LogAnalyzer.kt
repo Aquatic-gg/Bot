@@ -15,7 +15,8 @@ class LogAnalyzer(private val catalog: LogRuleCatalog) : Analyzer {
     override val name: String = "log"
 
     override fun accepts(source: TextSource): Boolean = when (source) {
-        is TextSource.Attachment, is TextSource.Mclogs, is TextSource.Pasted -> true
+        is TextSource.Attachment -> !source.isYaml
+        is TextSource.Mclogs, is TextSource.Pasted -> true
     }
 
     override fun analyze(input: AnalysisInput, deadline: Deadline): AnalysisResult {

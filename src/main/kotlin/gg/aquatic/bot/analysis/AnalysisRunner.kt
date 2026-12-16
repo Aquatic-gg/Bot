@@ -29,6 +29,7 @@ class AnalysisRunner(
     private val analyzers: List<Analyzer>,
     private val post: suspend (threadId: Long, text: String) -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(PARALLELISM),
+    private val validate: suspend (Long, AnalysisInput) -> String = { _, _ -> "Validation is unavailable." },
 ) {
     private val logger = LoggerFactory.getLogger(AnalysisRunner::class.java)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -78,8 +79,15 @@ class AnalysisRunner(
         try {
             val results = ArrayList<AnalysisResult>()
             val notes = LinkedHashSet<String>()
+            val configs = mutableListOf<String>()
+            var explicitLog = false
             for (source in sources.take(AnalysisLimits.MAX_SOURCES)) {
                 val input = fetch(source)
+                if (source is TextSource.Attachment && source.isYaml) {
+                    configs += if (input == null) "Could not read the YAML file." else validate(threadId, input)
+                    continue
+                }
+                if (source !is TextSource.Pasted) explicitLog = true
                 if (input == null) {
                     if (source !is TextSource.Pasted) notes += "could not read ${source.label}"
                     continue
@@ -91,13 +99,14 @@ class AnalysisRunner(
                     results += result
                 }
             }
-            val text = AnalysisReply.text(results, notes.toList(), explicit = sources.any { it !is TextSource.Pasted }) ?: return
+            val log = AnalysisReply.text(results, notes.toList(), explicitLog)
+            val text = AnalysisReply.combine(configs, log) ?: return
             currentCoroutineContext().ensureActive()
             post(threadId, text)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.warn("The log analysis for thread {} failed ({})", threadId, failure.javaClass.simpleName)
+            logger.warn("The analysis for thread {} failed ({})", threadId, failure.javaClass.simpleName)
         }
     }
 
