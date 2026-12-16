@@ -12,11 +12,11 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.license.ReconcileTrigger
-import gg.aquatic.bot.marketplace.LinkResult
 import gg.aquatic.bot.marketplace.MarketplacePurchase
-import gg.aquatic.bot.marketplace.PurchaseLinker
-import gg.aquatic.bot.marketplace.PurchaseLinks
 import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.marketplace.link.LinkResult
+import gg.aquatic.bot.marketplace.link.PurchaseLinker
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.ChargebackHook
 import gg.aquatic.bot.punishment.PaymentRef

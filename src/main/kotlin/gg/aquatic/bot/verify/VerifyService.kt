@@ -9,12 +9,12 @@ import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
 import gg.aquatic.bot.marketplace.ListingRef
-import gg.aquatic.bot.marketplace.LinkResult
 import gg.aquatic.bot.marketplace.MarketplaceProviders
 import gg.aquatic.bot.marketplace.MarketplacePurchase
 import gg.aquatic.bot.marketplace.ProviderResult
 import gg.aquatic.bot.marketplace.PurchaseClaim
-import gg.aquatic.bot.marketplace.PurchaseLinker
+import gg.aquatic.bot.marketplace.link.LinkResult
+import gg.aquatic.bot.marketplace.link.PurchaseLinker
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus

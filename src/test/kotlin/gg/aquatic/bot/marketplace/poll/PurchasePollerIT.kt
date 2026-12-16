@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.poll
 
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.Reason
@@ -9,6 +9,18 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.marketplace.EndedKind
+import gg.aquatic.bot.marketplace.ListingRef
+import gg.aquatic.bot.marketplace.MarketplaceProvider
+import gg.aquatic.bot.marketplace.MarketplacePurchase
+import gg.aquatic.bot.marketplace.ProviderResult
+import gg.aquatic.bot.marketplace.PurchaseClaim
+import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.marketplace.TrackedPurchase
+import gg.aquatic.bot.marketplace.link.LinkResult
+import gg.aquatic.bot.marketplace.link.PurchaseLinker
+import gg.aquatic.bot.marketplace.store.PurchaseLinkStatus
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.ChargebackHook
 import gg.aquatic.bot.punishment.PaymentRef

@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.link
 
 import gg.aquatic.bot.license.License
 import gg.aquatic.bot.punishment.VerificationVerdict

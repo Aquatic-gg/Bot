@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.poll
 
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditScope
@@ -7,6 +7,13 @@ import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseSync
+import gg.aquatic.bot.marketplace.EndedKind
+import gg.aquatic.bot.marketplace.MarketplaceProvider
+import gg.aquatic.bot.marketplace.ProviderResult
+import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.marketplace.store.PurchaseLinkStatus
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
+import gg.aquatic.bot.marketplace.store.PurchaseRecord
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.ChargebackHook
@@ -39,7 +46,8 @@ class PurchasePoller(
     private val sync: LicenseSync,
     private val chargebacks: ChargebackHook,
 ) {
-    private val logger = LoggerFactory.getLogger(PurchasePoller::class.java)
+    // Keep existing log filters working across the package move.
+    private val logger = LoggerFactory.getLogger("gg.aquatic.bot.marketplace.PurchasePoller")
 
     // Chargebacks the punishment store answered without accepting, so one that never is does not fill every run's batch of pending ones.
     private val rejected = HashMap<Long, Instant>()

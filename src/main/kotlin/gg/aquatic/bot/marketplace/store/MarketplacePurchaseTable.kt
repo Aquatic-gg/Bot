@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.store
 
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.product.ProductTable
