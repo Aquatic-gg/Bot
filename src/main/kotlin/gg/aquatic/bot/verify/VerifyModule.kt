@@ -8,7 +8,7 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.marketplace.MarketplaceProviders
-import gg.aquatic.bot.marketplace.PurchaseLinks
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.verify.review.CheckedReviewChannel

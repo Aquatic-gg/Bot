@@ -478,7 +478,7 @@ src/main/kotlin/gg/aquatic/bot
   reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
   license/           licenses: LicenseStore
   punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
-  marketplace/       purchase verification: MarketplaceModule, PurchaseLinker, PurchaseLinks, PurchasePoller, PurchasePollJob, MarketplaceProvider; builtbybit/ (client, provider, license mapper)
+  marketplace/       purchase verification: MarketplaceModule, MarketplaceProvider; link/ (PurchaseLinker), store/ (PurchaseLinks), poll/ (PurchasePoller, PurchasePollJob), builtbybit/ (client, provider, license mapper)
   verify/            /verify: VerifyService, VerifyCommand, VerifyModals, VerifyButtons, AttemptLimiter, ClaimFlags, VerifyModule; review/ (ReviewService, ReviewStore, ReviewChannel, JdaReviewChannel, CheckedReviewChannel, ReviewOtherClaims)
   subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
   command/           SlashCommand, CommandRegistry, ButtonRegistry, SelectRegistry, StaffGate, HealthCommand

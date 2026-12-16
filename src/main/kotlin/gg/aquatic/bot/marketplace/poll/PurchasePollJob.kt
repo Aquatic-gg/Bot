@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.poll
 
 import gg.aquatic.bot.schedule.ScheduledJob
 import java.time.Clock

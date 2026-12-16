@@ -39,11 +39,12 @@ import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.lookup.LookupCommand
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.MarketplaceModule
-import gg.aquatic.bot.marketplace.PurchaseLinks
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitReviewProvider
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.verify.VerifyModule
 import gg.aquatic.bot.verify.review.ReviewOtherClaims
 import gg.aquatic.bot.verify.review.ReviewStore
-import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.staff.audit.DatabaseStaffAuditTrail
 import gg.aquatic.bot.staff.audit.LoggingStaffAuditTrail
 import gg.aquatic.bot.staff.RolePermissions
@@ -73,7 +74,6 @@ import gg.aquatic.bot.release.JdaReleaseChannel
 import gg.aquatic.bot.release.ReleaseAnnouncer
 import gg.aquatic.bot.release.ReleaseRetryJob
 import gg.aquatic.bot.release.ReleaseWebhookRoutes
-import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitReviewProvider
 import gg.aquatic.bot.reviewfeed.BuyerBadges
 import gg.aquatic.bot.reviewfeed.FeedWriter
 import gg.aquatic.bot.reviewfeed.ReviewFeedJob

@@ -1,5 +1,6 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.store
 
+import gg.aquatic.bot.marketplace.TrackedPurchase
 import gg.aquatic.bot.punishment.PaymentRef
 import java.time.Instant
 
