@@ -29,6 +29,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingCall
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.post
 import kotlinx.coroutines.CancellationException
@@ -130,7 +131,7 @@ class LicenseAdminRoutes(
         }
     }
 
-    private suspend fun product(call: ApplicationCall): Product? = catalog.admin(PathParams.slug(call, SLUG))
+    private suspend fun product(call: RoutingCall): Product? = catalog.admin(PathParams.slug(call, SLUG))
 
     private fun duration(raw: String): Duration = DurationInput.parse(raw) ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, DURATION)
 

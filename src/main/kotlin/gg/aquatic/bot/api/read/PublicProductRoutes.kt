@@ -29,7 +29,7 @@ class PublicProductRoutes(
     override fun Route.install() {
         get(ApiEndpoint.LIST_PRODUCTS.path) { serve(call) { it.list } }
         get(ApiEndpoint.GET_PRODUCT.path) {
-            val slug = call.parameters["slug"]
+            val slug = call.pathParameters["slug"]
             serve(call) { rendered -> slug?.let(rendered.bySlug::get) }
         }
     }

@@ -80,7 +80,8 @@ class AdminProductRoutesTest {
         body: String,
         actor: Long = STAFF,
         signed: Boolean = true,
-    ): HttpResponse = client.request(path) {
+        query: String = "",
+    ): HttpResponse = client.request(path + query) {
         this.method = method
         setBody(body)
         header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
@@ -291,6 +292,20 @@ class AdminProductRoutesTest {
             listOf("/api/v1/admin/products/{slug}/archive", "/api/v1/admin/products/{slug}"),
             trail.events.map { it.path },
         )
+    }
+
+    @Test
+    fun `the signed path selects the listing even when the query names another product and marketplace`() = testApplication {
+        serve()
+        coEvery { service.removeListing(any(), any(), any(), any()) } returns ProductResult.Ok(product)
+
+        val response = call(
+            HttpMethod.Delete, "$CREATE/aqua/listings/spigotmc", """{"reason":"gone"}""",
+            query = "?slug=old&marketplace=polymart",
+        )
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        coVerify(exactly = 1) { service.removeListing(Actor.Staff(STAFF), any(), "aqua", Marketplace.SPIGOTMC) }
     }
 
     @Test
