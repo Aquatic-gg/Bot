@@ -1,6 +1,7 @@
 package gg.aquatic.bot.ticket
 
 import gg.aquatic.bot.command.ButtonRegistry
+import gg.aquatic.bot.privacy.MemberOperations
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -8,11 +9,15 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Message
 import net.dv8tion.jda.api.entities.User
+import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent
 import net.dv8tion.jda.api.interactions.InteractionHook
 import net.dv8tion.jda.api.requests.restaction.WebhookMessageEditAction
@@ -23,10 +28,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class TicketInteractionsTest {
     private val service = mockk<TicketService>()
-    private val interactions = TicketInteractions(service, GUILD, CHANNEL, ROLE)
+    private val operations = MemberOperations()
+    private val interactions = TicketInteractions(service, GUILD, CHANNEL, ROLE, operations)
     private val order = mutableListOf<String>()
 
     private fun click(customId: String): ButtonInteractionEvent {
@@ -47,6 +55,25 @@ class TicketInteractionsTest {
         every { action.setEphemeral(true) } returns action
         every { action.submit() } returns CompletableFuture.completedFuture(mockk<InteractionHook>())
         return action
+    }
+
+    @Test
+    fun `a pending ticket acknowledgement blocks erasure until cancellation`() = runTest {
+        val ack = replyAction()
+        val pending = CompletableFuture<InteractionHook>()
+        every { ack.submit() } returns pending
+        val event = mockk<ModalInteractionEvent>()
+        every { event.modalId } returns TicketCustomId.open()
+        every { event.guild } returns mockk<Guild> { every { idLong } returns GUILD }
+        every { event.user } returns mockk<User> { every { idLong } returns 9L }
+        every { event.getValue(any<String>()) } returns null
+        every { event.deferReply(true) } returns ack
+        val submission = async(start = CoroutineStart.UNDISPATCHED) { interactions.onModal(event) }
+        verify { ack.submit() }
+        assertNull(operations.beginErasure(9L))
+        submission.cancelAndJoin()
+        assertNotNull(operations.beginErasure(9L)).close()
+        coVerify(exactly = 0) { service.open(any(), any()) }
     }
 
     @Test
@@ -104,7 +131,7 @@ class TicketInteractionsTest {
             emptyList()
         }
         try {
-            TicketInteractions(service, GUILD, CHANNEL, ROLE, Dispatchers.IO).onButton(event)
+            TicketInteractions(service, GUILD, CHANNEL, ROLE, operations, Dispatchers.IO).onButton(event)
 
             verify(exactly = 1) { event.reply("Tickets are slow to answer right now. Please try again.") }
             assertEquals(2_000L, testScheduler.currentTime)

@@ -102,7 +102,6 @@ import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketGate
 import gg.aquatic.bot.ticket.TicketModals
 import gg.aquatic.bot.ticket.TicketModule
-import gg.aquatic.bot.ticket.TranscriptStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -297,7 +296,7 @@ class BotApplication(private val config: BotConfig) {
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(
             it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() },
-            TicketGate.AllowAll, stats.store, analysis, erasure.operations,
+            TicketGate.AllowAll, stats.store, analysis, erasure.operations, erasure.transcripts,
         )
     }
 
@@ -362,7 +361,7 @@ class BotApplication(private val config: BotConfig) {
 
     private val commands: CommandRegistry = CommandRegistry().apply {
         register(ForgetMeCommand(config.guildId, erasure::request))
-        register(ForgetConfirmCommand(config.guildId, erasure::subjectOf, erasure::confirm, TranscriptStore(database)::removeReviewed))
+        register(ForgetConfirmCommand(config.guildId, erasure::subjectOf, erasure::confirm, erasure.transcripts::removeReviewed))
         register(ReleasesCommand(pingRoles))
         register(analysis.command)
         buttons.register(PingButton(pingRoles))

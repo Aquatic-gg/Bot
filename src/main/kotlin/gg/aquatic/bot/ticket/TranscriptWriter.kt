@@ -1,6 +1,10 @@
 package gg.aquatic.bot.ticket
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 
 /**
@@ -16,7 +20,7 @@ class TranscriptWriter(
 
     /** Does nothing for a ticket whose transcript is not PENDING or is being finished by another caller. */
     suspend fun finish(ticket: Ticket) {
-        transcripts.duringDelivery(ticket.id) {
+        transcripts.reserve(ticket.id)?.use {
             if (transcripts.state(ticket.id) == TranscriptState.PENDING) deliver(ticket)
         }
     }
@@ -37,8 +41,11 @@ class TranscriptWriter(
             fileBytes = file,
             ratingTicketId = ticket.id,
         )
-        val state = if (discord.dm(opener, message) == DmResult.Delivered) TranscriptState.DELIVERED else TranscriptState.UNDELIVERABLE
-        transcripts.settle(ticket.id, state)
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            val state = if (discord.dm(opener, message) == DmResult.Delivered) TranscriptState.DELIVERED else TranscriptState.UNDELIVERABLE
+            transcripts.settle(ticket.id, state)
+        }
     }
 
     private suspend fun store(ticket: Ticket, thread: Long?): String? {

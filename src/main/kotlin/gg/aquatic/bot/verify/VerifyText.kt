@@ -4,9 +4,7 @@ import gg.aquatic.bot.product.Marketplace
 import java.time.Duration
 
 /**
- * Everything `/verify` says to a member or to staff in reply. No reply names another member: a claim that fails because
- * someone else holds the payment says only that the purchase is linked to another account, and staff are told in their own
- * channel instead.
+ * A refused claim never discloses another member's identity or whether a record was erased.
  */
 object VerifyText {
     const val NOT_AVAILABLE = "Verification is not available right now. Please ask a staff member."
@@ -15,7 +13,7 @@ object VerifyText {
     const val TABLE_FULL = "Verification is busy right now. Please try again later."
     const val NO_MATCH = "No active purchase was found for those details. Check them and try again."
     const val ALREADY_LINKED = "That purchase is already linked to your account."
-    const val CLAIMED = "That purchase is linked to another account. Staff were told and will look into it."
+    const val CLAIMED = "That purchase cannot be claimed again. Please contact staff if you need help."
     const val BLACKLISTED = "This purchase cannot be verified. Please contact staff."
     const val PROVIDER_DOWN = "The marketplace could not be reached. Please try again in a few minutes."
     const val UNKNOWN_PRODUCT = "That product is not available for verification. Pick one from the list."

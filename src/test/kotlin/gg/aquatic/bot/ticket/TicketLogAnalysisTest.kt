@@ -5,6 +5,7 @@ import gg.aquatic.bot.analysis.AnalysisRunner
 import gg.aquatic.bot.analysis.log.LogAnalyzer
 import gg.aquatic.bot.analysis.log.LogRuleCatalog
 import gg.aquatic.bot.analysis.source.TextFetcher
+import gg.aquatic.bot.privacy.MemberOperations
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -51,7 +52,7 @@ class TicketLogAnalysisTest {
             answered.complete(Unit)
         },
     )
-    private val interactions = TicketInteractions(service, GUILD, CHANNEL, ROLE, analysis = runner)
+    private val interactions = TicketInteractions(service, GUILD, CHANNEL, ROLE, MemberOperations(), analysis = runner)
 
     @AfterTest
     fun stop() {

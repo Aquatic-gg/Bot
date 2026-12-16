@@ -7,6 +7,7 @@ import gg.aquatic.bot.command.ModalHandler
 import gg.aquatic.bot.command.StaffGate
 import gg.aquatic.bot.marketplace.MarketplaceProviders
 import gg.aquatic.bot.marketplace.PurchaseClaim
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.verify.review.DecideResult
 import gg.aquatic.bot.verify.review.ReviewService
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent
@@ -20,6 +21,7 @@ class VerifyModals(
     private val providers: MarketplaceProviders,
     private val service: VerifyService,
     private val reviews: ReviewService,
+    private val operations: MemberOperations,
     private val available: suspend () -> Boolean,
 ) : ModalHandler {
     override val prefix: String = VerifyCustomId.PREFIX
@@ -30,7 +32,11 @@ class VerifyModals(
             return
         }
         when (val action = VerifyCustomId.parse(event.modalId)) {
-            is VerifyCustomId.Action.Claim -> claim(event, action)
+            is VerifyCustomId.Action.Claim -> {
+                val operation = operations.enter(event.user.idLong)
+                if (operation == null) event.reply(VerifyText.TABLE_FULL).setEphemeral(true).await()
+                else operation.use { claim(event, action) }
+            }
             is VerifyCustomId.Action.Approve -> decide(event, action.reviewId, approve = true)
             is VerifyCustomId.Action.Deny -> decide(event, action.reviewId, approve = false)
             null -> event.reply(VerifyText.NOT_AVAILABLE).setEphemeral(true).await()

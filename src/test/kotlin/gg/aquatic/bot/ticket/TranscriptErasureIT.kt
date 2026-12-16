@@ -34,8 +34,8 @@ class TranscriptErasureIT {
     private val store = fixtures.store()
     private val product = fixtures.product()
     private val discord = FakeTicketDiscord()
-    private val transcripts = TranscriptStore(database)
     private val erasure = ErasureService(database, clock)
+    private val transcripts = erasure.transcripts
     private val service = TicketService(
         store, fixtures.audited, discord, TicketGate.AllowAll, ProductCatalog(database),
         TranscriptWriter(transcripts, discord), 100L, erasure.operations,
@@ -59,6 +59,27 @@ class TranscriptErasureIT {
     }
 
     private suspend fun erase(user: Long) = erasure.confirm(erasure.request(user), 111L, true)
+
+    @Test
+    fun `staff download of a settled ticket protects its opener and authors until the file is sent`() = runBlocking {
+        val ticket = open()
+        close(ticket)
+        clock.advance(Duration.ofDays(31))
+        val retention = TicketTranscriptRetentionJob(transcripts, 30, clock)
+        assertNotNull(transcripts.reserve(ticket.id)).use {
+            val sent = assertNotNull(transcripts.body(ticket.id))
+            assertEquals(ErasureResult.BLOCKED, erase(9L))
+            assertEquals(ErasureResult.BLOCKED, erase(7L))
+            assertEquals(ErasureResult.ERASED, erase(10L))
+            assertFalse(transcripts.removeReviewed(ticket.id, 111L))
+            retention.run()
+            assertEquals(sent, transcripts.body(ticket.id))
+        }
+        assertEquals(ErasureResult.ERASED, erase(7L))
+        assertFalse("first" in assertNotNull(transcripts.body(ticket.id)))
+        assertTrue(transcripts.removeReviewed(ticket.id, 111L))
+        assertEquals(ErasureResult.ERASED, erase(9L))
+    }
 
     @Test
     fun `a ticket waiting on admission protects only its opener until cancellation`() = runBlocking {

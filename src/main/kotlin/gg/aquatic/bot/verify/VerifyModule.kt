@@ -65,9 +65,9 @@ class VerifyModule(
     )
 
     val maintenance = ReviewMaintenanceJob(config, audited, reviewStore, channel, directMessages, clock)
-    val command = VerifyCommand(providers, service, products, ::isReady)
+    val command = VerifyCommand(providers, service, products, operations, ::isReady)
     val buttons = VerifyButtons()
-    val modals = VerifyModals(providers, service, reviews, ::isReady)
+    val modals = VerifyModals(providers, service, reviews, operations, ::isReady)
 
     private suspend fun isReady() = channel.problems().isEmpty()
 

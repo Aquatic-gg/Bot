@@ -7,6 +7,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.Permission
 import net.dv8tion.jda.api.entities.Member
@@ -22,6 +24,9 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class TicketCommandTest {
     private val service = mockk<TicketService>()
@@ -102,6 +107,7 @@ class TicketCommandTest {
 
     @Test
     fun `a stored transcript is sent as a file and a missing one is explained`() = runTest {
+        coEvery { transcripts.reserve(any()) } returns AutoCloseable {}
         asStaff("transcript", mapOf("id" to 5L))
         coEvery { store.find(5L) } returns ticket(5L)
         coEvery { transcripts.body(5L) } returns "[10:00] Ann: hi"
@@ -119,6 +125,42 @@ class TicketCommandTest {
 
         assertEquals("Ticket #6 has no stored transcript: it is not closed yet, or the retention period has passed.", sent.captured)
         verify(exactly = 1) { action.addFiles(*anyVararg<FileUpload>()) }
+    }
+
+    @Test
+    fun `an accepted staff attachment stays reserved through cancellation until Discord finishes`() = runTest {
+        asStaff("transcript", mapOf("id" to 5L))
+        var released = false
+        val started = CompletableDeferred<Unit>()
+        val sending = CompletableFuture<Message>()
+        coEvery { transcripts.reserve(5L) } returns AutoCloseable { released = true }
+        coEvery { store.find(5L) } returns ticket(5L)
+        coEvery { transcripts.body(5L) } returns "text"
+        every { action.submit() } answers {
+            started.complete(Unit)
+            sending
+        }
+        val work = async { command.execute(event) }
+        started.await()
+        assertFalse(released)
+        work.cancel()
+        assertFalse(released)
+        sending.complete(mockk())
+        work.join()
+        assertTrue(released)
+    }
+
+    @Test
+    fun `a failed staff attachment releases the reservation`() = runTest {
+        asStaff("transcript", mapOf("id" to 5L))
+        var released = false
+        coEvery { transcripts.reserve(5L) } returns AutoCloseable { released = true }
+        coEvery { store.find(5L) } returns ticket(5L)
+        coEvery { transcripts.body(5L) } returns "text"
+        every { action.submit() } returns CompletableFuture.failedFuture(IllegalStateException("Discord unavailable"))
+        val failure = assertFailsWith<IllegalStateException> { command.execute(event) }
+        assertEquals("Discord unavailable", failure.message)
+        assertTrue(released)
     }
 
     @Test

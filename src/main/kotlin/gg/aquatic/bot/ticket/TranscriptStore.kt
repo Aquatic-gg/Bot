@@ -7,12 +7,14 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.privacy.ErasureCutoffTable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.inSubQuery
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.notInList
@@ -33,15 +35,23 @@ class TranscriptStore(private val database: Database) {
     private val retention = Mutex()
     private val delivering = Collections.synchronizedSet(mutableSetOf<Long>())
 
-    // Keep PENDING (and thus the erasure block) while a writer holds a copy of the text.
-    // Only admission waits for a purge. No lock or transaction spans a Discord call.
-    internal suspend fun duringDelivery(ticketId: Long, deliver: suspend () -> Unit) {
-        if (!retention.withLock { delivering.add(ticketId) }) return
-        try {
-            deliver()
-        } finally {
-            delivering.remove(ticketId)
-        }
+    // Both delivery paths reserve before reading. Only admission waits for a purge.
+    // No lock or transaction spans a Discord call.
+    internal suspend fun reserve(ticketId: Long): AutoCloseable? = retention.withLock {
+        if (!delivering.add(ticketId)) return@withLock null
+        AutoCloseable { delivering.remove(ticketId) }
+    }
+
+    /** Checked under the erasure transaction's exclusive table locks, before removing any authors. */
+    internal fun sendingFor(tx: JdbcTransaction, userId: Long): Boolean = tx.run {
+        val busy = synchronized(delivering) { delivering.toList() }
+        if (busy.isEmpty()) return@run false
+        val opener = SubjectTable.select(SubjectTable.id).where { SubjectTable.discordUserId eq userId }
+        TicketTranscriptTable.select(TicketTranscriptTable.ticketId).where {
+            (TicketTranscriptTable.ticketId inList busy) and (TicketTranscriptTable.subjectId inSubQuery opener)
+        }.limit(1).any() || TranscriptPartTable.select(TranscriptPartTable.ticketId).where {
+            (TranscriptPartTable.ticketId inList busy) and (TranscriptPartTable.authorKey eq ErasureCutoffTable.authorKey(userId))
+        }.limit(1).any()
     }
 
     /** Keeps the first text stored for the ticket, so a retried finish reuses what the thread looked like at close. */
@@ -75,7 +85,11 @@ class TranscriptStore(private val database: Database) {
         rendered.text
     }
 
-    suspend fun body(ticketId: Long): String? = database.transaction { read(ticketId) }
+    suspend fun body(ticketId: Long): String? = database.transaction {
+        // A send admitted after the eraser checked reservations must read the post-erasure body.
+        exec("LOCK TABLE ticket_transcripts IN ROW SHARE MODE")
+        read(ticketId)
+    }
 
     private fun JdbcTransaction.read(ticketId: Long): String? {
         val legacy = TicketTranscriptTable.selectAll().where { TicketTranscriptTable.ticketId eq ticketId }
@@ -86,7 +100,12 @@ class TranscriptStore(private val database: Database) {
     }
 
     /** A staff-reviewed removal for legacy transcripts and other messages without reliable attribution. */
-    suspend fun removeReviewed(ticketId: Long, staffId: Long): Boolean =
+    suspend fun removeReviewed(ticketId: Long, staffId: Long): Boolean {
+        val reservation = reserve(ticketId) ?: return false
+        return reservation.use { removeIdle(ticketId, staffId) }
+    }
+
+    private suspend fun removeIdle(ticketId: Long, staffId: Long): Boolean =
         AuditedTransactions(database).write(Actor.Staff(staffId), Reason("Reviewed transcript erasure")) { scope ->
             val row = TicketTable.selectAll().where { TicketTable.id eq ticketId }.forUpdate().singleOrNull()
             if (row == null || row[TicketTable.status] != TicketStatus.CLOSED.name ||

@@ -33,6 +33,7 @@ class TicketModule(
     stats: StatsStore,
     texts: AnalysisModule,
     operations: MemberOperations,
+    transcripts: TranscriptStore,
     clock: Clock = Clock.systemUTC(),
 ) : Service {
     override val name: String = "tickets"
@@ -44,7 +45,6 @@ class TicketModule(
 
     private val discord = JdaTicketDiscord(config.channelId, guild)
     private val store = TicketStore(database, SupportPriority(LicenseStore(database)), config.maxOpen, clock)
-    private val transcripts = TranscriptStore(database)
     private val replies = TicketAnalysis(store, discord, texts.validator::validate)
     private val analysis = AnalysisRunner(
         fetch = texts.fetcher::fetch,
@@ -57,7 +57,7 @@ class TicketModule(
         TranscriptWriter(transcripts, discord), config.supportRoleId, operations, VersionLookup(stats), analysis,
     )
 
-    val interactions = TicketInteractions(service, guildId, config.channelId, config.supportRoleId, analysis = analysis)
+    val interactions = TicketInteractions(service, guildId, config.channelId, config.supportRoleId, operations, analysis = analysis)
     val command = TicketCommand(service, store, transcripts, clock)
     val jobs: List<ScheduledJob> = listOfNotNull(
         TicketLifecycleJob(store, service, config.inactivityWarnHours, config.inactivityCloseHours),

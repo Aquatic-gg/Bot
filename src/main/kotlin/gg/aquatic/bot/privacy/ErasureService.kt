@@ -10,6 +10,11 @@ import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.ticket.TranscriptErasure
+import gg.aquatic.bot.ticket.TranscriptStore
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
@@ -30,6 +35,7 @@ class ErasureService(
 ) {
     private val audited = AuditedTransactions(database)
     internal val operations = MemberOperations()
+    internal val transcripts = TranscriptStore(database)
 
     suspend fun request(userId: Long): Long = database.transaction {
         require(userId > 0)
@@ -62,6 +68,12 @@ class ErasureService(
     suspend fun confirm(requestId: Long, staffId: Long, reviewed: Boolean): ErasureResult {
         require(staffId > 0)
         if (!reviewed) return ErasureResult.REVIEW_REQUIRED
+        currentCoroutineContext().ensureActive()
+        // A cancelled dispatcher return after a successful JDBC commit must still enqueue reconciliation.
+        return withContext(NonCancellable) { confirmAccepted(requestId, staffId) }
+    }
+
+    private suspend fun confirmAccepted(requestId: Long, staffId: Long): ErasureResult {
         // The request lock serializes repeat confirmations. Keep the reservation through commit,
         // even when the caller is cancelled during JDBC or the transaction is retried.
         var reservation: AutoCloseable? = null
@@ -91,7 +103,7 @@ class ErasureService(
             val at = now()
             if (row[ErasureRequestTable.expiresAt] <= at) return@write unchanged(ErasureResult.INVALID)
             val data = ErasureData(scope.tx, userId)
-            if (data.hasOpenCases(at)) return@write unchanged(ErasureResult.BLOCKED)
+            if (data.hasOpenCases(at) || transcripts.sendingFor(scope.tx, userId)) return@write unchanged(ErasureResult.BLOCKED)
 
             val subject = scope.subject(userId)
             scope.record(AuditAction("privacy.erase"), AuditTarget(AuditTargetKind.USER, subject), affected = userId)

@@ -197,6 +197,21 @@ class VerifyFlowIT {
     private suspend fun erase(user: Long) = privacy.confirm(privacy.request(user), STAFF, reviewed = true)
 
     @Test
+    fun `erased payment refusals do not promise a staff report or disclose the erasure`() = runBlocking {
+        val end = fixture.clock.instant().plusSeconds(60)
+        val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
+        val purchase = MarketplacePurchase(payment, "7", product, end, PurchaseState.Active(end))
+        linker.link(12L, purchase)
+        fixture.clock.advance(Duration.ofMinutes(2))
+        assertEquals(ErasureResult.ERASED, erase(12L))
+        builtByBit.answer = ProviderResult.Ok(listOf(bought(7)))
+        val expected = "That purchase cannot be claimed again. Please contact staff if you need help."
+        assertEquals(expected, service.claim(13L, Marketplace.BUILTBYBIT, claim))
+        assertEquals(expected, manual(14L, "7"))
+        assertTrue(channel.flags.isEmpty())
+    }
+
+    @Test
     fun `erasure cannot overtake the lookup of a new purchase`() = runBlocking {
         val lookup = OperationBarrier()
         builtByBit.lookupBarrier = lookup
@@ -343,6 +358,7 @@ class VerifyFlowIT {
         val reply = claim(other, Marketplace.BUILTBYBIT)
 
         assertEquals(VerifyText.CLAIMED, reply)
+        assertEquals("That purchase cannot be claimed again. Please contact staff if you need help.", reply)
         assertEquals(emptyList(), channel.flags)
     }
 

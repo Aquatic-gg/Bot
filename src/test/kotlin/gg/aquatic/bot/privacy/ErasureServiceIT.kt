@@ -7,9 +7,14 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.license.LicenseChange
 import gg.aquatic.bot.subuser.SubuserStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
@@ -34,6 +39,42 @@ class ErasureServiceIT {
     private val audit = AuditLog(database)
     private val member = 913L
     private val staff = 712L
+
+    @Test
+    fun `a pre-cancelled confirmation never consumes the request`() = runBlocking {
+        val request = service.request(member)
+        launch {
+            cancel()
+            service.confirm(request, staff, reviewed = true)
+        }.join()
+        assertEquals(member, service.subjectOf(request))
+        assertEquals(emptyList(), fixture.reconciled)
+    }
+
+    @Test
+    fun `cancellation while waiting for the request row does not lose a committed role update`() = runBlocking {
+        val request = service.request(member)
+        val work = fixture.openObserver().use { observer ->
+            observer.autoCommit = false
+            observer.prepareStatement("SELECT id FROM erasure_requests WHERE id = ? FOR UPDATE").use { statement ->
+                statement.setLong(1, request)
+                statement.executeQuery().use { rows -> check(rows.next()) }
+            }
+            val confirming = launch(Dispatchers.IO) { service.confirm(request, staff, reviewed = true) }
+            val blocked = "SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+            observer.prepareStatement(blocked).use { statement ->
+                withTimeout(15_000) {
+                    while (!statement.executeQuery().use { it.next() }) delay(10)
+                }
+            }
+            confirming.cancel()
+            observer.rollback()
+            confirming
+        }
+        work.join()
+        assertNull(service.subjectOf(request))
+        assertEquals(listOf(member), fixture.reconciled)
+    }
 
     @Test
     fun `checking dependencies leaves the schema types non-nullable`() = runBlocking {
