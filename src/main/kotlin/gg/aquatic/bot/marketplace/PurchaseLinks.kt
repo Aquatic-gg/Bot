@@ -47,7 +47,7 @@ class PurchaseLinks(private val database: Database) {
             it[lastExpiresAt] = expiresAt?.utc()
         }.insertedCount > 0
         val row = checkNotNull(MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()) {
-            "License $licenseId already holds a purchase, so ${payment.marketplace} payment ${payment.reference} was not stored"
+            "License $licenseId already holds a purchase, so the ${payment.marketplace} payment was not stored"
         }
         if (stored) PurchaseInsert.Inserted(row.toRecord()) else PurchaseInsert.AlreadyClaimed(row[MarketplacePurchaseTable.licenseId])
     }

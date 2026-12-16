@@ -1,0 +1,131 @@
+package gg.aquatic.bot.privacy
+
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.expiry.ExpiryFixture
+import gg.aquatic.bot.license.LicenseChange
+import gg.aquatic.bot.subuser.SubuserStatus
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.junit.jupiter.api.Tag
+import java.time.Duration
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+
+@Tag("integration")
+class ErasureServiceIT {
+    private val fixture = ExpiryFixture()
+    private val database = fixture.database
+    private val clock = fixture.clock
+    private val service = ErasureService(database, clock)
+    private val audit = AuditLog(database)
+    private val member = 913L
+    private val staff = 712L
+
+    @Test
+    fun `a repeat request does not extend consent or allow an old confirmation on the replacement`() = runBlocking {
+        val first = service.request(member)
+        clock.advance(Duration.ofHours(23))
+        assertEquals(first, service.request(member))
+        assertEquals(member, service.subjectOf(first))
+        clock.advance(Duration.ofHours(1))
+        assertNull(service.subjectOf(first))
+        val next = service.request(member)
+        assertNotEquals(first, next)
+        assertEquals(ErasureResult.INVALID, service.confirm(first, staff, reviewed = true))
+        assertEquals(member, service.subjectOf(next))
+    }
+
+    @Test
+    fun `expired request identities are purged even without a new request`() = runBlocking {
+        service.request(member)
+        clock.advance(Duration.ofDays(1))
+        val fresh = service.request(99L)
+        service.purgeExpired()
+        assertEquals(listOf(fresh), database.transaction { ErasureRequestTable.selectAll().map { it[ErasureRequestTable.id] } })
+    }
+
+    @Test
+    fun `a different reviewer and the explicit acknowledgement are required`() = runBlocking {
+        val id = service.request(member)
+        assertEquals(ErasureResult.SELF, service.confirm(id, member, reviewed = true))
+        assertEquals(ErasureResult.REVIEW_REQUIRED, service.confirm(id, staff, reviewed = false))
+        assertEquals(member, service.subjectOf(id))
+    }
+
+    @Test
+    fun `only one staff confirmation consumes the request`() = runBlocking {
+        val id = service.request(member)
+        val results = awaitAll(
+            async { service.confirm(id, staff, reviewed = true) },
+            async { service.confirm(id, 843L, reviewed = true) },
+        )
+        assertEquals(setOf(ErasureResult.ERASED, ErasureResult.INVALID), results.toSet())
+        assertNull(service.subjectOf(id))
+    }
+
+    @Test
+    fun `grace protects the license then erasure hides it from staff and prevents renewal`() = runBlocking {
+        val request = service.request(member)
+        val license = fixture.license(fixture.product(grace = 2), member, clock.instant())
+        val target = AuditTarget(AuditTargetKind.LICENSE, license.id)
+        val before = audit.history(target).single()
+        assertEquals(ErasureResult.BLOCKED, service.confirm(request, staff, reviewed = true))
+        assertEquals(listOf(license), fixture.licenses.licensesOf(member))
+        clock.advance(Duration.ofHours(2))
+        assertEquals(ErasureResult.ERASED, service.confirm(request, staff, reviewed = true))
+        assertEquals(emptyList(), fixture.licenses.licensesOf(member))
+        assertEquals(emptyList(), database.transaction { fixture.licenses.read(this, listOf(license.id)) })
+        assertEquals(LicenseChange.Missing, fixture.renew(license.id, clock.instant().plusSeconds(600)))
+        fixture.sweep().run()
+        assertEquals(emptyMap(), fixture.notices(license.id))
+        assertEquals(before, audit.history(target).single())
+        assertEquals(emptyList(), audit.historyOfUser(member))
+        val erased = audit.history(AuditTarget(AuditTargetKind.USER, checkNotNull(before.affectedSubject))).single()
+        assertEquals("privacy.erase", erased.action.value)
+        assertEquals(Actor.Staff(staff), erased.actor)
+    }
+
+    @Test
+    fun `live shares and invitations defer erasure but stale invitations do not`() = runBlocking {
+        val license = fixture.license(fixture.product(), 72L, null)
+        fixture.subuser(license.id, member)
+        fixture.subuser(license.id, 923L, SubuserStatus.PENDING)
+        assertEquals(ErasureResult.BLOCKED, service.confirm(service.request(member), staff, reviewed = true))
+        assertEquals(ErasureResult.BLOCKED, service.confirm(service.request(923L), staff, reviewed = true))
+        clock.advance(Duration.ofDays(7))
+        assertEquals(ErasureResult.ERASED, service.confirm(service.request(923L), staff, reviewed = true))
+        assertEquals(mapOf(member to "ACTIVE"), fixture.grantStatuses(license.id))
+    }
+
+    @Test
+    fun `a failed unlink rolls back the archived license and keeps the request actionable`() = runBlocking {
+        val license = fixture.license(fixture.product(), member, clock.instant().minusSeconds(1))
+        val id = service.request(member)
+        database.transaction { exec("ALTER TABLE subjects ADD CONSTRAINT force_rollback CHECK (discord_user_id IS NOT NULL)") }
+        val failure = assertFailsWith<ExposedSQLException> { service.confirm(id, staff, reviewed = true) }
+        assertEquals("23514", failure.sqlState)
+        assertEquals(listOf(license), fixture.licenses.licensesOf(member))
+        assertEquals(member, service.subjectOf(id))
+        assertEquals(0, audit.historyOfUser(member).count { it.action.value == "privacy.erase" })
+    }
+
+    @Test
+    fun `erasing a staff identity keeps the audit entry without a visible actor`() = runBlocking {
+        val license = fixture.license(fixture.product(), member, null)
+        val target = AuditTarget(AuditTargetKind.LICENSE, license.id)
+        val original = audit.history(target).single()
+        val actor = (original.actor as Actor.Staff).discordUserId
+        assertEquals(ErasureResult.ERASED, service.confirm(service.request(actor), staff, reviewed = true))
+        assertEquals(original.copy(actor = null), audit.history(target).single())
+        assertEquals(listOf(license), fixture.licenses.licensesOf(member))
+    }
+}

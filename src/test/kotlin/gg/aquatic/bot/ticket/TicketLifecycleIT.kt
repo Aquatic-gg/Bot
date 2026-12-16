@@ -13,6 +13,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.Tag
@@ -260,14 +261,23 @@ class TicketLifecycleIT {
         assertNull(runBlocking { store.find(pending.id) })
     }
 
+    private fun legacyTranscript(ticket: Ticket, text: String) {
+        TicketTranscriptTable.insert {
+            it[ticketId] = ticket.id
+            it[subjectId] = ticket.openerSubject
+            it[body] = text
+            it[truncated] = false
+        }
+    }
+
     @Test
     fun `retention deletes transcripts older than the horizon and keeps the newer ones`() {
         val old = open()
         val recent = open(user = 701L)
         runBlocking {
-            transcripts.save(old, "old", false)
-            transcripts.save(recent, "recent", false)
             fixtures.database.transaction {
+                legacyTranscript(old, "old")
+                legacyTranscript(recent, "recent")
                 TicketTranscriptTable.update({ TicketTranscriptTable.ticketId eq old.id }) {
                     it[createdAt] = clock.instant().minus(Duration.ofDays(31)).atOffset(ZoneOffset.UTC)
                 }

@@ -60,13 +60,13 @@ class TicketService(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Could not create the thread of ticket {}", ticket.id, failure)
+            logger.error("Could not create the thread of ticket {} ({})", ticket.id, failure.javaClass.simpleName)
             store.discard(ticket.id)
             return "The ticket could not be opened right now. Please try again in a moment."
         }
         val live = store.attachThread(ticket.id, created.threadId)
         if (live == null) {
-            logger.warn("Ticket {} was no longer pending when its thread {} was created", ticket.id, created.threadId)
+            logger.warn("Ticket {} was no longer pending when its thread was created", ticket.id)
             return "The ticket could not be opened right now. Please try again in a moment."
         }
         val opening = OpeningMessage(
@@ -86,7 +86,7 @@ class TicketService(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Could not post the opening message of ticket {} in thread {}", live.id, created.threadId, failure)
+            logger.error("Could not post the opening message of ticket {} ({})", live.id, failure.javaClass.simpleName)
             abandon(live, created.threadId)
             return "The ticket could not be opened right now. Please try again in a moment."
         }
@@ -187,7 +187,7 @@ class TicketService(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.warn("Could not archive thread {} of the abandoned ticket {}", threadId, ticket.id, failure)
+            logger.warn("Could not archive the thread of abandoned ticket {} ({})", ticket.id, failure.javaClass.simpleName)
         }
     }
 
@@ -199,7 +199,7 @@ class TicketService(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.warn("Could not post the version hint of ticket {}", ticket.id, failure)
+            logger.warn("Could not post the version hint of ticket {} ({})", ticket.id, failure.javaClass.simpleName)
         }
     }
 
@@ -209,7 +209,7 @@ class TicketService(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("The transcript of closed ticket {} is not finished yet and stays owed", ticket.id, failure)
+            logger.error("The transcript of closed ticket {} is still owed ({})", ticket.id, failure.javaClass.simpleName)
         }
     }
 
@@ -219,7 +219,7 @@ class TicketService(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.warn("Could not post in thread {} of ticket {}", threadId, ticket.id, failure)
+            logger.warn("Could not post to ticket {} ({})", ticket.id, failure.javaClass.simpleName)
         }
     }
 

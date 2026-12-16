@@ -1,6 +1,8 @@
 package gg.aquatic.bot.verify.review
 
+import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditBurstLimit
+import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.config.VerifyConfig
@@ -12,17 +14,21 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.LinkResult
 import gg.aquatic.bot.marketplace.MarketplacePurchase
 import gg.aquatic.bot.marketplace.PurchaseLinker
 import gg.aquatic.bot.marketplace.PurchaseLinks
 import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.privacy.ErasureResult
+import gg.aquatic.bot.privacy.ErasureService
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.ChargebackHook
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.VerificationGuard
+import gg.aquatic.bot.testkit.RecordingAuditTrail
 import gg.aquatic.bot.verify.ClaimFlags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +156,83 @@ class ReviewServiceIT {
     }
 
     private fun licensesOf(user: Long) = runBlocking { fixture.licenses.licensesOf(user) }
+
+    @Test
+    fun `the signed staff lookup cannot resolve an erased holder through an old license id`() = runBlocking {
+        val privacy = ErasureService(fixture.database, fixture.clock)
+        val lookup = UserLookup(
+            fixture.database, fixture.licenses, fixture.grants, punishments, fixture.policies, RecordingAuditTrail(), fixture.clock,
+        )
+        val license = fixture.license(product, 12L, fixture.clock.instant())
+        val actor = Actor.Staff(staff)
+        assertEquals(12L, lookup.license(actor, emptySet(), license.id, "/licenses/{id}")?.holderId)
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(12L), staff, reviewed = true))
+        assertEquals(null, lookup.license(actor, emptySet(), license.id, "/licenses/{id}"))
+        assertEquals(emptyList(), lookup.profile(actor, emptySet(), 12L, "/users/{id}").licenses)
+    }
+
+    @Test
+    fun `immutable review and conflict snapshots contain no payment reference`() = runBlocking {
+        val audit = AuditLog(fixture.database)
+        assertIs<DecideResult.Approved>(approve(submitted(12L)))
+        assertEquals(SubmitResult.ClaimedByOther, submit(14L))
+        val rows = audit.historyOfUser(12L) + audit.historyOfUser(14L)
+        assertEquals(1, auditRows("verify.claim_conflict"))
+        assertEquals(emptyList(), rows.filter { it.after?.toJson()?.contains("42-7") == true })
+    }
+
+    @Test
+    fun `erasure leaves the chargeback block on both user and payment in effect`() = runBlocking {
+        val privacy = ErasureService(fixture.database, fixture.clock)
+        ChargebackHook(punishments).chargeback(payment, 9L)
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(9L), staff, reviewed = true))
+        assertEquals(SubmitResult.Blacklisted, submit(2L))
+        assertEquals(SubmitResult.Blacklisted, submit(9L, ref = null))
+    }
+
+    @Test
+    fun `a pending case blocks erasure but a denied proof is deleted`() = runBlocking {
+        val privacy = ErasureService(fixture.database, fixture.clock)
+        val id = submitted(12L)
+        val request = privacy.request(12L)
+        assertEquals(ErasureResult.BLOCKED, privacy.confirm(request, staff, reviewed = true))
+        assertEquals(ReviewStatus.PENDING, status(id))
+        assertEquals(DecideResult.Denied, deny(id))
+        assertEquals(ErasureResult.ERASED, privacy.confirm(request, staff, reviewed = true))
+        assertEquals(null, reviews.find(id))
+    }
+
+    @Test
+    fun `an erased manual approval can neither grant a marketplace license nor pay for another review`() = runBlocking {
+        val privacy = ErasureService(fixture.database, fixture.clock)
+        val id = submitted(12L)
+        val other = submitted(13L)
+        assertIs<DecideResult.Approved>(approve(id, duration = Duration.ofHours(1)))
+        fixture.clock.advance(Duration.ofHours(2))
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(12L), staff, reviewed = true))
+        assertEquals(null, reviews.find(id))
+        assertEquals(DecideResult.ClaimedByOther, approve(other))
+        assertEquals(SubmitResult.ClaimedByOther, submit(14L))
+        val purchase = MarketplacePurchase(payment, "7", product, null, PurchaseState.Active(null))
+        assertEquals(LinkResult.AlreadyClaimed, linker.link(14L, purchase))
+        assertEquals(emptyList(), licensesOf(14L))
+        assertEquals(0, channel.flags.size)
+    }
+
+    @Test
+    fun `deleting the purchaser drops buyer information without releasing the payment`() = runBlocking {
+        val privacy = ErasureService(fixture.database, fixture.clock)
+        val end = fixture.clock.instant().plusSeconds(60)
+        val purchase = MarketplacePurchase(payment, "7", product, end, PurchaseState.Active(end))
+        assertIs<LinkResult.Linked>(linker.link(12L, purchase))
+        fixture.clock.advance(Duration.ofMinutes(2))
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(12L), staff, reviewed = true))
+        assertEquals(null, links.find(payment))
+        assertEquals(SubmitResult.ClaimedByOther, submit(14L))
+        val renewed = MarketplacePurchase(payment, "7", product, null, PurchaseState.Active(null))
+        assertEquals(LinkResult.AlreadyClaimed, linker.link(12L, renewed))
+        assertEquals(emptyList(), licensesOf(12L))
+    }
 
     private fun maintenance() = ReviewMaintenanceJob(
         VerifyConfig(42, reminderDays = 2, expiryDays = 7), fixture.audited, reviews, CheckedReviewChannel(channel),

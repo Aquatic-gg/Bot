@@ -52,6 +52,10 @@ import gg.aquatic.bot.pings.PingButton
 import gg.aquatic.bot.pings.PingRoles
 import gg.aquatic.bot.pings.PingSelect
 import gg.aquatic.bot.pings.ReleasesCommand
+import gg.aquatic.bot.privacy.ErasureRetentionJob
+import gg.aquatic.bot.privacy.ErasureService
+import gg.aquatic.bot.privacy.ForgetConfirmCommand
+import gg.aquatic.bot.privacy.ForgetMeCommand
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductCommand
@@ -97,6 +101,7 @@ import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketGate
 import gg.aquatic.bot.ticket.TicketModals
 import gg.aquatic.bot.ticket.TicketModule
+import gg.aquatic.bot.ticket.TranscriptStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -127,6 +132,7 @@ class BotApplication(private val config: BotConfig) {
         }
 
     private val clock: Clock = Clock.systemUTC()
+    private val erasure = ErasureService(database, clock)
 
     private val productCatalog = ProductCatalog(database)
     private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
@@ -347,6 +353,8 @@ class BotApplication(private val config: BotConfig) {
     private val pingRoles = PingRoles({ productCatalog.adminList() }, JdaGuildRoleGateway { discord.guild() }, RoleChangeLimiter())
 
     private val commands: CommandRegistry = CommandRegistry().apply {
+        register(ForgetMeCommand(config.guildId, erasure::request))
+        register(ForgetConfirmCommand(config.guildId, erasure::subjectOf, erasure::confirm, TranscriptStore(database)::removeReviewed))
         register(ReleasesCommand(pingRoles))
         buttons.register(PingButton(pingRoles))
         selects.register(PingSelect(pingRoles))
@@ -381,6 +389,7 @@ class BotApplication(private val config: BotConfig) {
     )
 
     private val jobs: List<ScheduledJob> = listOfNotNull(
+        ErasureRetentionJob(erasure),
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
         ExpiryJob(

@@ -31,7 +31,7 @@ class PunishmentCascade(
         val ofHolder = (LicenseTable.holderDiscordId eq userId) and (SubuserGrantTable.status eq SubuserStatus.ACTIVE.name)
         val condition = if (productId == null) ofHolder else ofHolder and (LicenseTable.productId eq productId)
         (SubuserGrantTable innerJoin LicenseTable).selectAll().where { condition }
-            .map { it[SubuserGrantTable.subuserDiscordId] }
+            .map { checkNotNull(it[SubuserGrantTable.subuserDiscordId]) }
             .distinct()
     }
 

@@ -15,6 +15,7 @@ import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.marketplace.PurchaseLinks
+import gg.aquatic.bot.privacy.ErasedPaymentTable
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.Blacklist
 import gg.aquatic.bot.punishment.PaymentRef
@@ -76,7 +77,12 @@ class ReviewService(
 
         var holder: Long? = null
         val stored = audited.write(ACTOR, SUBMIT_REASON) { scope ->
+            payment?.let { links.lockPayment(scope, it) }
             val owner = payment?.let { links.claimantIn(scope, it) ?: store.approvedClaimant(scope, it) }
+            if (payment != null && ErasedPaymentTable.contains(scope.tx, payment)) {
+                scope.noChange()
+                return@write SubmitResult.ClaimedByOther
+            }
             if (owner != null) {
                 holder = owner
                 scope.noChange()
@@ -100,7 +106,6 @@ class ReviewService(
                         "review" to id.toString(),
                         "marketplace" to marketplace.name,
                         "product" to productId.toString(),
-                        "payment" to payment?.reference,
                         "proof_type" to proof.type,
                         "proof_size" to proof.size.toString(),
                     ),
@@ -110,8 +115,7 @@ class ReviewService(
             SubmitResult.Submitted(id)
         }
         if (stored == SubmitResult.ClaimedByOther) {
-            val owner = checkNotNull(holder) { "A claim conflict without a holder" }
-            flags.conflict(checkNotNull(payment), userId, owner, productId)
+            holder?.let { flags.conflict(checkNotNull(payment), userId, it, productId) }
         }
         if (stored !is SubmitResult.Submitted) return stored
         return deliver(ReviewCard(stored.reviewId, userId, marketplace, name, payment?.reference, note, proof), stored)
@@ -195,7 +199,9 @@ class ReviewService(
             }
             payment?.let { links.lockPayment(scope, it) }
             val owner = payment?.let { links.claimantIn(scope, it) ?: store.approvedClaimant(scope, it) }
-            if (owner != null && owner != review.userId) {
+            if ((owner != null && owner != review.userId) ||
+                (payment != null && ErasedPaymentTable.contains(scope.tx, payment))
+            ) {
                 scope.noChange()
                 return@write DecideResult.ClaimedByOther
             }
@@ -253,7 +259,6 @@ class ReviewService(
                     "review" to review.id.toString(),
                     "marketplace" to review.marketplace.name,
                     "product" to review.productId.toString(),
-                    "payment" to review.paymentRef,
                     "license" to licenseId?.toString(),
                 ),
             ),

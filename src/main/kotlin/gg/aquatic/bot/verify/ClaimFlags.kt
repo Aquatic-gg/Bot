@@ -8,6 +8,7 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.privacy.ErasedPaymentTable
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.verify.review.ClaimFlag
 import gg.aquatic.bot.verify.review.ReviewChannel
@@ -39,37 +40,44 @@ class ClaimFlags(
     /** [holderId] already holds [payment]; [claimantId] asked for it. */
     suspend fun conflict(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?) {
         if (!firstSighting(payment, claimantId)) return
-        if (burst.admit()) audit(payment, claimantId, holderId, productId)
+        if (burst.admit() && !audit(payment, claimantId, holderId, productId)) return
         try {
             channel.postFlag(ClaimFlag(payment.marketplace, payment.reference, claimantId, holderId))
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Could not post the claim conflict of {} payment {}", payment.marketplace, payment.reference, failure)
+            logger.error("Could not post a {} claim conflict ({})", payment.marketplace, failure.javaClass.simpleName)
         }
     }
 
-    private suspend fun audit(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?) {
+    private suspend fun audit(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?): Boolean {
         try {
-            audited.write(ACTOR, REASON) { scope ->
+            return audited.write(ACTOR, REASON) { scope ->
+                // The conflicting holder could have been erased since the claim transaction finished.
+                scope.tx.exec("LOCK TABLE erased_payments IN ROW SHARE MODE")
+                if (ErasedPaymentTable.contains(scope.tx, payment)) {
+                    scope.noChange()
+                    return@write false
+                }
                 scope.record(
                     ACTION,
                     AuditTarget(AuditTargetKind.USER, scope.subject(claimantId)),
                     after = Snapshot(
                         mapOf(
                             "marketplace" to payment.marketplace.name,
-                            "payment" to payment.reference,
                             "product" to productId?.toString(),
                             "holder" to scope.pseudonym(holderId),
                         ),
                     ),
                     affected = claimantId,
                 )
+                true
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Could not audit the claim conflict of {} payment {}", payment.marketplace, payment.reference, failure)
+            logger.error("Could not audit a {} claim conflict ({})", payment.marketplace, failure.javaClass.simpleName)
+            return true
         }
     }
 
@@ -79,7 +87,7 @@ class ClaimFlags(
         if (reported.size >= MAX_REMEMBERED) {
             if (Duration.between(lastDropLogged, now) >= DROP_LOG_EVERY) {
                 lastDropLogged = now
-                logger.warn("Claim conflicts are not reported while {} of the last day are remembered; the latest was on {} payment {}", MAX_REMEMBERED, payment.marketplace, payment.reference)
+                logger.warn("Claim conflicts are not reported while {} of the last day are remembered", MAX_REMEMBERED)
             }
             return false
         }

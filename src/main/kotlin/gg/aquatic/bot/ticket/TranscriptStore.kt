@@ -1,11 +1,21 @@
 package gg.aquatic.bot.ticket
 
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditAction
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.audit.Snapshot
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.privacy.ErasureCutoffTable
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
-import org.jetbrains.exposed.v1.jdbc.insertIgnore
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Instant
@@ -14,20 +24,64 @@ import java.time.ZoneOffset
 /** Stored transcripts, keyed by the opener's subject, and the state a closed ticket is in towards delivering one. */
 class TranscriptStore(private val database: Database) {
     /** Keeps the first text stored for the ticket, so a retried finish reuses what the thread looked like at close. */
-    suspend fun save(ticket: Ticket, text: String, truncated: Boolean) {
-        database.transaction {
-            TicketTranscriptTable.insertIgnore {
-                it[ticketId] = ticket.id
-                it[subjectId] = ticket.openerSubject
-                it[body] = text
-                it[TicketTranscriptTable.truncated] = truncated
-            }
+    internal suspend fun save(ticket: Ticket, history: ThreadHistory): String? = database.transaction {
+        val row = TicketTable.selectAll().where { TicketTable.id eq ticket.id }.forUpdate().singleOrNull()
+        if (row?.get(TicketTable.transcriptState) != TranscriptState.PENDING.name) return@transaction null
+        read(ticket.id)?.let { return@transaction it }
+
+        // A ticket opened before another participant's erasure can still contain their old messages on Discord.
+        val erased = ErasureCutoffTable.erasedThrough(this, history.lines.mapNotNull { it.authorId }.toSet())
+        val lines = history.lines.filterNot { line ->
+            val cutoff = line.authorId?.let(erased::get)
+            cutoff != null && line.at <= cutoff
         }
+        val parts = mutableListOf<Pair<String?, String>>()
+        val rendered = TranscriptRender.render(history.copy(lines = lines)) { author, text ->
+            parts.add(author?.let(ErasureCutoffTable::authorKey) to text)
+        }
+        TicketTranscriptTable.insert {
+            it[ticketId] = ticket.id
+            it[subjectId] = ticket.openerSubject
+            it[body] = ""
+            it[truncated] = rendered.truncated
+        }
+        TranscriptPartTable.batchInsert(parts.withIndex(), shouldReturnGeneratedValues = false) { (index, part) ->
+            this[TranscriptPartTable.ticketId] = ticket.id
+            this[TranscriptPartTable.position] = index
+            this[TranscriptPartTable.authorKey] = part.first
+            this[TranscriptPartTable.content] = part.second
+        }
+        rendered.text
     }
 
-    suspend fun body(ticketId: Long): String? = database.transaction {
-        TicketTranscriptTable.selectAll().where { TicketTranscriptTable.ticketId eq ticketId }.singleOrNull()?.get(TicketTranscriptTable.body)
+    suspend fun body(ticketId: Long): String? = database.transaction { read(ticketId) }
+
+    private fun JdbcTransaction.read(ticketId: Long): String? {
+        val legacy = TicketTranscriptTable.selectAll().where { TicketTranscriptTable.ticketId eq ticketId }
+            .singleOrNull()?.get(TicketTranscriptTable.body) ?: return null
+        if (legacy.isNotEmpty()) return legacy
+        return TranscriptPartTable.selectAll().where { TranscriptPartTable.ticketId eq ticketId }
+            .orderBy(TranscriptPartTable.position).joinToString("") { it[TranscriptPartTable.content] }
     }
+
+    /** A staff-reviewed removal for legacy transcripts and other messages without reliable attribution. */
+    suspend fun removeReviewed(ticketId: Long, staffId: Long): Boolean =
+        AuditedTransactions(database).write(Actor.Staff(staffId), Reason("Reviewed transcript erasure")) { scope ->
+            val row = TicketTable.selectAll().where { TicketTable.id eq ticketId }.forUpdate().singleOrNull()
+            if (row == null || row[TicketTable.status] != TicketStatus.CLOSED.name ||
+                row[TicketTable.transcriptState] == TranscriptState.PENDING.name ||
+                TicketTranscriptTable.deleteWhere { TicketTranscriptTable.ticketId eq ticketId } == 0
+            ) {
+                scope.noChange()
+                return@write false
+            }
+            scope.record(
+                AuditAction("ticket.erase_transcript"),
+                AuditTarget(AuditTargetKind.USER, row[TicketTable.openerSubject]),
+                before = Snapshot(mapOf("ticket" to ticketId.toString())),
+            )
+            true
+        }
 
     suspend fun state(ticketId: Long): TranscriptState? = database.transaction {
         TicketTable.selectAll().where { TicketTable.id eq ticketId }.singleOrNull()?.get(TicketTable.transcriptState)?.let(TranscriptState::valueOf)

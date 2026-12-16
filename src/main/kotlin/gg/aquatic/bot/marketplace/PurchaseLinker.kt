@@ -10,6 +10,7 @@ import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.license.SyncResult
+import gg.aquatic.bot.privacy.ErasedPaymentTable
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict
 import java.time.Clock
@@ -50,7 +51,7 @@ class PurchaseLinker(
                 return@write renewed(scope, existing, license, expiresAt)
             }
             val other = otherClaims.claimantOf(scope, purchase.payment)
-            if (other != null && other != holderDiscordId) {
+            if ((other != null && other != holderDiscordId) || ErasedPaymentTable.contains(scope.tx, purchase.payment)) {
                 scope.noChange()
                 return@write LinkResult.AlreadyClaimed
             }

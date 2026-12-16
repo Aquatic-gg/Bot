@@ -39,7 +39,7 @@ class TicketLifecycleJob(
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Exception) {
-                logger.error("Could not {} ticket {}", what, ticket.id, failure)
+                logger.error("Could not {} ticket {} ({})", what, ticket.id, failure.javaClass.simpleName)
             }
         }
     }

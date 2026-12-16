@@ -44,7 +44,7 @@ class TicketCommand(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("The ticket command {} failed", event.subcommandName, failure)
+            logger.error("The ticket command {} failed ({})", event.subcommandName, failure.javaClass.simpleName)
             Answer("Something went wrong. Please try again.")
         }
         val message = event.hook.sendMessage(action.text).setAllowedMentions(emptyList())

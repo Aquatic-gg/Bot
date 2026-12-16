@@ -32,12 +32,12 @@ class SubuserGrantStore(private val clock: Clock = Clock.systemUTC()) : SubuserG
     override fun all(): List<SubuserGrant> =
         SubuserGrantTable.selectAll()
             .where { SubuserGrantTable.status eq SubuserStatus.ACTIVE.name }
-            .map { SubuserGrant(it[SubuserGrantTable.licenseId], it[SubuserGrantTable.subuserDiscordId]) }
+            .map { SubuserGrant(it[SubuserGrantTable.licenseId], checkNotNull(it[SubuserGrantTable.subuserDiscordId])) }
 
     override fun of(userId: Long): List<SubuserGrant> =
         SubuserGrantTable.selectAll()
             .where { (SubuserGrantTable.status eq SubuserStatus.ACTIVE.name) and (SubuserGrantTable.subuserDiscordId eq userId) }
-            .map { SubuserGrant(it[SubuserGrantTable.licenseId], it[SubuserGrantTable.subuserDiscordId]) }
+            .map { SubuserGrant(it[SubuserGrantTable.licenseId], userId) }
 
     /**
      * Ends every open grant of [licenseId], pending invitations included, one `subuser.end` entry each, and returns
@@ -48,7 +48,7 @@ class SubuserGrantStore(private val clock: Clock = Clock.systemUTC()) : SubuserG
         val open = SubuserGrantTable.selectAll()
             .where { (SubuserGrantTable.licenseId eq licenseId) and (SubuserGrantTable.status neq SubuserStatus.ENDED.name) }
             .forUpdate()
-            .map { Triple(it[SubuserGrantTable.id], it[SubuserGrantTable.subuserDiscordId], it[SubuserGrantTable.status]) }
+            .map { Triple(it[SubuserGrantTable.id], checkNotNull(it[SubuserGrantTable.subuserDiscordId]), it[SubuserGrantTable.status]) }
         val endedAt = clock.instant().atOffset(ZoneOffset.UTC)
         open.forEach { (id, subuser, status) ->
             SubuserGrantTable.update({ SubuserGrantTable.id eq id }) {
@@ -92,12 +92,14 @@ class SubuserGrantStore(private val clock: Clock = Clock.systemUTC()) : SubuserG
     }
 
     fun find(tx: JdbcTransaction, id: Long): StoredGrant? = tx.run {
-        SubuserGrantTable.selectAll().where { SubuserGrantTable.id eq id }.singleOrNull()?.toGrant()
+        SubuserGrantTable.selectAll().where { (SubuserGrantTable.id eq id) and SubuserGrantTable.subuserDiscordId.isNotNull() }
+            .singleOrNull()?.toGrant()
     }
 
     /** Reads [id] and takes its row lock; take the license row lock first, as [endAll] callers do. */
     fun lock(scope: AuditScope, id: Long): StoredGrant? = scope.tx.run {
-        SubuserGrantTable.selectAll().where { SubuserGrantTable.id eq id }.forUpdate().singleOrNull()?.toGrant()
+        SubuserGrantTable.selectAll().where { (SubuserGrantTable.id eq id) and SubuserGrantTable.subuserDiscordId.isNotNull() }
+            .forUpdate().singleOrNull()?.toGrant()
     }
 
     /** The grant of [subuserId] on any of [licenseIds] that has not ended, an invitation included. */
@@ -198,7 +200,7 @@ class SubuserGrantStore(private val clock: Clock = Clock.systemUTC()) : SubuserG
     private fun ResultRow.toGrant() = StoredGrant(
         id = this[SubuserGrantTable.id],
         licenseId = this[SubuserGrantTable.licenseId],
-        subuserId = this[SubuserGrantTable.subuserDiscordId],
+        subuserId = checkNotNull(this[SubuserGrantTable.subuserDiscordId]),
         status = SubuserStatus.valueOf(this[SubuserGrantTable.status]),
         invitedAt = this[SubuserGrantTable.invitedAt].toInstant(),
         acceptedAt = this[SubuserGrantTable.acceptedAt]?.toInstant(),

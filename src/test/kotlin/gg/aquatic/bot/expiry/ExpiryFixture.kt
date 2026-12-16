@@ -118,7 +118,7 @@ internal class ExpiryFixture {
     fun grantStatuses(licenseId: Long): Map<Long, String> = runBlocking {
         database.transaction {
             SubuserGrantTable.selectAll().where { SubuserGrantTable.licenseId eq licenseId }
-                .associate { it[SubuserGrantTable.subuserDiscordId] to it[SubuserGrantTable.status] }
+                .associate { checkNotNull(it[SubuserGrantTable.subuserDiscordId]) to it[SubuserGrantTable.status] }
         }
     }
 

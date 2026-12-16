@@ -94,7 +94,7 @@ class TicketInteractions(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Rating ticket {} failed", action.ticketId, failure)
+            logger.error("Rating ticket {} failed ({})", action.ticketId, failure.javaClass.simpleName)
             event.hook.sendMessage(FAILED).setEphemeral(true).await()
             return
         }
@@ -108,7 +108,7 @@ class TicketInteractions(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("A ticket interaction failed", failure)
+            logger.error("A ticket interaction failed ({})", failure.javaClass.simpleName)
             FAILED
         }
         event.hook.editOriginal(text).setAllowedMentions(emptyList()).await()

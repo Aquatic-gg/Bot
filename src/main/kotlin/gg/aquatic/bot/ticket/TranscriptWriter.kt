@@ -28,7 +28,7 @@ class TranscriptWriter(
 
     private suspend fun deliver(ticket: Ticket) {
         val thread = ticket.threadId
-        val text = transcripts.body(ticket.id) ?: store(ticket, thread)
+        val text = transcripts.body(ticket.id) ?: store(ticket, thread) ?: return
         if (thread != null) archive(ticket, thread)
         val opener = ticket.openerDiscordId
         if (opener == null) {
@@ -46,11 +46,9 @@ class TranscriptWriter(
         transcripts.settle(ticket.id, state)
     }
 
-    private suspend fun store(ticket: Ticket, thread: Long?): String {
+    private suspend fun store(ticket: Ticket, thread: Long?): String? {
         val history = if (thread != null && discord.exists(thread)) discord.history(thread) else ThreadHistory(emptyList(), truncated = false)
-        val rendered = TranscriptRender.render(history)
-        transcripts.save(ticket, rendered.text, rendered.truncated)
-        return rendered.text
+        return transcripts.save(ticket, history)
     }
 
     private suspend fun archive(ticket: Ticket, thread: Long) {
@@ -59,7 +57,7 @@ class TranscriptWriter(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.warn("Could not lock and archive thread {} of ticket {}", thread, ticket.id, failure)
+            logger.warn("Could not lock and archive the thread of ticket {} ({})", ticket.id, failure.javaClass.simpleName)
         }
     }
 }
