@@ -8,6 +8,9 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.audit.Subjects
+import gg.aquatic.bot.privacy.ErasedPaymentTable
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.verify.review.ClaimFlag
 import gg.aquatic.bot.verify.review.ReviewChannel
@@ -28,6 +31,7 @@ class ClaimFlags(
     private val audited: AuditedTransactions,
     private val channel: ReviewChannel,
     private val clock: Clock,
+    private val operations: MemberOperations,
     private val burst: AuditBurstLimit = AuditBurstLimit(clock, BURST_PER_MINUTE, "claim conflicts", LoggerFactory.getLogger(ClaimFlags::class.java)),
 ) {
     private val logger = LoggerFactory.getLogger(ClaimFlags::class.java)
@@ -37,39 +41,56 @@ class ClaimFlags(
     private var lastDropLogged: Instant = Instant.MIN
 
     /** [holderId] already holds [payment]; [claimantId] asked for it. */
-    suspend fun conflict(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?) {
+    suspend fun conflict(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?, claimantSubject: Long) {
+        val operation = operations.enter(claimantId, holderId) ?: return
+        operation.use { report(payment, claimantId, holderId, productId, claimantSubject) }
+    }
+
+    private suspend fun report(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?, claimantSubject: Long) {
         if (!firstSighting(payment, claimantId)) return
-        if (burst.admit()) audit(payment, claimantId, holderId, productId)
+        if (!canReport(payment, claimantId, holderId, productId, claimantSubject)) return
         try {
             channel.postFlag(ClaimFlag(payment.marketplace, payment.reference, claimantId, holderId))
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Could not post the claim conflict of {} payment {}", payment.marketplace, payment.reference, failure)
+            logger.error("Could not post a {} claim conflict ({})", payment.marketplace, failure.javaClass.simpleName)
         }
     }
 
-    private suspend fun audit(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?) {
+    private suspend fun canReport(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?, claimantSubject: Long): Boolean {
+        val record = burst.admit()
         try {
-            audited.write(ACTOR, REASON) { scope ->
-                scope.record(
+            return audited.write(ACTOR, REASON) { scope ->
+                // Either party could have been erased since the claim transaction finished.
+                scope.tx.exec("LOCK TABLE erased_payments IN ROW SHARE MODE")
+                if (Subjects.existing(scope.tx, claimantId) != claimantSubject || ErasedPaymentTable.contains(scope.tx, payment)) {
+                    scope.noChange()
+                    return@write false
+                }
+                if (!record) {
+                    scope.noChange()
+                    return@write true
+                }
+                scope.recordResolved(
                     ACTION,
-                    AuditTarget(AuditTargetKind.USER, scope.subject(claimantId)),
+                    AuditTarget(AuditTargetKind.USER, claimantSubject),
                     after = Snapshot(
                         mapOf(
                             "marketplace" to payment.marketplace.name,
-                            "payment" to payment.reference,
                             "product" to productId?.toString(),
                             "holder" to scope.pseudonym(holderId),
                         ),
                     ),
-                    affected = claimantId,
+                    affectedId = claimantSubject,
                 )
+                true
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Could not audit the claim conflict of {} payment {}", payment.marketplace, payment.reference, failure)
+            logger.error("Withheld a {} claim conflict after a database failure ({})", payment.marketplace, failure.javaClass.simpleName)
+            return false
         }
     }
 
@@ -79,7 +100,7 @@ class ClaimFlags(
         if (reported.size >= MAX_REMEMBERED) {
             if (Duration.between(lastDropLogged, now) >= DROP_LOG_EVERY) {
                 lastDropLogged = now
-                logger.warn("Claim conflicts are not reported while {} of the last day are remembered; the latest was on {} payment {}", MAX_REMEMBERED, payment.marketplace, payment.reference)
+                logger.warn("Claim conflicts are not reported while {} of the last day are remembered", MAX_REMEMBERED)
             }
             return false
         }

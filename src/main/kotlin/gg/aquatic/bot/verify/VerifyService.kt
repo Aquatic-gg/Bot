@@ -15,10 +15,12 @@ import gg.aquatic.bot.marketplace.ProviderResult
 import gg.aquatic.bot.marketplace.PurchaseClaim
 import gg.aquatic.bot.marketplace.link.LinkResult
 import gg.aquatic.bot.marketplace.link.PurchaseLinker
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.punishment.PaymentRef
+import gg.aquatic.bot.verify.review.Proof
 import gg.aquatic.bot.verify.review.ProofCheck
 import gg.aquatic.bot.verify.review.ReviewService
 import gg.aquatic.bot.verify.review.SubmitResult
@@ -46,6 +48,7 @@ class VerifyService(
     private val products: suspend () -> List<Product>,
     private val audited: AuditedTransactions,
     clock: Clock,
+    private val operations: MemberOperations,
     private val lookupBudget: Duration = LOOKUP_BUDGET,
 ) {
     private val logger = LoggerFactory.getLogger(VerifyService::class.java)
@@ -53,6 +56,11 @@ class VerifyService(
 
     /** Looks [claim] up at [marketplace] for [userId] and links what it proves. */
     suspend fun claim(userId: Long, marketplace: Marketplace, claim: PurchaseClaim): String {
+        val operation = operations.enter(userId) ?: return VerifyText.TABLE_FULL
+        return operation.use { verify(userId, marketplace, claim) }
+    }
+
+    private suspend fun verify(userId: Long, marketplace: Marketplace, claim: PurchaseClaim): String {
         val provider = providers[marketplace]
         val linker = linker
         if (provider == null || linker == null) return VerifyText.NOT_AVAILABLE
@@ -85,12 +93,11 @@ class VerifyService(
     }
 
     private suspend fun link(userId: Long, marketplace: Marketplace, linker: PurchaseLinker, purchases: List<MarketplacePurchase>): String {
-        val outcomes = purchases.map { it to linker.link(userId, it) }
-        outcomes.filter { it.second == LinkResult.AlreadyClaimed }.forEach { (purchase, _) ->
-            flagConflict(purchase, userId)
+        val outcomes = purchases.map { purchase ->
+            linker.link(userId, purchase) { subject -> flagConflict(purchase, userId, subject) }
         }
-        val licenses = outcomes.mapNotNull {
-            when (val result = it.second) {
+        val licenses = outcomes.mapNotNull { result ->
+            when (result) {
                 is LinkResult.Linked -> result.license
                 is LinkResult.AlreadyLinked -> result.license
                 else -> null
@@ -99,21 +106,21 @@ class VerifyService(
         if (licenses.isNotEmpty()) {
             val owned = licenses.map { it.productId }.toSet()
             val names = products().filter { it.id in owned }.map { it.name }
-            val fresh = outcomes.any { it.second is LinkResult.Linked }
+            val fresh = outcomes.any { it is LinkResult.Linked }
             return if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED
         }
         val text = when {
-            outcomes.any { it.second == LinkResult.AlreadyClaimed } -> VerifyText.CLAIMED
-            outcomes.any { it.second is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED
+            LinkResult.AlreadyClaimed in outcomes -> VerifyText.CLAIMED
+            outcomes.any { it is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED
             else -> VerifyText.NO_MATCH
         }
         return failed(userId, marketplace, text)
     }
 
     /** Best effort: a failing holder lookup must not turn the purchases linked in the same claim into a failure. */
-    private suspend fun flagConflict(purchase: MarketplacePurchase, userId: Long) {
+    private suspend fun flagConflict(purchase: MarketplacePurchase, userId: Long, subject: Long) {
         try {
-            holderOf(purchase.payment)?.let { flags.conflict(purchase.payment, userId, it, purchase.productId) }
+            holderOf(purchase.payment)?.let { flags.conflict(purchase.payment, userId, it, purchase.productId, subject) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -135,6 +142,18 @@ class VerifyService(
     ): String {
         limiter.lockedOut(userId)?.let { return VerifyText.lockedOut(it) }
         val proof = ProofCheck.check(name, contentType, size, url) ?: return VerifyText.INVALID_PROOF
+        val operation = operations.enter(userId) ?: return VerifyText.TABLE_FULL
+        return operation.use { submitProof(userId, marketplace, slug, proof, buyerRaw, noteRaw) }
+    }
+
+    private suspend fun submitProof(
+        userId: Long,
+        marketplace: Marketplace,
+        slug: String,
+        proof: Proof,
+        buyerRaw: String?,
+        noteRaw: String?,
+    ): String {
         val product = products().firstOrNull { it.slug == slug && it.status == ProductStatus.ACTIVE } ?: return VerifyText.UNKNOWN_PRODUCT
         val payment = paymentOf(marketplace, product.id, buyerRaw)
         if (payment is ManualPayment.Invalid) return VerifyText.INVALID_PAYMENT
@@ -148,6 +167,7 @@ class VerifyService(
             SubmitResult.TooManyPending -> VerifyText.TOO_MANY_PENDING
             SubmitResult.AlreadyPending -> VerifyText.ALREADY_PENDING
             SubmitResult.StaffUnreachable -> VerifyText.STAFF_UNREACHABLE
+            SubmitResult.ErasureInProgress -> VerifyText.TABLE_FULL
         }
     }
 

@@ -4,6 +4,7 @@ import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.ProductCatalog
 import io.mockk.coEvery
 import io.mockk.spyk
@@ -13,6 +14,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.Tag
@@ -36,7 +38,7 @@ class TicketLifecycleIT {
     private val transcripts = TranscriptStore(fixtures.database)
     private val service = TicketService(
         store, fixtures.audited, discord, TicketGate.AllowAll, ProductCatalog(fixtures.database),
-        TranscriptWriter(transcripts, discord), SUPPORT_ROLE,
+        TranscriptWriter(transcripts, discord), SUPPORT_ROLE, MemberOperations(),
     )
     private val job = TicketLifecycleJob(store, service, warnHours = 48, closeHours = 24)
     private val log = AuditLog(fixtures.database)
@@ -114,7 +116,7 @@ class TicketLifecycleIT {
         discord.onPost = { throw postFailure }
         val failing = TicketService(
             spy, fixtures.audited, discord, TicketGate.AllowAll, ProductCatalog(fixtures.database),
-            TranscriptWriter(transcripts, discord), SUPPORT_ROLE,
+            TranscriptWriter(transcripts, discord), SUPPORT_ROLE, MemberOperations(),
         )
 
         val thrown = assertFailsWith<IllegalStateException> { runBlocking { failing.warnIdle(chosen, 24) } }
@@ -260,14 +262,23 @@ class TicketLifecycleIT {
         assertNull(runBlocking { store.find(pending.id) })
     }
 
+    private fun legacyTranscript(ticket: Ticket, text: String) {
+        TicketTranscriptTable.insert {
+            it[ticketId] = ticket.id
+            it[subjectId] = ticket.openerSubject
+            it[body] = text
+            it[truncated] = false
+        }
+    }
+
     @Test
     fun `retention deletes transcripts older than the horizon and keeps the newer ones`() {
         val old = open()
         val recent = open(user = 701L)
         runBlocking {
-            transcripts.save(old, "old", false)
-            transcripts.save(recent, "recent", false)
             fixtures.database.transaction {
+                legacyTranscript(old, "old")
+                legacyTranscript(recent, "recent")
                 TicketTranscriptTable.update({ TicketTranscriptTable.ticketId eq old.id }) {
                     it[createdAt] = clock.instant().minus(Duration.ofDays(31)).atOffset(ZoneOffset.UTC)
                 }

@@ -47,7 +47,7 @@ class JdaTicketDiscord(
             thread.addThreadMemberById(openerId).await()
             true
         } catch (failure: ErrorResponseException) {
-            logger.warn("Could not add user {} to ticket thread {}: {}", openerId, thread.idLong, failure.errorResponse)
+            logger.warn("Could not add the opener to a ticket thread ({})", failure.errorResponse)
             false
         }
         return ThreadCreation(thread.idLong, added)
@@ -104,6 +104,7 @@ class JdaTicketDiscord(
                 author = message.member?.effectiveName ?: message.author.effectiveName,
                 content = message.contentRaw,
                 attachmentUrls = message.attachments.map { it.url },
+                authorId = message.author.idLong,
             )
         }
         return ThreadHistory(lines, truncated = newestFirst.size > max)

@@ -4,6 +4,10 @@ import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.command.SlashCommand
 import gg.aquatic.bot.command.StaffGate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.commands.OptionType
 import net.dv8tion.jda.api.interactions.commands.build.Commands
@@ -39,28 +43,48 @@ class TicketCommand(
     override suspend fun execute(event: SlashCommandInteractionEvent) {
         if (!StaffGate.requireStaff(event)) return
         event.deferReply(true).await()
+        val id = if (event.subcommandName == "transcript") event.getOption(ID)?.asLong else null
+        if (id == null || id < 1) return respond(event, null)
+        val reservation = transcripts.reserve(id)
+        if (reservation == null) {
+            event.hook.sendMessage("Ticket #$id is busy. Please try again later.").setAllowedMentions(emptyList()).await()
+            return
+        }
+        reservation.use { respond(event, id) }
+    }
+
+    private suspend fun respond(event: SlashCommandInteractionEvent, transcriptId: Long?) {
         val action = try {
-            answer(event)
+            answer(event, transcriptId)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("The ticket command {} failed", event.subcommandName, failure)
+            logger.error("The ticket command {} failed ({})", event.subcommandName, failure.javaClass.simpleName)
             Answer("Something went wrong. Please try again.")
         }
         val message = event.hook.sendMessage(action.text).setAllowedMentions(emptyList())
-        action.file?.let { message.addFiles(FileUpload.fromData(it.toByteArray(Charsets.UTF_8), "ticket-${action.fileId}.txt")) }
-        message.await()
+        if (action.file == null) {
+            message.await()
+            return
+        }
+        currentCoroutineContext().ensureActive()
+        // Cancellation cannot retract an attachment already submitted to Discord.
+        withContext(NonCancellable) {
+            FileUpload.fromData(action.file.toByteArray(Charsets.UTF_8), "ticket-${action.fileId}.txt").use {
+                message.addFiles(it).await()
+            }
+        }
     }
 
     private class Answer(val text: String, val file: String? = null, val fileId: Long = 0)
 
-    private suspend fun answer(event: SlashCommandInteractionEvent): Answer = when (event.subcommandName) {
+    private suspend fun answer(event: SlashCommandInteractionEvent, transcriptId: Long?): Answer = when (event.subcommandName) {
         "panel" -> {
             service.panel()
             Answer("Posted the ticket panel in the ticket channel.")
         }
         "stats" -> stats(event.getOption(DAYS)?.asLong ?: DEFAULT_DAYS.toLong())
-        "transcript" -> transcript(event.getOption(ID)?.asLong)
+        "transcript" -> transcript(transcriptId)
         else -> Answer("Unknown command.")
     }
 

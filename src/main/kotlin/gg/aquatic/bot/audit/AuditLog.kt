@@ -31,8 +31,7 @@ class AuditLog(private val database: Database) {
 
     /** Like [historyOfUser], with the count of older entries that did not fit in [limit]. */
     suspend fun pageOfUser(discordUserId: Long, limit: Int = DEFAULT_LIMIT): AuditPage = database.transaction {
-        val subject = SubjectTable.selectAll().where { SubjectTable.discordUserId eq discordUserId }
-            .singleOrNull()?.get(SubjectTable.id)
+        val subject = Subjects.existing(this, discordUserId)
         if (subject == null) {
             AuditPage(emptyList(), 0)
         } else {
@@ -50,19 +49,28 @@ class AuditLog(private val database: Database) {
      * alone has no index, so it is page-bounded, not indexed: it walks the table backwards by id until [limit] rows
      * match. An unknown member or actor has no entries and gets no subject.
      */
-    suspend fun search(filter: AuditFilter, limit: Int, before: Long? = null): AuditSlice = database.transaction {
+    suspend fun search(filter: AuditFilter, limit: Int, before: Long? = null): AuditSlice =
+        searchWithSubjects(filter, limit, before, null).first
+
+    internal suspend fun searchWithSubjects(
+        filter: AuditFilter,
+        limit: Int,
+        before: Long?,
+        staffId: Long?,
+    ): Pair<AuditSlice, AccessSubjects> = database.transaction {
         require(limit in 1..MAX_PAGE) { "limit must be 1..$MAX_PAGE: $limit" }
         val conditions = mutableListOf<Op<Boolean>>()
+        val subjects = AccessSubjects.read(this, staffId, filter.userId)
         if (filter.userId != null) {
-            val subject = subjectOf(filter.userId) ?: return@transaction AuditSlice.EMPTY
-            conditions += ((AuditTable.targetKind eq AuditTargetKind.USER.name) and (AuditTable.targetId eq subject)) or
-                (AuditTable.affectedSubject eq subject)
+            val affected = subjects.affected ?: return@transaction AuditSlice.EMPTY to subjects
+            conditions += ((AuditTable.targetKind eq AuditTargetKind.USER.name) and (AuditTable.targetId eq affected)) or
+                (AuditTable.affectedSubject eq affected)
         }
         if (filter.productId != null) {
             conditions += (AuditTable.targetKind eq AuditTargetKind.PRODUCT.name) and (AuditTable.targetId eq filter.productId)
         }
         if (filter.actorId != null) {
-            val subject = subjectOf(filter.actorId) ?: return@transaction AuditSlice.EMPTY
+            val subject = Subjects.existing(this, filter.actorId) ?: return@transaction AuditSlice.EMPTY to subjects
             conditions += AuditTable.actorSubject eq subject
         }
         if (before != null) conditions += AuditTable.id less before
@@ -81,11 +89,8 @@ class AuditLog(private val database: Database) {
             targetUsers = targetUsers(entries),
             productSlugs = productSlugs(entries),
             nextBefore = if (rows.size > limit) entries.last().id else null,
-        )
+        ) to subjects
     }
-
-    private fun JdbcTransaction.subjectOf(discordUserId: Long): Long? =
-        SubjectTable.selectAll().where { SubjectTable.discordUserId eq discordUserId }.singleOrNull()?.get(SubjectTable.id)
 
     private fun JdbcTransaction.targetUsers(entries: List<AuditEntry>): Map<Long, Long?> {
         val ids = entries.filter { it.target.kind == AuditTargetKind.USER }.map { it.target.id }.toSet()

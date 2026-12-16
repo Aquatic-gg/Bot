@@ -48,9 +48,20 @@ class AuditScope internal constructor(
         after: Snapshot? = null,
         affected: Long? = null,
     ) {
-        val affectedId = affected?.let(::subjectOf)
+        recordResolved(action, target, before, after, affected?.let(::subjectOf))
+    }
+
+    /** A deferred access record must keep the original pseudonym even if the mapping has since been erased. */
+    internal fun recordResolved(
+        action: AuditAction,
+        target: AuditTarget,
+        before: Snapshot? = null,
+        after: Snapshot? = null,
+        affectedId: Long?,
+        recordedActor: Long? = null,
+    ) {
         val actorId = (actor as? Actor.Staff)?.let { staff ->
-            staffSubject ?: subjectOf(staff.discordUserId).also { staffSubject = it }
+            recordedActor ?: staffSubject ?: subjectOf(staff.discordUserId).also { staffSubject = it }
         }
         val actorSourceText = (actor as? Actor.System)?.source
         val reasonText = reason.text

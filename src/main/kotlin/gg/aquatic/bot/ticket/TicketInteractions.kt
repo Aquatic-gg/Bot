@@ -6,6 +6,7 @@ import gg.aquatic.bot.analysis.source.SourceExtractor
 import gg.aquatic.bot.analysis.source.TextSource
 import gg.aquatic.bot.command.StaffGate
 import gg.aquatic.bot.command.awaitWithin
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Product
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -30,6 +31,7 @@ class TicketInteractions(
     private val guildId: Long,
     private val channelId: Long,
     private val supportRoleId: Long,
+    private val operations: MemberOperations,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val analysis: AnalysisRunner? = null,
 ) {
@@ -53,6 +55,15 @@ class TicketInteractions(
             invalid(event)
             return
         }
+        val operation = operations.enter(event.user.idLong)
+        if (operation == null) {
+            event.reply("Data erasure is in progress. Please try again later.").setEphemeral(true).await()
+            return
+        }
+        operation.use { submit(event) }
+    }
+
+    private suspend fun submit(event: ModalInteractionEvent) {
         val raw = RawTicketForm(
             product = event.text(TicketForm.FIELD_PRODUCT),
             mcVersion = event.text(TicketForm.FIELD_MC_VERSION),
@@ -102,7 +113,7 @@ class TicketInteractions(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Rating ticket {} failed", action.ticketId, failure)
+            logger.error("Rating ticket {} failed ({})", action.ticketId, failure.javaClass.simpleName)
             event.hook.sendMessage(FAILED).setEphemeral(true).await()
             return
         }
@@ -116,7 +127,7 @@ class TicketInteractions(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("A ticket interaction failed", failure)
+            logger.error("A ticket interaction failed ({})", failure.javaClass.simpleName)
             FAILED
         }
         event.hook.editOriginal(text).setAllowedMentions(emptyList()).await()

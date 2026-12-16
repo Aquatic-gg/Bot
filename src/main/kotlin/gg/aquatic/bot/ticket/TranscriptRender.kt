@@ -15,24 +15,29 @@ object TranscriptRender {
     /** [truncated] is true when messages are missing, either because the thread was longer than the history limit or the text hit the cap. */
     data class Rendered(val text: String, val truncated: Boolean)
 
-    fun render(history: ThreadHistory, maxBytes: Int = MAX_BYTES): Rendered {
+    fun render(history: ThreadHistory, maxBytes: Int = MAX_BYTES, onPart: (Long?, String) -> Unit = { _, _ -> }): Rendered {
         val budget = maxBytes - size(CUT_MARKER)
         val out = StringBuilder()
+        fun append(author: Long?, text: String) {
+            out.append(text)
+            onPart(author, text)
+        }
         var used = 0
         var truncated = history.truncated
         if (history.truncated) {
-            out.append(OMITTED_MARKER)
+            append(null, OMITTED_MARKER)
             used += size(OMITTED_MARKER)
         }
         for (line in history.lines) {
             val text = format(line)
             val bytes = size(text)
             if (used + bytes > budget) {
-                out.append(fit(text, budget - used)).append(CUT_MARKER)
+                append(line.authorId, fit(text, budget - used))
+                append(null, CUT_MARKER)
                 truncated = true
                 break
             }
-            out.append(text)
+            append(line.authorId, text)
             used += bytes
         }
         return Rendered(out.toString(), truncated)

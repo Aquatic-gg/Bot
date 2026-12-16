@@ -4,6 +4,7 @@ import gg.aquatic.bot.marketplace.ClaimPrompt
 import gg.aquatic.bot.marketplace.MarketplaceProvider
 import gg.aquatic.bot.marketplace.MarketplaceProviders
 import gg.aquatic.bot.marketplace.PurchaseClaim
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.verify.review.DecideResult
 import gg.aquatic.bot.verify.review.ReviewService
@@ -12,6 +13,9 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import net.dv8tion.jda.api.Permission
 import net.dv8tion.jda.api.entities.Guild
@@ -27,6 +31,8 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class VerifyModalsTest {
     private val provider = mockk<MarketplaceProvider> {
@@ -39,7 +45,8 @@ class VerifyModalsTest {
     }
     private val service = mockk<VerifyService>()
     private val reviews = mockk<ReviewService>()
-    private val modals = VerifyModals(MarketplaceProviders(listOf(provider, single)), service, reviews) { available }
+    private val operations = MemberOperations()
+    private val modals = VerifyModals(MarketplaceProviders(listOf(provider, single)), service, reviews, operations) { available }
     private val sent = slot<String>()
     private var available = true
 
@@ -64,6 +71,19 @@ class VerifyModalsTest {
 
     private fun claimFields(proof: String, account: String? = null) =
         listOfNotNull(ClaimModal.FIELD_PROOF to proof, account?.let { ClaimModal.FIELD_ACCOUNT to it }).toMap()
+
+    @Test
+    fun `the claim is protected before its deferred acknowledgement returns`() = runTest {
+        val submission = event("verify:claim:BUILTBYBIT", claimFields("7", "TX"))
+        val ack = submission.deferReply(true)
+        val pending = CompletableFuture<InteractionHook>()
+        every { ack.submit() } returns pending
+        val work = async(start = CoroutineStart.UNDISPATCHED) { modals.handle(submission, "") }
+        assertNull(operations.beginErasure(MEMBER))
+        work.cancelAndJoin()
+        assertNotNull(operations.beginErasure(MEMBER)).close()
+        coVerify(exactly = 0) { service.claim(any(), any(), any()) }
+    }
 
     @Test
     fun `a claim field longer than its prompt allows, an empty proof or an account the prompt does not ask for never reaches the service`() = runTest {

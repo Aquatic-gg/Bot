@@ -22,7 +22,7 @@ class AuditQuery(
 
     /** [path] is the route template the access is recorded under. */
     suspend fun search(actor: Actor.Staff, roleIds: Set<Long>, filter: AuditFilter, limit: Int, before: Long?, path: String): AuditSlice {
-        val slice = log.search(filter, limit, before)
+        val (slice, subjects) = log.searchWithSubjects(filter, limit, before, actor.discordUserId)
         val kinds = listOfNotNull(
             "user".takeIf { filter.userId != null },
             "product".takeIf { filter.productId != null },
@@ -32,7 +32,7 @@ class AuditQuery(
             trail.record(
                 StaffAuditEvent.of(
                     clock.instant(), actor.discordUserId, roleIds, StaffAuditAction.AUDIT_READ, StaffAuditOutcome.SUCCEEDED, path,
-                    detail = kinds, subjectId = filter.userId,
+                    detail = kinds, subjectId = filter.userId, subjects = subjects,
                 ),
             )
         } catch (cancelled: CancellationException) {

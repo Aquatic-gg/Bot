@@ -115,6 +115,7 @@ class LicenseExpirySweep(
         return LicenseTable.selectAll()
             .where {
                 (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
+                    LicenseTable.holderDiscordId.isNotNull() and
                     (LicenseTable.staffSuspended eq false) and
                     (LicenseTable.expiresAt greater at) and
                     (LicenseTable.expiresAt lessEq widest) and
@@ -161,6 +162,7 @@ class LicenseExpirySweep(
             val page = LicenseTable.selectAll()
                 .where {
                     (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
+                        LicenseTable.holderDiscordId.isNotNull() and
                         LicenseTable.expiresAt.isNotNull() and
                         (LicenseTable.expiresAt lessEq at) and
                         (LicenseTable.id greater after) and
@@ -224,7 +226,8 @@ class LicenseExpirySweep(
     }
 
     private fun JdbcTransaction.lock(licenseId: Long): ResultRow? =
-        LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.forUpdate().singleOrNull()
+        LicenseTable.selectAll().where { (LicenseTable.id eq licenseId) and LicenseTable.holderDiscordId.isNotNull() }
+            .forUpdate().singleOrNull()
 
     private fun ResultRow.stillAt(expiresAt: Instant): Boolean =
         this[LicenseTable.status] == LicenseStatus.ACTIVE.name && this[LicenseTable.expiresAt]?.toInstant() == expiresAt
@@ -250,12 +253,12 @@ class LicenseExpirySweep(
     private fun JdbcTransaction.activeSubusers(licenseId: Long): List<Long> =
         SubuserGrantTable.selectAll()
             .where { (SubuserGrantTable.licenseId eq licenseId) and (SubuserGrantTable.status eq SubuserStatus.ACTIVE.name) }
-            .map { it[SubuserGrantTable.subuserDiscordId] }
+            .map { checkNotNull(it[SubuserGrantTable.subuserDiscordId]) }
 
     private fun ResultRow.toCandidate() = Candidate(
         id = this[LicenseTable.id],
         productId = this[LicenseTable.productId],
-        holder = this[LicenseTable.holderDiscordId],
+        holder = checkNotNull(this[LicenseTable.holderDiscordId]),
         expiresAt = checkNotNull(this[LicenseTable.expiresAt]) { "License ${this[LicenseTable.id]} has no expiry" }.toInstant(),
     )
 

@@ -58,7 +58,10 @@ class FakeTicketDiscord : TicketDiscord {
         return dmResult
     }
 
+    var beforeArchive: suspend () -> Unit = {}
+
     override suspend fun lockAndArchive(threadId: Long) {
+        beforeArchive()
         archived += threadId
     }
 

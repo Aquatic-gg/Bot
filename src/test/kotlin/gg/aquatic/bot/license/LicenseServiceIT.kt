@@ -56,7 +56,7 @@ class LicenseServiceIT {
         fixture.database.transaction {
             LicenseTable.selectAll().where { LicenseTable.id eq licenseId }.single().let {
                 License(
-                    it[LicenseTable.id], it[LicenseTable.productId], it[LicenseTable.holderDiscordId],
+                    it[LicenseTable.id], it[LicenseTable.productId], checkNotNull(it[LicenseTable.holderDiscordId]),
                     LicenseSource.valueOf(it[LicenseTable.origin]), LicenseStatus.valueOf(it[LicenseTable.status]),
                     it[LicenseTable.expiresAt]?.toInstant(), it[LicenseTable.staffSuspended],
                 )

@@ -54,6 +54,10 @@ import gg.aquatic.bot.pings.PingButton
 import gg.aquatic.bot.pings.PingRoles
 import gg.aquatic.bot.pings.PingSelect
 import gg.aquatic.bot.pings.ReleasesCommand
+import gg.aquatic.bot.privacy.ErasureRetentionJob
+import gg.aquatic.bot.privacy.ErasureService
+import gg.aquatic.bot.privacy.ForgetConfirmCommand
+import gg.aquatic.bot.privacy.ForgetMeCommand
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductChangeListener
 import gg.aquatic.bot.product.ProductCommand
@@ -167,6 +171,8 @@ class BotApplication(private val config: BotConfig) {
         now = clock::instant,
     )
 
+    private val erasure = ErasureService(database, clock, roleReconciler)
+
     private val memberModeration = JdaMemberModeration { discord.guild() }
     private val punishmentService = PunishmentService(punishments, memberModeration)
 
@@ -238,6 +244,7 @@ class BotApplication(private val config: BotConfig) {
             directMessages,
             marketplace,
             { productCatalog.adminList() },
+            erasure.operations,
             clock,
         )
     }
@@ -289,7 +296,7 @@ class BotApplication(private val config: BotConfig) {
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(
             it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() },
-            TicketGate.AllowAll, stats.store, analysis,
+            TicketGate.AllowAll, stats.store, analysis, erasure.operations, erasure.transcripts,
         )
     }
 
@@ -353,6 +360,8 @@ class BotApplication(private val config: BotConfig) {
     private val pingRoles = PingRoles({ productCatalog.adminList() }, JdaGuildRoleGateway { discord.guild() }, RoleChangeLimiter())
 
     private val commands: CommandRegistry = CommandRegistry().apply {
+        register(ForgetMeCommand(config.guildId, erasure::request))
+        register(ForgetConfirmCommand(config.guildId, erasure::subjectOf, erasure::confirm, erasure.transcripts::removeReviewed))
         register(ReleasesCommand(pingRoles))
         register(analysis.command)
         buttons.register(PingButton(pingRoles))
@@ -388,6 +397,7 @@ class BotApplication(private val config: BotConfig) {
     )
 
     private val jobs: List<ScheduledJob> = listOfNotNull(
+        ErasureRetentionJob(erasure),
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
         ExpiryJob(

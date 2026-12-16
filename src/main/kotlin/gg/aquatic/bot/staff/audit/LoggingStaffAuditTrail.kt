@@ -7,9 +7,8 @@ class LoggingStaffAuditTrail : StaffAuditTrail {
 
     override suspend fun record(event: StaffAuditEvent) {
         logger.info(
-            "at={} actor={} roles={} action={} outcome={} path={} detail={} subject={}",
-            event.at, event.actorId ?: "-", event.roleIds.sorted().joinToString(","), event.action.key,
-            event.outcome, event.path, event.detail, event.subjectId ?: "-",
+            "at={} authenticated={} action={} outcome={} detail={}",
+            event.at, event.actorId != null, event.action.key, event.outcome, event.detail,
         )
     }
 }

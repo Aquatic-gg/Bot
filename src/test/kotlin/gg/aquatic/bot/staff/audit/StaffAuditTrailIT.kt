@@ -1,15 +1,22 @@
 package gg.aquatic.bot.staff.audit
 
+import gg.aquatic.bot.audit.AccessSubjects
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditAction
+import gg.aquatic.bot.audit.AuditFilter
 import gg.aquatic.bot.audit.AuditFormatter
 import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditQuery
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.audit.Subjects
 import gg.aquatic.bot.persistence.PostgresTestDatabase
+import gg.aquatic.bot.privacy.ErasureResult
+import gg.aquatic.bot.privacy.ErasureService
+import gg.aquatic.bot.testkit.MutableClock
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
@@ -17,6 +24,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Tag("integration")
@@ -34,7 +42,8 @@ class StaffAuditTrailIT {
         actorId: Long? = STAFF,
         detail: String = "",
         subjectId: Long? = null,
-    ) = StaffAuditEvent.of(Instant.EPOCH, actorId, setOf(5L), action, outcome, "/api/x?code=secret", detail, subjectId)
+        subjects: AccessSubjects? = null,
+    ) = StaffAuditEvent.of(Instant.EPOCH, actorId, setOf(5L), action, outcome, "/api/x?code=secret", detail, subjectId, subjects)
 
     @Test
     fun `each staff event lands in the audit log with its actor, action, outcome and the access target`() = runBlocking {
@@ -74,7 +83,11 @@ class StaffAuditTrailIT {
 
     @Test
     fun `a lookup is recorded about the looked-up member, with no Discord id in the text`() = runBlocking {
-        trail.record(event(StaffAuditAction.USER_LOOKUP, StaffAuditOutcome.SUCCEEDED, detail = "found", subjectId = VICTIM))
+        val subjects = database.transaction {
+            Subjects.idOf(this, VICTIM)
+            AccessSubjects.read(this, STAFF, VICTIM)
+        }
+        trail.record(event(StaffAuditAction.USER_LOOKUP, StaffAuditOutcome.SUCCEEDED, detail = "found", subjectId = VICTIM, subjects = subjects))
 
         val about = log.pageOfUser(VICTIM).entries.single()
 
@@ -82,6 +95,52 @@ class StaffAuditTrailIT {
         assertEquals("found", about.after?.values?.get("detail"))
         assertTrue(about.reason.none(Char::isDigit))
         assertTrue(about.after?.values.orEmpty().values.none { it?.contains(VICTIM.toString()) == true })
+    }
+
+    @Test
+    fun `a delayed audit search records the old pseudonym and a new search cannot restore it`() = runBlocking {
+        val clock = MutableClock()
+        val pending = RecordingAuditTrail()
+        val privacy = ErasureService(database, clock)
+        val subject = database.transaction { Subjects.idOf(this, VICTIM) }
+        val filter = AuditFilter(userId = VICTIM)
+        AuditQuery(log, pending, clock).search(Actor.Staff(STAFF), emptySet(), filter, 10, null, "/audit")
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(VICTIM), STAFF, reviewed = true))
+        trail.record(pending.events.single())
+        AuditQuery(log, trail, clock).search(Actor.Staff(STAFF), emptySet(), filter, 10, null, "/audit")
+
+        assertNull(database.transaction { Subjects.existing(this, VICTIM) })
+        val reads = log.history(access)
+        assertEquals(listOf(subject, null), reads.map { it.affectedSubject })
+        assertEquals(listOf(Actor.Staff(STAFF), Actor.Staff(STAFF)), reads.map { it.actor })
+        assertEquals(emptyList(), fallback.events)
+    }
+
+    @Test
+    fun `a delayed denial without a read snapshot cannot restore a staff identity`() = runBlocking {
+        val clock = MutableClock()
+        val privacy = ErasureService(database, clock)
+        val delayed = event(StaffAuditAction.API_READ_DENIED, StaffAuditOutcome.DENIED)
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(STAFF), VICTIM, reviewed = true))
+        trail.record(delayed)
+        assertNull(database.transaction { Subjects.existing(this, STAFF) })
+        assertNull(log.history(access).single().actor)
+        assertEquals(emptyList(), fallback.events)
+    }
+
+    @Test
+    fun `a first-time staff actor erased after a search stays anonymous on the delayed entry`() = runBlocking {
+        val clock = MutableClock()
+        val pending = RecordingAuditTrail()
+        val privacy = ErasureService(database, clock)
+        assertNull(database.transaction { Subjects.existing(this, STAFF) })
+        AuditQuery(log, pending, clock).search(Actor.Staff(STAFF), emptySet(), AuditFilter(productId = 51), 10, null, "/audit")
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(STAFF), VICTIM, reviewed = true))
+        trail.record(pending.events.single())
+
+        assertNull(database.transaction { Subjects.existing(this, STAFF) })
+        assertNull(log.history(access).single().actor)
+        assertEquals(emptyList(), fallback.events)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package gg.aquatic.bot.lookup
 
+import gg.aquatic.bot.audit.AccessSubjects
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.license.AccessPolicyStore
 import gg.aquatic.bot.license.License
@@ -43,7 +44,8 @@ class UserLookup(
     /** The profile of [userId], empty for a member the bot has no data on. [path] is the route template the access is recorded under. */
     suspend fun profile(actor: Actor.Staff, roleIds: Set<Long>, userId: Long, path: String): UserProfile {
         val now = clock.instant()
-        val profile = database.transaction {
+        val (profile, subjects) = database.transaction {
+            val access = AccessSubjects.read(this, actor.discordUserId, userId)
             val cutoff = now.minus(SubuserService.INVITE_LIFETIME)
             val own = licenses.readOf(this, userId)
             val shared = grants.sharedOn(this, own.map { it.id }, cutoff, GRANT_LIMIT)
@@ -65,37 +67,39 @@ class UserLookup(
                 tickets = tickets.map {
                     UserProfile.Opened(it.id, ref(refs, it.productId), it.status, it.priority, it.openedAt, it.closedAt, it.threadId)
                 },
-            )
+            ) to access
         }
-        record(actor, roleIds, StaffAuditAction.USER_LOOKUP, path, userId)
+        record(actor, roleIds, StaffAuditAction.USER_LOOKUP, path, userId, subjects)
         return profile
     }
 
     /** The newest [HISTORY_LIMIT] punishments of [userId], recorded as an access like [profile]; empty for a member with none. */
     suspend fun punishments(actor: Actor.Staff, roleIds: Set<Long>, userId: Long, path: String): PunishmentHistory {
-        val history = database.transaction {
+        val (history, subjects) = database.transaction {
+            val access = AccessSubjects.read(this, actor.discordUserId, userId)
             val (rows, total) = punishments.historyOf(this, userId, HISTORY_LIMIT)
             val refs = products(this, rows.mapNotNull { it.productId })
             PunishmentHistory(
                 userId = userId,
                 entries = rows.map { PunishmentHistory.Past(it.id, it.type, it.productId?.let(refs::get), it.createdAt, it.expiresAt, it.endedAt, it.endKind) },
                 older = (total - rows.size).coerceAtLeast(0),
-            )
+            ) to access
         }
-        record(actor, roleIds, StaffAuditAction.PUNISHMENT_LIST, path, userId)
+        record(actor, roleIds, StaffAuditAction.PUNISHMENT_LIST, path, userId, subjects)
         return history
     }
 
     /** License [licenseId] with its holder and open grants, or null when there is none; a miss is not an access and is not recorded. */
     suspend fun license(actor: Actor.Staff, roleIds: Set<Long>, licenseId: Long, path: String): LicenseDetail? {
         val now = clock.instant()
-        val detail = database.transaction {
+        val (detail, subjects) = database.transaction {
             val license = licenses.read(this, listOf(licenseId)).singleOrNull() ?: return@transaction null
+            val access = AccessSubjects.read(this, actor.discordUserId, license.holderDiscordId)
             val open = grants.sharedOn(this, listOf(licenseId), now.minus(SubuserService.INVITE_LIFETIME), GRANT_LIMIT)
             val refs = products(this, listOf(license.productId))
-            LicenseDetail(license.holderDiscordId, held(this, license, refs, now), open.map { view(it, license, it.subuserId, refs) })
+            LicenseDetail(license.holderDiscordId, held(this, license, refs, now), open.map { view(it, license, it.subuserId, refs) }) to access
         } ?: return null
-        record(actor, roleIds, StaffAuditAction.LICENSE_VIEW, path, detail.holderId)
+        record(actor, roleIds, StaffAuditAction.LICENSE_VIEW, path, detail.holderId, subjects)
         return detail
     }
 
@@ -121,9 +125,21 @@ class UserLookup(
             .associate { it[ProductTable.id] to UserProfile.ProductRef(it[ProductTable.id], it[ProductTable.slug], it[ProductTable.name]) }
     }
 
-    private suspend fun record(actor: Actor.Staff, roleIds: Set<Long>, action: StaffAuditAction, path: String, subjectId: Long) {
+    private suspend fun record(
+        actor: Actor.Staff,
+        roleIds: Set<Long>,
+        action: StaffAuditAction,
+        path: String,
+        subjectId: Long,
+        subjects: AccessSubjects,
+    ) {
         try {
-            trail.record(StaffAuditEvent.of(clock.instant(), actor.discordUserId, roleIds, action, StaffAuditOutcome.SUCCEEDED, path, subjectId = subjectId))
+            trail.record(
+                StaffAuditEvent.of(
+                    clock.instant(), actor.discordUserId, roleIds, action, StaffAuditOutcome.SUCCEEDED, path,
+                    subjectId = subjectId, subjects = subjects,
+                ),
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

@@ -6,6 +6,8 @@ sealed interface SubmitResult {
 
     data object UnknownProduct : SubmitResult
 
+    data object ErasureInProgress : SubmitResult
+
     data object Blacklisted : SubmitResult
 
     /** The payment belongs to another member; staff were flagged. */

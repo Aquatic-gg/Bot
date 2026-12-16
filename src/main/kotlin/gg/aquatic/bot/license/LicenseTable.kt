@@ -11,7 +11,7 @@ import org.jetbrains.exposed.v1.javatime.timestampWithTimeZone
 internal object LicenseTable : Table("licenses") {
     val id = long("id").autoIncrement()
     val productId = long("product_id").references(ProductTable.id)
-    val holderDiscordId = long("holder_discord_id")
+    val holderDiscordId = long("holder_discord_id").nullable()
     val origin =varchar("source", 20)
     val status = varchar("status", 16)
     val expiresAt = timestampWithTimeZone("expires_at").nullable()

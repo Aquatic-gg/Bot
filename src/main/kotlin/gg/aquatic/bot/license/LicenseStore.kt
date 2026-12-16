@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.statements.UpdateStatement
@@ -101,7 +102,8 @@ class LicenseStore(
 
     /** Takes the row lock of [id], so an expiry, a renewal or a grant accept waits for the caller's write. */
     fun lock(scope: AuditScope, id: Long): License? = scope.tx.run {
-        LicenseTable.selectAll().where { LicenseTable.id eq id }.forUpdate().singleOrNull()?.toLicense()
+        LicenseTable.selectAll().where { (LicenseTable.id eq id) and LicenseTable.holderDiscordId.isNotNull() }
+            .forUpdate().singleOrNull()?.toLicense()
     }
 
     /** Takes the row locks of every license [holderDiscordId] has of [productId], whatever its status. */
@@ -124,7 +126,8 @@ class LicenseStore(
     /** The licenses with the given [ids], read without locking. */
     fun read(tx: JdbcTransaction, ids: Collection<Long>): List<License> = tx.run {
         if (ids.isEmpty()) return@run emptyList()
-        LicenseTable.selectAll().where { LicenseTable.id inList ids }.orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+        LicenseTable.selectAll().where { (LicenseTable.id inList ids) and LicenseTable.holderDiscordId.isNotNull() }
+            .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
     }
 
     suspend fun licensesOf(discordUserId: Long): List<License> = database.transaction {
@@ -134,13 +137,17 @@ class LicenseStore(
 
     /** Every license whatever its status, read inside the caller's transaction so the reconciler sees one consistent state. */
     fun all(tx: JdbcTransaction): List<License> = tx.run {
-        LicenseTable.selectAll().orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+        LicenseTable.selectAll().where { LicenseTable.holderDiscordId.isNotNull() }
+            .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
     }
 
     /** The licenses [userId] holds and those in [sharedLicenseIds], whatever their status; the rest are not read. */
     fun relevantTo(tx: JdbcTransaction, userId: Long, sharedLicenseIds: Collection<Long>): List<License> = tx.run {
         LicenseTable.selectAll()
-            .where { (LicenseTable.holderDiscordId eq userId) or (LicenseTable.id inList sharedLicenseIds) }
+            .where {
+                (LicenseTable.holderDiscordId eq userId) or
+                    ((LicenseTable.id inList sharedLicenseIds) and LicenseTable.holderDiscordId.isNotNull())
+            }
             .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
     }
 
@@ -150,6 +157,7 @@ class LicenseStore(
         LicenseTable.selectAll()
             .where {
                 (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
+                    LicenseTable.holderDiscordId.isNotNull() and
                     (LicenseTable.staffSuspended eq false) and
                     (LicenseTable.expiresAt.isNull() or (LicenseTable.expiresAt greater at))
             }
@@ -164,12 +172,11 @@ class LicenseStore(
         next: Map<String, String?>,
         set: (UpdateStatement) -> Unit,
     ): LicenseChange = scope.tx.run {
-        val row = LicenseTable.selectAll().where { LicenseTable.id eq id }.forUpdate().singleOrNull()
-        if (row == null) {
+        val license = lock(scope, id)
+        if (license == null) {
             scope.noChange()
             return@run LicenseChange.Missing
         }
-        val license = row.toLicense()
         val before = current(license)
         if (before == next) {
             scope.noChange()
@@ -196,7 +203,7 @@ class LicenseStore(
     private fun ResultRow.toLicense() = License(
         id = this[LicenseTable.id],
         productId = this[LicenseTable.productId],
-        holderDiscordId = this[LicenseTable.holderDiscordId],
+        holderDiscordId = checkNotNull(this[LicenseTable.holderDiscordId]),
         source = LicenseSource.valueOf(this[LicenseTable.origin]),
         status = LicenseStatus.valueOf(this[LicenseTable.status]),
         expiresAt = this[LicenseTable.expiresAt]?.toInstant(),

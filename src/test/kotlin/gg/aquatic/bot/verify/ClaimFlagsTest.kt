@@ -1,6 +1,7 @@
 package gg.aquatic.bot.verify
 
 import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.verify.review.ClaimFlag
@@ -32,15 +33,15 @@ class ClaimFlagsTest {
 
     private val audited = mockk<AuditedTransactions>()
     private val channel = RecordingChannel()
-    private val flags = ClaimFlags(audited, channel, Clock.systemUTC())
+    private val flags = ClaimFlags(audited, channel, Clock.systemUTC(), MemberOperations())
     private val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
 
     @Test
-    fun `a failing audit write neither throws nor keeps staff from the flag`() = runTest {
+    fun `a database failure withholds the flag because the payment could have been erased`() = runTest {
         coEvery { audited.write<Any?>(any(), any(), any()) } throws IllegalStateException("database is down")
 
-        flags.conflict(payment, 2L, 1L, 5L)
+        flags.conflict(payment, 2L, 1L, 5L, claimantSubject = 72L)
 
-        assertEquals(listOf(ClaimFlag(Marketplace.BUILTBYBIT, "42-7", 2L, 1L)), channel.flags)
+        assertEquals(emptyList(), channel.flags)
     }
 }

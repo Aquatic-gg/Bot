@@ -8,4 +8,5 @@ data class TranscriptLine(
     val author: String,
     val content: String,
     val attachmentUrls: List<String> = emptyList(),
+    val authorId: Long? = null,
 )

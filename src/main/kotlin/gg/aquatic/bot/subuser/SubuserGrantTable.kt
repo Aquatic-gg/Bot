@@ -9,7 +9,7 @@ import org.jetbrains.exposed.v1.javatime.timestampWithTimeZone
 internal object SubuserGrantTable : Table("subuser_grants") {
     val id = long("id").autoIncrement()
     val licenseId = long("license_id").references(LicenseTable.id)
-    val subuserDiscordId = long("subuser_discord_id")
+    val subuserDiscordId = long("subuser_discord_id").nullable()
     val status = varchar("status", 8)
     val invitedAt = timestampWithTimeZone("invited_at").defaultExpression(CurrentTimestampWithTimeZone)
     val acceptedAt = timestampWithTimeZone("accepted_at").nullable()

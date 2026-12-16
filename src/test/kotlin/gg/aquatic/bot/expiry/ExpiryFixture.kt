@@ -106,6 +106,7 @@ internal class ExpiryFixture {
                 it[subuserDiscordId] = user
                 it[SubuserGrantTable.status] = status.name
                 val now = clock.instant().atOffset(ZoneOffset.UTC)
+                it[invitedAt] = now
                 if (status != SubuserStatus.PENDING) it[acceptedAt] = now
                 if (status == SubuserStatus.ENDED) {
                     it[endedAt] = now
@@ -118,7 +119,7 @@ internal class ExpiryFixture {
     fun grantStatuses(licenseId: Long): Map<Long, String> = runBlocking {
         database.transaction {
             SubuserGrantTable.selectAll().where { SubuserGrantTable.licenseId eq licenseId }
-                .associate { it[SubuserGrantTable.subuserDiscordId] to it[SubuserGrantTable.status] }
+                .associate { checkNotNull(it[SubuserGrantTable.subuserDiscordId]) to it[SubuserGrantTable.status] }
         }
     }
 

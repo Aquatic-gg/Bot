@@ -7,6 +7,9 @@ import gg.aquatic.bot.license.AccessPolicyTable
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.marketplace.poll.MarketplacePollStateTable
 import gg.aquatic.bot.marketplace.store.MarketplacePurchaseTable
+import gg.aquatic.bot.privacy.ErasedPaymentTable
+import gg.aquatic.bot.privacy.ErasureCutoffTable
+import gg.aquatic.bot.privacy.ErasureRequestTable
 import gg.aquatic.bot.product.ProductListingTable
 import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.product.RetiredRoleTable
@@ -20,6 +23,7 @@ import gg.aquatic.bot.stats.ProductStatsTable
 import gg.aquatic.bot.subuser.SubuserGrantTable
 import gg.aquatic.bot.ticket.TicketTable
 import gg.aquatic.bot.ticket.TicketTranscriptTable
+import gg.aquatic.bot.ticket.TranscriptPartTable
 import gg.aquatic.bot.verify.review.VerificationReviewTable
 import io.github.mrlarkyy.exposedshift.exposed.registry.MigrationRegistry
 import io.github.mrlarkyy.exposedshift.testing.SchemaDrift
@@ -34,7 +38,7 @@ class SchemaDriftIT {
         AccessPolicyTable, LicenseNoticeTable, SubuserGrantTable, PunishmentTable, BlacklistedPaymentTable,
         TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable, ReleaseClaimTable,
         MarketplacePurchaseTable, MarketplacePollStateTable, VerificationReviewTable,
-        ReviewFeedTable, ReviewSourceTable,
+        ReviewFeedTable, ReviewSourceTable, ErasureRequestTable, ErasedPaymentTable, ErasureCutoffTable, TranscriptPartTable,
     )
 
     @Test

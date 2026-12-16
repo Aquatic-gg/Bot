@@ -4,6 +4,7 @@ import gg.aquatic.bot.analysis.AnalysisInput
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.stats.InMemoryStatsStore
 import gg.aquatic.bot.stats.MarketStats
@@ -34,7 +35,7 @@ class TicketServiceIT {
     private val staff = 111L
 
     private fun service(versions: VersionLookup? = null, gate: TicketGate = TicketGate.AllowAll) =
-        TicketService(store, fixtures.audited, discord, gate, ProductCatalog(fixtures.database), writer, SUPPORT_ROLE, versions)
+        TicketService(store, fixtures.audited, discord, gate, ProductCatalog(fixtures.database), writer, SUPPORT_ROLE, MemberOperations(), versions)
 
     private fun lookup(stats: StatsStore) = VersionLookup(stats)
 

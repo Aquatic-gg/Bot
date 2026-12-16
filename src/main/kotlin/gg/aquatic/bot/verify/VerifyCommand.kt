@@ -4,6 +4,7 @@ import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.command.SlashCommand
 import gg.aquatic.bot.command.awaitWithin
 import gg.aquatic.bot.marketplace.MarketplaceProviders
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
@@ -31,6 +32,7 @@ class VerifyCommand(
     private val providers: MarketplaceProviders,
     private val service: VerifyService,
     private val products: suspend () -> List<Product>,
+    private val operations: MemberOperations,
     private val available: suspend () -> Boolean,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : SlashCommand {
@@ -74,6 +76,13 @@ class VerifyCommand(
             event.reply(VerifyText.NOT_IN_SERVER).setEphemeral(true).await()
             return
         }
+        if (event.subcommandName != "manual") return dispatch(event)
+        val operation = operations.enter(event.user.idLong)
+        if (operation == null) event.reply(VerifyText.TABLE_FULL).setEphemeral(true).await()
+        else operation.use { dispatch(event) }
+    }
+
+    private suspend fun dispatch(event: SlashCommandInteractionEvent) {
         val marketplace = Marketplace.entries.firstOrNull { it.name == event.getOption(MARKETPLACE)?.asString }
         if (!available() || marketplace == null) {
             event.reply(VerifyText.NOT_AVAILABLE).setEphemeral(true).await()

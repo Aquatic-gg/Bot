@@ -1,11 +1,18 @@
 package gg.aquatic.bot.punishment
 
 import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTable
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.audit.Subjects
 import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.privacy.ErasureResult
+import gg.aquatic.bot.privacy.ErasureService
+import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.reconcile.AccessBlock
 import gg.aquatic.bot.subuser.SubuserStatus
 import kotlinx.coroutines.runBlocking
@@ -15,6 +22,7 @@ import org.junit.jupiter.api.Tag
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -50,6 +58,63 @@ class PunishmentStoreIT {
 
     private fun endKind(id: Long): String? = runBlocking {
         fixture.database.transaction { PunishmentTable.selectAll().where { PunishmentTable.id eq id }.single()[PunishmentTable.endKind] }
+    }
+
+    private suspend fun erase(): Long {
+        val privacy = ErasureService(fixture.database, clock)
+        val before = assertNotNull(fixture.database.transaction { Subjects.existing(this, holder) })
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(holder), staff.discordUserId, reviewed = true))
+        return before
+    }
+
+    private suspend fun assertUnlinked() {
+        assertNull(fixture.database.transaction { Subjects.existing(this, holder) })
+        assertEquals(0L, fixture.database.transaction { store.historyOf(this, holder, 10).second })
+    }
+
+    @Test
+    fun `erasure removes an expired unswept blacklist with its payment`() = runBlocking {
+        val payment = PaymentRef(Marketplace.BUILTBYBIT, "74-5")
+        val request = PunishmentRequest(holder, PunishmentType.BLACKLIST, duration = Duration.ofHours(1), payment = payment)
+        val id = assertIs<PunishResult.Created>(store.create(staff, reason, request)).punishment.id
+        clock.advance(Duration.ofHours(1))
+        erase()
+        assertFalse(store.blocks(payment))
+        assertFalse(store.lapse(id))
+        assertUnlinked()
+    }
+
+    @Test
+    fun `lapse audits the original subject and releases the erased identity`() = runBlocking {
+        val result = store.create(staff, reason, PunishmentRequest(holder, PunishmentType.LICENSE_SUSPEND, duration = Duration.ofDays(1)))
+        val id = assertIs<PunishResult.Created>(result).punishment.id
+        val before = erase()
+        assertEquals(listOf(AccessBlock(holder, null)), blocks())
+        clock.advance(Duration.ofDays(1))
+        assertTrue(store.lapse(id))
+        assertUnlinked()
+        val target = AuditTarget(AuditTargetKind.USER, before)
+        val entry = AuditLog(fixture.database).history(target).single { it.action.value == "punishment.lapse" }
+        assertEquals(before, entry.affectedSubject)
+    }
+
+    @Test
+    fun `extending and pardoning a retained blacklist never relinks the erased member`() = runBlocking {
+        val payment = PaymentRef(Marketplace.BUILTBYBIT, "74-5")
+        val request = PunishmentRequest(holder, PunishmentType.BLACKLIST)
+        val id = assertIs<PunishResult.Created>(store.create(staff, reason, request)).punishment.id
+        val before = erase()
+        assertTrue(store.blocks(holder, null))
+        assertEquals(PunishResult.PaymentAdded(id), store.create(staff, reason, request.copy(payment = payment)))
+        assertTrue(store.blocks(payment))
+        assertNull(fixture.database.transaction { Subjects.existing(this, holder) })
+        assertIs<PunishResult.Pardoned>(store.pardon(staff, reason, id))
+        assertFalse(store.blocks(payment))
+        assertUnlinked()
+        val target = AuditTarget(AuditTargetKind.USER, before)
+        val actions = AuditLog(fixture.database).history(target).map { it.action.value }
+        assertTrue("punishment.payment" in actions)
+        assertTrue("punishment.pardon" in actions)
     }
 
     @Test
