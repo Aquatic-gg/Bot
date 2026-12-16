@@ -18,6 +18,9 @@ interface ReviewFeedStore {
      */
     suspend fun claim(marketplace: Marketplace, listing: ListingRef, reviewRef: String): Boolean
 
+    /** Reopen only this failure, never a newer failure or a row another pass already reopened. */
+    suspend fun retryFailed(entry: FeedEntry): Boolean
+
     /** PENDING to POSTED with the message, also when the message was found in the channel after a crash; false when the row was not PENDING. */
     suspend fun markPosted(marketplace: Marketplace, reviewRef: String, channelId: Long, messageId: Long, contentHash: String): Boolean
 

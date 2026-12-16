@@ -11,8 +11,12 @@ import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Role
 import net.dv8tion.jda.api.entities.SelfMember
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel
+import net.dv8tion.jda.api.exceptions.ErrorResponseException
+import net.dv8tion.jda.api.exceptions.InsufficientPermissionException
+import net.dv8tion.jda.api.requests.ErrorResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class ReviewChannelCheckTest {
@@ -38,6 +42,23 @@ class ReviewChannelCheckTest {
     @Test
     fun `a channel everyone can see is a problem, so staff flags and proofs stay unposted`() = runTest {
         assertEquals(listOf("@everyone can view the review channel"), channel(JdaReviewChannel.REQUIRED.toSet(), everyoneViews = true).problems())
+    }
+
+    @Test
+    fun `a permission lost after checking the channel makes the reminder safe to retry`() = runTest {
+        val checked = CheckedReviewChannel(channel(JdaReviewChannel.REQUIRED.toSet(), everyoneViews = false))
+        val text = ReviewText.reminder(7L)
+        every { channel.sendMessage(text) } throws mockk<InsufficientPermissionException>()
+        assertFailsWith<ReviewChannelUnavailable> { checked.postReminder(7L) }
+
+        for (error in listOf(ErrorResponse.MISSING_PERMISSIONS, ErrorResponse.MISSING_ACCESS)) {
+            val refusal = mockk<ErrorResponseException>()
+            every { refusal.errorResponse } returns error
+            every { channel.sendMessage(text) } throws refusal
+            assertFailsWith<ReviewChannelUnavailable> { checked.postReminder(7L) }
+        }
+        every { channel.sendMessage(text) } throws IllegalStateException("unknown outcome")
+        assertFailsWith<IllegalStateException> { checked.postReminder(7L) }
     }
 
     @Test

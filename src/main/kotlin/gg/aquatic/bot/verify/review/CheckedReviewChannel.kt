@@ -31,6 +31,11 @@ class CheckedReviewChannel(private val delegate: ReviewChannel) : ReviewChannel 
         delegate.postFlag(flag)
     }
 
+    override suspend fun postReminder(reviewId: Long) {
+        ensureFit()
+        delegate.postReminder(reviewId)
+    }
+
     override suspend fun markDecided(messageId: Long, text: String) = delegate.markDecided(messageId, text)
 
     private suspend fun ensureFit() {

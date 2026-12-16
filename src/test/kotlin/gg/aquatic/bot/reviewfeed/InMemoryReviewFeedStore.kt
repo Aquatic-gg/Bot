@@ -5,9 +5,12 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.reviewfeed.store.FeedEntry
 import gg.aquatic.bot.reviewfeed.store.FeedState
 import gg.aquatic.bot.reviewfeed.store.ReviewFeedStore
+import java.time.Clock
+import java.time.OffsetDateTime
 
 /** The store contract in memory, with the same guards as the table (claim, expected states). */
-class InMemoryReviewFeedStore : ReviewFeedStore {
+class InMemoryReviewFeedStore(private val clock: Clock = Clock.systemUTC()) : ReviewFeedStore {
+    private val now get() = OffsetDateTime.now(clock)
     val rows = linkedMapOf<Pair<Marketplace, String>, FeedEntry>()
     private val seeded = mutableSetOf<Pair<Marketplace, String>>()
 
@@ -38,6 +41,13 @@ class InMemoryReviewFeedStore : ReviewFeedStore {
         return true
     }
 
+    override suspend fun retryFailed(entry: FeedEntry): Boolean {
+        val key = entry.marketplace to entry.reviewRef
+        if (entry.state != FeedState.FAILED || rows[key] != entry) return false
+        rows[key] = entry.copy(state = FeedState.PENDING, attempts = 0, misses = 0, updatedAt = now)
+        return true
+    }
+
     override suspend fun markPosted(marketplace: Marketplace, reviewRef: String, channelId: Long, messageId: Long, contentHash: String): Boolean {
         val row = rows[marketplace to reviewRef] ?: return false
         if (row.state != FeedState.PENDING) return false
@@ -51,7 +61,7 @@ class InMemoryReviewFeedStore : ReviewFeedStore {
     override suspend fun setState(marketplace: Marketplace, reviewRef: String, from: Set<FeedState>, to: FeedState): Boolean {
         val row = rows[marketplace to reviewRef] ?: return false
         if (row.state !in from) return false
-        rows[marketplace to reviewRef] = row.copy(state = to)
+        rows[marketplace to reviewRef] = row.copy(state = to, updatedAt = now)
         return true
     }
 
@@ -68,5 +78,5 @@ class InMemoryReviewFeedStore : ReviewFeedStore {
     }
 
     private fun entry(marketplace: Marketplace, listing: ListingRef, ref: String, state: FeedState) =
-        FeedEntry(marketplace, ref, listing.externalId, listing.productId, state, null, null, null, 0, 0)
+        FeedEntry(marketplace, ref, listing.externalId, listing.productId, state, null, null, null, 0, 0, now)
 }

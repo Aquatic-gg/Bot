@@ -91,6 +91,8 @@ class VerifyFlowIT {
             flags += flag
         }
 
+        override suspend fun postReminder(reviewId: Long) = error("unexpected reminder")
+
         override suspend fun markDecided(messageId: Long, text: String) = Unit
     }
 

@@ -402,6 +402,7 @@ class BotApplication(private val config: BotConfig) {
         rejectionAudit,
         stats.job,
         marketplace?.pollJob,
+        verify?.maintenance,
         showcase?.let { ShowcaseJob(it) },
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
         reviewFeed?.let { ReviewFeedJob(it, config.marketplace.pollMinutes.minutes) },

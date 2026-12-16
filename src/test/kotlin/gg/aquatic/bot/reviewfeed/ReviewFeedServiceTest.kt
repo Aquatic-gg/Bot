@@ -9,6 +9,7 @@ import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.reconcile.RoleChangeLimiter
 import gg.aquatic.bot.reviewfeed.store.FeedState
+import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.test.runTest
 import java.time.Duration
 import java.time.Instant
@@ -19,7 +20,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ReviewFeedServiceTest {
-    private val store = InMemoryReviewFeedStore()
+    private val clock = MutableClock()
+    private val store = InMemoryReviewFeedStore(clock)
     private val channel = FakeReviewFeedChannel()
     private val provider = FakeReviewProvider()
     private val buyers = mutableSetOf<String>()
@@ -32,7 +34,7 @@ class ReviewFeedServiceTest {
         listOf(provider),
         { listOf(product) },
         channel,
-        ReviewFeedPlanner(store, BuyerBadgeSource { _, _, reviewers, _ -> reviewers.filter { it in buyers }.toSet() }),
+        ReviewFeedPlanner(store, BuyerBadgeSource { _, _, reviewers, _ -> reviewers.filter { it in buyers }.toSet() }, clock = clock),
         FeedWriter(store, channel, RoleChangeLimiter(4, 5_000, { now }, { now += it })),
     )
 
@@ -396,14 +398,45 @@ class ReviewFeedServiceTest {
     }
 
     @Test
-    fun `a post that keeps failing is given up on the fifth attempt and not tried again`() = runTest {
+    fun `five failed attempts start a fresh 24 hour delay every time`() = runTest {
         seededWith()
         lists(review("3"))
-        channel.failSends = 100
+        channel.failSends = 10
 
-        repeat(8) { service.pass() }
+        for (cycle in 1..2) {
+            repeat(5) { service.pass() }
+            clock.advance(Duration.ofHours(24).minusMillis(1))
+            service.pass()
+            assertEquals(FeedState.FAILED, store.row("3").state)
+            assertEquals(5 * cycle, channel.sends)
+            clock.advance(Duration.ofMillis(1))
+        }
+        service.pass()
+        assertEquals(11, channel.sends)
+        assertEquals(FeedState.POSTED, store.row("3").state)
+    }
+
+    @Test
+    fun `a failed post waits for a new sighting and readable history before adopting a delivered message`() = runTest {
+        seededWith(review("1"))
+        lists(review("1"), review("3"))
+        channel.failSends = 5
+        repeat(5) { service.pass() }
+        val planted = channel.plant(ReviewFeedCard("t", "d", false, footer("3"), null))
+        clock.advance(Duration.ofDays(2))
+        lists(review("1"))
+        service.pass()
 
         assertEquals(FeedState.FAILED, store.row("3").state)
+        lists(review("1"), review("3"))
+        channel.failReads = true
+        service.pass()
+        assertEquals(FeedState.PENDING, store.row("3").state)
+        assertEquals(0, store.row("3").attempts)
+        channel.failReads = false
+        service.pass()
+        assertEquals(planted, store.row("3").messageId)
+        assertEquals(FeedState.SEEDED, store.row("1").state)
         assertEquals(5, channel.sends)
     }
 
