@@ -31,6 +31,37 @@ class TextFetcherTest {
     private fun attachment(url: String, name: String = "latest.log") = TextSource.Attachment(name, 10, url)
 
     @Test
+    fun `a YAML download preserves indentation and does not trust the reported size`() = runBlocking {
+        val bytes = "parent:\n  enabled: true".toByteArray()
+        val source = attachment("https://cdn.discordapp.com/attachments/1/config.yaml", "config.yaml").copy(size = bytes.size.toLong())
+        answer = { bytes }
+        assertEquals(listOf("parent:", "  enabled: true"), assertNotNull(fetcher.fetch(source)).lines)
+        assertTrue(assertNotNull(fetcher.fetch(source.copy(size = 100))).truncated)
+        val overLimit = ("x: 1\n".repeat(26_214) + "abc").toByteArray()
+        answer = { overLimit }
+        assertTrue(assertNotNull(fetcher.fetch(source.copy(size = overLimit.size.toLong()))).truncated)
+    }
+
+    @Test
+    fun `a single overlong line marks the document incomplete`() = runBlocking {
+        val source = TextSource.Pasted("x".repeat(2_001))
+        assertTrue(assertNotNull(fetcher.fetch(source)).incomplete)
+        assertFalse(assertNotNull(fetcher.fetch(TextSource.Pasted("x".repeat(2_000)))).incomplete)
+    }
+
+    @Test
+    fun `a partial response is never validated as a complete YAML file`() = runBlocking {
+        status = HttpStatusCode.PartialContent
+        assertNull(fetcher.fetch(attachment("https://cdn.discordapp.com/attachments/1/a.yml", "a.yml")))
+    }
+
+    @Test
+    fun `a misleading log filename cannot send YAML to the log analyzer`() = runBlocking {
+        assertNull(fetcher.fetch(attachment("https://cdn.discordapp.com/attachments/1/a.yml")))
+        assertTrue(requested.isEmpty())
+    }
+
+    @Test
     fun `an attachment on the discord cdn is read`() = runBlocking {
         val input = fetcher.fetch(attachment("https://cdn.discordapp.com/attachments/1/2/latest.log?ex=abc"))
 

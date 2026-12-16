@@ -2,7 +2,7 @@ package gg.aquatic.bot.analysis.source
 
 import gg.aquatic.bot.analysis.AnalysisLimits
 
-/** Picks the texts of a message worth analyzing: log or text files first, then mclo.gs links, then pasted logs. */
+/** Picks log, text and YAML files first, then mclo.gs links, then pasted logs. */
 object SourceExtractor {
     private const val MIN_LOG_LINES = 3
     private val STACK_FRAME = Regex("""^\s*at [\w$.]+\(""")
@@ -12,7 +12,7 @@ object SourceExtractor {
     /** At most [AnalysisLimits.MAX_SOURCES] distinct sources of a message with [content] and [attachments]. */
     fun from(content: String, attachments: List<TextSource.Attachment>): List<TextSource> {
         val sources = LinkedHashSet<TextSource>()
-        attachments.filterTo(sources) { TextFetcher.hasTextExtension(it.name) }
+        attachments.filterTo(sources) { it.isYaml || TextFetcher.hasTextExtension(it.name) }
         for (token in content.split(WHITESPACE)) {
             MclogsLink.parse(token.trim('<', '>', '(', ')', '.', ',', '!', '?'))?.let(sources::add)
         }

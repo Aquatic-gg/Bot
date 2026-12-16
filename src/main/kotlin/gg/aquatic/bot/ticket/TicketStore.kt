@@ -9,6 +9,8 @@ import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.audit.Subjects
 import gg.aquatic.bot.config.TicketConfig
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.product.ProductStatus
+import gg.aquatic.bot.product.ProductTable
 import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
@@ -96,6 +98,13 @@ class TicketStore(
 
     suspend fun byThread(threadId: Long): Ticket? = database.transaction {
         selectTickets().where { TicketTable.threadId eq threadId }.singleOrNull()?.toTicket()
+    }
+
+    internal suspend fun configTarget(threadId: Long): Pair<String, String>? = database.transaction {
+        (TicketTable innerJoin ProductTable).selectAll().where {
+            (TicketTable.threadId eq threadId) and (TicketTable.status eq TicketStatus.OPEN.name) and
+                (ProductTable.status eq ProductStatus.ACTIVE.name)
+        }.singleOrNull()?.let { it[ProductTable.slug] to it[TicketTable.pluginVersion] }
     }
 
     fun claim(scope: AuditScope, ticketId: Long, staffDiscordId: Long): TicketChange = scope.tx.run {
