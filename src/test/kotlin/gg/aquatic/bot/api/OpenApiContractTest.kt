@@ -28,6 +28,7 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.discord.ModerationResult
 import gg.aquatic.bot.lookup.PunishmentHistory
 import gg.aquatic.bot.punishment.Punishment
+import gg.aquatic.bot.punishment.PunishmentEndKind
 import gg.aquatic.bot.punishment.MemberStandings
 import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentType
@@ -51,13 +52,18 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.product.ProductView
 import gg.aquatic.bot.testkit.MutableClock
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.HttpMethodRouteSelector
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -119,6 +125,12 @@ class OpenApiContractTest {
 
     private fun schemaProperties(name: String): JsonObject =
         spec.getValue("components").jsonObject.getValue("schemas").jsonObject.getValue(name).jsonObject
+
+    private fun property(schema: String, field: String): JsonObject =
+        schemaProperties(schema).getValue("properties").jsonObject.getValue(field).jsonObject
+
+    private fun referencedSchema(schema: String, field: String): JsonObject =
+        schemaProperties(property(schema, field).getValue("\$ref").jsonPrimitive.content.removePrefix("#/components/schemas/"))
 
     private fun propertyNames(name: String): Set<String> = schemaProperties(name).getValue("properties").jsonObject.keys
 
@@ -208,6 +220,45 @@ class OpenApiContractTest {
         }
     }
 
+    @Test
+    fun `a global punishment has a nullable product with the same fields as a license product`() {
+        val global = profile.copy(punishments = listOf(profile.punishments.single().copy(product = null)))
+        val past = PunishmentHistory.Past(3, PunishmentType.WARN, null, Instant.EPOCH, null, null, null)
+        val history = StaffJson.punishmentHistory(PunishmentHistory(1, listOf(past), 0))
+
+        assertEquals(JsonNull, StaffJson.profile(global).getValue("punishments").jsonArray.single().jsonObject.getValue("product"))
+        assertEquals(JsonNull, history.getValue("punishments").jsonArray.single().jsonObject.getValue("product"))
+        for (schema in listOf("LicensePunishment", "PunishmentPast")) {
+            val product = referencedSchema(schema, "product")
+            assertEquals(JsonPrimitive(true), product["nullable"], schema)
+            assertEquals(schemaProperties("LicenseProduct"), JsonObject(product - "nullable" - "description"), schema)
+        }
+    }
+
+    @Test
+    fun `the license source and status enums cover the values returned to staff`() {
+        for (schema in listOf("LicenseHeld", "AdminLicense")) {
+            assertEnum(schema, "source", LicenseSource.entries)
+            assertEnum(schema, "status", LicenseStatus.entries)
+        }
+        assertEnum("LicenseGrant", "status", listOf(SubuserStatus.PENDING, SubuserStatus.ACTIVE))
+        assertEnum("LicenseTicket", "status", TicketStatus.entries)
+    }
+
+    @Test
+    fun `the end kind enum also accepts null while a punishment is active`() {
+        for (schema in listOf("PunishmentPast", "PunishmentRecord")) {
+            assertEquals(JsonPrimitive(true), property(schema, "endKind")["nullable"], schema)
+            assertEnum(schema, "endKind", PunishmentEndKind.entries + null)
+        }
+    }
+
+    private fun assertEnum(schema: String, field: String, values: List<Enum<*>?>) {
+        val declared = property(schema, field)
+        assertEquals(JsonPrimitive("string"), declared["type"], "$schema.$field")
+        assertEquals(values.map { JsonPrimitive(it?.name) }.toSet(), declared.getValue("enum").jsonArray.toSet(), "$schema.$field")
+    }
+
     private fun auditEntry(id: Long, actor: Actor?, target: AuditTarget) =
         AuditEntry(id, OffsetDateTime.ofInstant(Instant.EPOCH, ZoneOffset.UTC), actor, AuditAction("punishment.create"), target, null, "a reason", null, null)
 
@@ -254,6 +305,10 @@ class OpenApiContractTest {
         assertEquals(page.keys, requiredNames("AuditPage"))
         assertEquals(rows.first().keys, propertyNames("AuditRow"))
         assertEquals(rows.first().keys, requiredNames("AuditRow"))
+        assertEquals(JsonNull, rows.last().getValue("actor"))
+        val actor = referencedSchema("AuditRow", "actor")
+        assertEquals(JsonPrimitive("object"), actor["type"])
+        assertEquals(JsonPrimitive(true), actor["nullable"])
         assertEquals(actors.flatMap { it.keys }.toSet(), propertyNames("AuditActor"))
         assertEquals(setOf("kind"), requiredNames("AuditActor"))
         assertEquals(targets.flatMap { it.keys }.toSet(), propertyNames("AuditTarget"))
@@ -265,6 +320,22 @@ class OpenApiContractTest {
         assertEquals(AuditRoutes.FIELDS, propertyNames("AuditSearchRequest"))
         assertEquals(PunishmentRoutes.PUNISH_FIELDS + WriteBody.REASON, propertyNames("PunishRequest"))
         assertEquals(PunishmentRoutes.PARDON_FIELDS + WriteBody.REASON, propertyNames("PardonRequest"))
+    }
+
+    @Test
+    fun `the documented internal error matches a failed catalog request`() = testApplication {
+        val guard = ApiRateGuard(MutableClock(), trustProxy = false, perClient = 10, total = 10)
+        val cache = CatalogCache(MutableClock()) { error("database unavailable") }
+        application { routing { with(PublicProductRoutes(cache, guard)) { install() } } }
+
+        val response = client.get(ApiEndpoint.LIST_PRODUCTS.path)
+        val internal = spec.getValue("components").jsonObject.getValue("responses").jsonObject.getValue("Internal").jsonObject
+        val media = internal.getValue("content").jsonObject.getValue("application/json").jsonObject
+
+        assertEquals(HttpStatusCode.InternalServerError, response.status)
+        assertEquals("#/components/schemas/Error", media.getValue("schema").jsonObject.getValue("\$ref").jsonPrimitive.content)
+        assertEquals(setOf("error"), requiredNames("Error"))
+        assertEquals(Json.parseToJsonElement(response.bodyAsText()), media["example"])
     }
 
     @Test
