@@ -64,6 +64,14 @@ class VerificationReviewSchemaIT {
     }
 
     @Test
+    fun `expiry frees the pending slot without claiming the payment`() {
+        val id = insert(payment = "42-7")
+        setStatus(id, ReviewStatus.EXPIRED)
+        insert(payment = "42-7")
+        insert(user = 2L, status = ReviewStatus.APPROVED, payment = "42-7")
+    }
+
+    @Test
     fun `a payment is approved for one review only, while pending and denied ones may name it freely`() {
         val first = insert(user = 1L, payment = "42-7")
         insert(user = 2L, payment = "42-7")

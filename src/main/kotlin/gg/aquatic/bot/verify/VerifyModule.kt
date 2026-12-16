@@ -13,6 +13,7 @@ import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.verify.review.CheckedReviewChannel
 import gg.aquatic.bot.verify.review.JdaReviewChannel
+import gg.aquatic.bot.verify.review.ReviewMaintenanceJob
 import gg.aquatic.bot.verify.review.ReviewService
 import gg.aquatic.bot.verify.review.ReviewStore
 import net.dv8tion.jda.api.entities.Guild
@@ -60,6 +61,7 @@ class VerifyModule(
         clock,
     )
 
+    val maintenance = ReviewMaintenanceJob(config, audited, reviewStore, channel, directMessages, clock)
     val command = VerifyCommand(providers, service, products, ::isReady)
     val buttons = VerifyButtons()
     val modals = VerifyModals(providers, service, reviews, ::isReady)

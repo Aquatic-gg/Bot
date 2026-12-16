@@ -3,6 +3,8 @@ package gg.aquatic.bot.verify.review
 import gg.aquatic.bot.audit.AuditBurstLimit
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.config.VerifyConfig
+import gg.aquatic.bot.discord.DirectMessageResult
 import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.license.LicenseCascade
 import gg.aquatic.bot.license.LicenseInactiveListener
@@ -28,9 +30,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.Tag
 import org.slf4j.LoggerFactory
 import java.time.Duration
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -42,6 +46,10 @@ class ReviewServiceIT {
         val posted = mutableListOf<ReviewCard>()
         val flags = mutableListOf<ClaimFlag>()
         val decided = mutableListOf<Pair<Long, String>>()
+        val reminders = mutableListOf<Long>()
+        var refuseReminder = false
+        var uncertainReminder = false
+        var failEdit = false
         var failPost = false
         var unfit = false
         private var nextId = 9000L
@@ -58,7 +66,14 @@ class ReviewServiceIT {
             flags += flag
         }
 
+        override suspend fun postReminder(reviewId: Long) {
+            if (refuseReminder) throw ReviewChannelUnavailable("offline")
+            reminders += reviewId
+            check(!uncertainReminder) { "connection lost" }
+        }
+
         override suspend fun markDecided(messageId: Long, text: String) {
+            check(!failEdit)
             decided += messageId to text
         }
     }
@@ -123,6 +138,106 @@ class ReviewServiceIT {
     }
 
     private fun licensesOf(user: Long) = runBlocking { fixture.licenses.licensesOf(user) }
+
+    private fun maintenance() = ReviewMaintenanceJob(
+        VerifyConfig(42, reminderDays = 2, expiryDays = 7), fixture.audited, reviews, CheckedReviewChannel(channel),
+        fixture.dms, fixture.clock,
+    )
+
+    private fun pending(user: Long = 1L, withoutMessage: Boolean = false): Long {
+        val id = submitted(user, ref = null)
+        runBlocking {
+            fixture.database.transaction {
+                VerificationReviewTable.update({ VerificationReviewTable.id eq id }) {
+                    it[createdAt] = fixture.clock.instant().atOffset(ZoneOffset.UTC)
+                    if (withoutMessage) it[messageId] = null
+                }
+            }
+        }
+        return id
+    }
+
+    @Test
+    fun `only one reminder survives concurrent jobs and a restart at the configured ages`() {
+        val id = pending()
+        fixture.clock.advance(Duration.ofDays(2).minusSeconds(1))
+        runBlocking { maintenance().run() }
+        assertTrue(channel.reminders.isEmpty())
+        fixture.clock.advance(Duration.ofSeconds(1))
+        runBlocking {
+            (1..4).map { async(Dispatchers.IO) { maintenance().run() } }.awaitAll()
+            maintenance().run()
+        }
+        assertEquals(listOf(id), channel.reminders)
+        assertEquals(1, auditRows("verify.review_reminder_attempt"))
+        fixture.clock.advance(Duration.ofDays(5).minusSeconds(1))
+        runBlocking { maintenance().run() }
+        assertEquals(ReviewStatus.PENDING, status(id))
+        fixture.clock.advance(Duration.ofSeconds(1))
+        runBlocking { repeat(2) { maintenance().run() } }
+        assertEquals(ReviewStatus.EXPIRED, status(id))
+        assertEquals(1, auditRows("verify.review_expire"))
+        assertEquals(9000L, channel.decided.single().first)
+        assertTrue(fixture.dms.to(1L).single().contains("/verify manual"))
+        assertEquals(DecideResult.AlreadyDecided, approve(id))
+        assertIs<SubmitResult.Submitted>(submit(1L))
+    }
+
+    @Test
+    fun `a definitely unposted reminder waits for recovery but an uncertain send is not repeated`() {
+        val id = pending()
+        fixture.clock.advance(Duration.ofDays(2))
+        channel.unfit = true
+        runBlocking { maintenance().run() }
+        channel.unfit = false
+        channel.refuseReminder = true
+        runBlocking { maintenance().run() }
+        assertTrue(channel.reminders.isEmpty())
+        channel.refuseReminder = false
+        channel.uncertainReminder = true
+        runBlocking { maintenance().run() }
+        channel.uncertainReminder = false
+        runBlocking { maintenance().run() }
+        assertEquals(listOf(id), channel.reminders)
+    }
+
+    @Test
+    fun `expiry skips reminders even with no card and a failed edit cannot prevent the private notice`() {
+        val missing = pending(withoutMessage = true)
+        val closed = pending(2L)
+        val other = pending(3L)
+        fixture.dms.results[2L] = DirectMessageResult.Closed
+        channel.failEdit = true
+        channel.unfit = true
+        fixture.clock.advance(Duration.ofDays(7))
+        runBlocking { maintenance().run() }
+        assertTrue(channel.reminders.isEmpty())
+        for (id in listOf(missing, closed, other)) assertEquals(ReviewStatus.EXPIRED, status(id))
+        for (user in 1L..3L) assertTrue(fixture.dms.to(user).single().contains("/verify manual"))
+    }
+
+    @Test
+    fun `expiry racing approval leaves one decision and never expires a granted license`() {
+        val id = pending()
+        fixture.clock.advance(Duration.ofDays(7))
+        val result = runBlocking {
+            val decision = async(Dispatchers.IO) { service.decide(staff, true, id, true, reason, null) }
+            val expiry = async(Dispatchers.IO) { maintenance().run() }
+            expiry.await()
+            decision.await()
+        }
+        if (result is DecideResult.Approved) {
+            assertEquals(ReviewStatus.APPROVED, status(id))
+            assertEquals(1, licensesOf(1L).size)
+        } else {
+            assertEquals(DecideResult.AlreadyDecided, result)
+            assertEquals(ReviewStatus.EXPIRED, status(id))
+            assertTrue(licensesOf(1L).isEmpty())
+        }
+        assertEquals(1, auditRows("verify.review_expire") + auditRows("verify.review_approve"))
+        assertEquals(1, channel.decided.size)
+        assertEquals(1, fixture.dms.to(1L).size)
+    }
 
     @Test
     fun `a submission is stored pending, posted to staff with its message id and audited`() {

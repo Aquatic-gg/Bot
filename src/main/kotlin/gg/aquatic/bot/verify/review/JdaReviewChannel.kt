@@ -35,6 +35,10 @@ class JdaReviewChannel(
         channel().sendMessage(flagData(flag)).await()
     }
 
+    override suspend fun postReminder(reviewId: Long) {
+        channel().sendMessage(ReviewText.reminder(reviewId)).setAllowedMentions(emptySet()).await()
+    }
+
     override suspend fun markDecided(messageId: Long, text: String) {
         channel().editMessageById(messageId, text).setAllowedMentions(emptySet()).setComponents().await()
     }

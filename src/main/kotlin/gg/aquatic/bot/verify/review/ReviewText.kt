@@ -6,6 +6,12 @@ import gg.aquatic.bot.product.Marketplace
 internal object ReviewText {
     fun cardTitle(reviewId: Long) = "Purchase verification #$reviewId"
 
+    fun reminder(reviewId: Long) = "Reminder: ${cardTitle(reviewId)} is awaiting a staff decision."
+
+    fun expired(reviewId: Long) = "${cardTitle(reviewId)} expired without a staff decision."
+
+    fun dmExpired(reviewId: Long) = "${expired(reviewId)} Please try again with `/verify manual` and a fresh upload."
+
     fun cardBody(userId: Long, marketplace: Marketplace, productName: String) =
         "<@$userId> asks to be verified as a buyer of **$productName** on ${marketplace.name}."
 
