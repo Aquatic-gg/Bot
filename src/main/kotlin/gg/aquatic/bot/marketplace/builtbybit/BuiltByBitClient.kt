@@ -9,7 +9,6 @@ import gg.aquatic.bot.stats.source.JsonFields
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -41,8 +40,10 @@ class BuiltByBitClient(
         if (resourceIds.isEmpty() || buyerIds.isEmpty()) return ProviderResult.Failed("no ids to look up")
         if ((resourceIds + buyerIds).any { it < 1 }) return ProviderResult.Failed("invalid id")
         val query = ids("resource_ids", resourceIds) + "&" + ids("buyer_ids", buyerIds)
+        // Licenses have no stable ID. Different start dates can produce the same projected license.
+        val seen = HashSet<JsonElement>()
         return list("licenses", "license", query) { row ->
-            BuiltByBitLicenses.read(row)?.takeIf { it.contentId in resourceIds && it.buyerId in buyerIds }
+            BuiltByBitLicenses.read(row)?.takeIf { it.contentId in resourceIds && it.buyerId in buyerIds && seen.add(row) }
         }
     }
 
@@ -58,9 +59,10 @@ class BuiltByBitClient(
         if (resourceIds.isEmpty() || buyerIds.isEmpty() || externalTids.isEmpty()) return ProviderResult.Failed("no ids to look up")
         if ((resourceIds + buyerIds).any { it < 1 } || externalTids.any { !TRANSACTION.matches(it) }) return ProviderResult.Failed("invalid id")
         val query = listOf(ids("resource_ids", resourceIds), ids("buyer_ids", buyerIds), ids("external_tids", externalTids)).joinToString("&")
+        val seen = HashSet<Long>()
         return list("purchases", "purchase", query) { row ->
             BuiltByBitPurchase.read(row)?.takeIf {
-                it.contentId in resourceIds && it.buyerId in buyerIds && it.externalTid in externalTids
+                it.contentId in resourceIds && it.buyerId in buyerIds && it.externalTid in externalTids && seen.add(it.purchaseId)
             }
         }
     }
@@ -68,8 +70,9 @@ class BuiltByBitClient(
     /** Every review of [resourceId], all pages. */
     suspend fun reviews(resourceId: Long): ProviderResult<List<BuiltByBitReview>> {
         if (resourceId < 1) return ProviderResult.Failed("invalid id")
+        val seen = HashSet<Long>()
         return list("reviews", "review", ids("resource_ids", listOf(resourceId))) { row ->
-            BuiltByBitReview.read(row)?.takeIf { it.resourceId == resourceId }
+            BuiltByBitReview.read(row)?.takeIf { it.resourceId == resourceId && seen.add(it.reviewId) }
         }
     }
 
@@ -132,23 +135,26 @@ class BuiltByBitClient(
         reader: (JsonElement) -> T?,
     ): ProviderResult<Page<T>> {
         val root = JsonFields.parse(body) as? JsonObject ?: return ProviderResult.Failed("malformed body")
-        if ((root["result"] as? JsonPrimitive)?.contentOrNull == "error") {
-            val code = (JsonFields.member(root, "error", "code") as? JsonPrimitive)?.contentOrNull
-            return ProviderResult.Failed("api error ${code?.takeIf { ERROR_CODE.matches(it) } ?: "unknown"}")
+        if (root["result"] == JsonPrimitive("error")) {
+            val limited = JsonFields.member(root, "error", "code") == JsonPrimitive("rate_limited")
+            return ProviderResult.Failed(if (limited) "api error rate_limited" else "api error")
         }
         if (root["result"] != JsonPrimitive("success")) return ProviderResult.Failed("malformed body")
         val rows = JsonFields.array(JsonFields.member(root, "data", endpoint)) ?: return ProviderResult.Failed("malformed body")
         val invalid = ProviderResult.Failed("inconsistent pagination", unreadable = true)
         val stats = JsonFields.member(root, "data", "stats") as? JsonObject ?: return invalid
-        val maxPage = JsonFields.count(stats["max_page"]) ?: return invalid
+        val maxPage = count(stats["max_page"]) ?: return invalid
         if (maxPage > MAX_PAGES) return ProviderResult.Failed("too many pages", unreadable = true)
-        val perPage = JsonFields.count(stats["per_page"])?.takeIf { it in 1..PER_PAGE } ?: return invalid
-        val total = JsonFields.count(stats["total"]) ?: return invalid
-        if (JsonFields.count(stats["page"]) != page || page > maxPage.coerceAtLeast(1)) return invalid
+        val perPage = count(stats["per_page"])?.takeIf { it in 1..PER_PAGE } ?: return invalid
+        val total = count(stats["total"])?.takeIf { it <= MAX_PAGES * perPage } ?: return invalid
+        if (count(stats["page"]) != page || page > maxPage.coerceAtLeast(1)) return invalid
         if (maxPage != (total + perPage - 1) / perPage || rows.size != minOf(perPage, total - (page - 1) * perPage)) return invalid
         val read = rows.map { reader(it) ?: return ProviderResult.Failed("malformed $noun", unreadable = true) }
         return ProviderResult.Ok(Page(read, maxPage, total, perPage))
     }
+
+    private fun count(value: JsonElement?): Int? =
+        (value as? JsonPrimitive)?.takeUnless { it.isString }?.content?.takeIf { COUNT.matches(it) }?.toIntOrNull()
 
     private fun <T : Comparable<T>> ids(name: String, values: Collection<T>) =
         values.distinct().sorted().joinToString(",", prefix = "$name=")
@@ -169,7 +175,7 @@ class BuiltByBitClient(
         private const val MILLISECOND_THRESHOLD_SECONDS = 3_600L
         private val HOSTS = setOf(HOST)
         private val TRANSACTION = Regex("^[A-Za-z0-9_-]{1,64}$")
-        private val ERROR_CODE = Regex("^[A-Za-z0-9_.-]{1,40}$")
+        private val COUNT = Regex("0|[1-9][0-9]{0,9}")
         private val DEFAULT_WAIT = 60.seconds
         private val MIN_WAIT = 1.seconds
         private val MAX_WAIT = 15.minutes

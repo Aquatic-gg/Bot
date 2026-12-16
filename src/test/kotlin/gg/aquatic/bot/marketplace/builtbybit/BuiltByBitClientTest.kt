@@ -50,6 +50,62 @@ class BuiltByBitClientTest {
     }
 
     @Test
+    fun `a replayed license on an advancing page cannot hide another buyer`() {
+        val fetcher = FakeFetcher().answerJson(url(1), page(2, 7)).answerJson(url(2), page(2, 7, 2))
+        assertEquals(ProviderResult.Failed("malformed license", unreadable = true), licenses(fetcher))
+    }
+
+    @Test
+    fun `licenses with different start dates for the same payment remain distinct`() {
+        fun license(number: Int, start: Long) = page(2, 7, number)
+            .replace("\"active\":true", "\"active\":true,\"purchase_id\":9,\"start_date\":$start")
+        val fetcher = FakeFetcher()
+            .answerJson(url(1), license(1, 1700000000))
+            .answerJson(url(2), license(2, 1700000001))
+        val result = assertIs<ProviderResult.Ok<List<BuiltByBitLicense>>>(licenses(fetcher))
+        assertEquals(listOf(7L, 7L), result.value.map { it.buyerId })
+    }
+
+    @Test
+    fun `a purchase id repeated with a different transaction on one page invalidates the response`() {
+        val url = "https://api.builtbybit.com/v2/resources/creator/purchases?resource_ids=42&buyer_ids=7&external_tids=A,B&page=1&per_page=100"
+        fun purchase(tid: String) = """{"purchase_id":9,"content_type":"resource","content_id":42,"buyer_id":7,"external_tid":"$tid"}"""
+        val body = """{"result":"success","data":{"purchases":[${purchase("A")},${purchase("B")}],
+            "stats":{"page":1,"per_page":100,"total":2,"max_page":1}}}"""
+        val client = BuiltByBitClient(FakeFetcher().answerJson(url, body), token)
+        val result = runBlocking { client.purchases(listOf(42L), listOf(7L), listOf("A", "B")) }
+        assertEquals(ProviderResult.Failed("malformed purchase", unreadable = true), result)
+    }
+
+    @Test
+    fun `a repeated review id with an edited message invalidates the response`() {
+        val url = "https://api.builtbybit.com/v2/resources/creator/reviews?resource_ids=42&page=1&per_page=100"
+        fun review(text: String) = """{"review_id":1,"resource_id":42,"reviewer_id":7,"stars":5,"message":"$text","created_at":1700000000}"""
+        val body = """{"result":"success","data":{"reviews":[${review("first")},${review("edited")}],
+            "stats":{"page":1,"per_page":100,"total":2,"max_page":1}}}"""
+        val client = BuiltByBitClient(FakeFetcher().answerJson(url, body), token)
+        assertEquals(ProviderResult.Failed("malformed review", unreadable = true), runBlocking { client.reviews(42L) })
+    }
+
+    @Test
+    fun `a fractional total cannot round to a complete page`() {
+        val body = page(1, 7).replace("\"total\":1", "\"total\":1.00000000000000001")
+        assertEquals(ProviderResult.Failed("inconsistent pagination", unreadable = true), licenses(FakeFetcher().answerJson(url(1), body)))
+    }
+
+    @Test
+    fun `a tiny total cannot underflow to an empty result`() {
+        val body = """{"result":"success","data":{"licenses":[],"stats":{"page":1,"per_page":1,"total":1e-500,"max_page":0}}}"""
+        assertEquals(ProviderResult.Failed("inconsistent pagination", unreadable = true), licenses(FakeFetcher().answerJson(url(1), body)))
+    }
+
+    @Test
+    fun `an upstream transaction identifier in the error code stays out of the failure reason`() {
+        val body = """{"result":"error","error":{"code":"TX-789654"}}"""
+        assertEquals(ProviderResult.Failed("api error"), licenses(FakeFetcher().answerJson(url(1), body)))
+    }
+
+    @Test
     fun `an unrequested buyer on a later page invalidates the first page`() {
         val fetcher = FakeFetcher().answerJson(url(1), page(2, 7)).answerJson(url(2), page(2, 9, 2))
         assertEquals(ProviderResult.Failed("malformed license", unreadable = true), licenses(fetcher))
