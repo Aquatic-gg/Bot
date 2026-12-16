@@ -30,7 +30,7 @@ class ChargebackHookIT {
     private val store = PunishmentStore(
         fixture.database,
         fixture.audited,
-        PunishmentCascade(ReconcileTrigger { fixture.reconciled += it }, fixture.dms, LicenseInactiveListener { id, _, _ -> fixture.inactive += id }),
+        PunishmentCascade(ReconcileTrigger.None, fixture.dms, LicenseInactiveListener.None),
         fixture.grants,
         fixture.licenses,
         fixture.policies,
