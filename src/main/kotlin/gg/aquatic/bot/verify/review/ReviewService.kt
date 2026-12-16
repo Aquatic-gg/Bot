@@ -14,7 +14,7 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
-import gg.aquatic.bot.marketplace.PurchaseLinks
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.Blacklist
 import gg.aquatic.bot.punishment.PaymentRef

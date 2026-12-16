@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.store
 
 /** The outcome of storing a purchase. */
 sealed interface PurchaseInsert {
