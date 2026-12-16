@@ -11,11 +11,14 @@ import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.privacy.ErasureCutoffTable
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inSubQuery
 import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Instant
@@ -87,10 +90,18 @@ class TranscriptStore(private val database: Database) {
         TicketTable.selectAll().where { TicketTable.id eq ticketId }.singleOrNull()?.get(TicketTable.transcriptState)?.let(TranscriptState::valueOf)
     }
 
-    /** Deletes the stored transcripts created before [before]; the tickets keep their state, only the text is gone. */
+    /** Lock pending tickets before deleting text, so a concurrent save cannot restart retention. */
     suspend fun purgeBefore(before: Instant): Int = database.transaction {
         val horizon = before.atOffset(ZoneOffset.UTC)
-        TicketTranscriptTable.deleteWhere { createdAt less horizon }
+        val oldBodies = TicketTranscriptTable.select(TicketTranscriptTable.ticketId).where { TicketTranscriptTable.createdAt less horizon }
+        TicketTable.update({
+            (TicketTable.transcriptState eq TranscriptState.PENDING.name) and
+                ((TicketTable.closedAt less horizon) or (TicketTable.id inSubQuery oldBodies))
+        }) {
+            it[transcriptState] = TranscriptState.UNDELIVERABLE.name
+        }
+        val oldTickets = TicketTable.select(TicketTable.id).where { TicketTable.closedAt less horizon }
+        TicketTranscriptTable.deleteWhere { (createdAt less horizon) or (ticketId inSubQuery oldTickets) }
     }
 
     /** Moves a PENDING transcript to [state]; false when it was not PENDING, so a finish that lost a race records nothing twice. */

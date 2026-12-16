@@ -1,5 +1,6 @@
 package gg.aquatic.bot.ticket
 
+import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
@@ -121,6 +122,40 @@ class TranscriptErasureIT {
         assertNull(transcripts.body(ticket.id))
         val audit = AuditLog(database).history(AuditTarget(AuditTargetKind.USER, ticket.openerSubject))
         assertEquals(1, audit.count { it.action.value == "ticket.erase_transcript" })
+    }
+
+    @Test
+    fun `retention settles a failed delivery before removing its stored body`() = runBlocking {
+        val ticket = open()
+        close(ticket)
+        database.transaction {
+            TicketTable.update({ TicketTable.id eq ticket.id }) { it[transcriptState] = "PENDING" }
+            TicketTranscriptTable.update({ TicketTranscriptTable.ticketId eq ticket.id }) {
+                it[createdAt] = clock.instant().minus(Duration.ofDays(31)).atOffset(ZoneOffset.UTC)
+            }
+        }
+        TicketTranscriptRetentionJob(transcripts, 30, clock).run()
+        TranscriptWriter(transcripts, discord).finish(ticket)
+        assertNull(transcripts.body(ticket.id))
+        assertEquals(1, discord.dms.size)
+        assertEquals(ErasureResult.ERASED, erase(9L))
+    }
+
+    @Test
+    fun `retention ends pending imports even if no transcript was saved`() = runBlocking {
+        val ticket = open()
+        fixtures.audited.write(Actor.Staff(111L), fixtures.reason) { store.close(it, ticket.id, 111L, CloseKind.STAFF) }
+        val retention = TicketTranscriptRetentionJob(transcripts, 30, clock)
+        clock.advance(Duration.ofDays(30))
+        retention.run()
+        assertEquals(TranscriptState.PENDING, transcripts.state(ticket.id))
+        clock.advance(Duration.ofSeconds(1))
+        retention.run()
+        TranscriptWriter(transcripts, discord).finish(ticket)
+        assertNull(transcripts.save(ticket, history))
+        assertNull(transcripts.body(ticket.id))
+        assertTrue(discord.dms.isEmpty())
+        assertEquals(ErasureResult.ERASED, erase(9L))
     }
 
     @Test
