@@ -105,6 +105,21 @@ class UserLookupRoutesTest {
     }
 
     @Test
+    fun `profile and license reads use the signed ids even when the query names other records`() = testApplication {
+        serve()
+        coEvery { lookup.profile(any(), any(), any(), any()) } returns UserProfile(MEMBER, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        coEvery { lookup.license(any(), any(), any(), any()) } returns LicenseDetail(MEMBER, held, emptyList())
+
+        val profile = call(HttpMethod.Get, "$USERS/$MEMBER", query = "?userId=333")
+        val license = call(HttpMethod.Get, "/api/v1/admin/licenses/90", query = "?licenseId=91")
+
+        assertEquals(HttpStatusCode.OK, profile.status)
+        assertEquals(HttpStatusCode.OK, license.status)
+        coVerify(exactly = 1) { lookup.profile(Actor.Staff(STAFF), setOf(READER_ROLE), MEMBER, any()) }
+        coVerify(exactly = 1) { lookup.license(Actor.Staff(STAFF), setOf(READER_ROLE), 90L, any()) }
+    }
+
+    @Test
     fun `a license detail answers the holder and the grants, an unknown license is 404`() = testApplication {
         serve()
         coEvery { lookup.license(any(), any(), 90, any()) } returns LicenseDetail(MEMBER, held, emptyList())
