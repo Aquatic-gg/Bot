@@ -590,7 +590,7 @@
     "/api/v1/admin/punishments/{punishmentId}/pardon": {
       "post": {
         "operationId": "pardonPunishment",
-        "summary": "End an active punishment, like /pardon (a mute's timeout is lifted); needs punishments.manage",
+        "summary": "End an active punishment like /pardon, preserving any other active mutes. Requires punishments.manage",
         "parameters": [
           { "$ref": "#/components/parameters/PunishmentId" },
           { "$ref": "#/components/parameters/BotKey" },
@@ -1428,7 +1428,7 @@
       "DiscordTimeout": {
         "type": "object",
         "nullable": true,
-        "description": "The timeout Discord was asked for or lifted; null for every type but a mute. The punishment stays stored when Discord refused it",
+        "description": "Result of updating the guild timeout to the latest active mute expiry across all products or clearing it when none remain. Null for other types. The recorded change stands if the update fails",
         "required": ["applied", "problem"],
         "properties": {
           "applied": { "type": "boolean" },
