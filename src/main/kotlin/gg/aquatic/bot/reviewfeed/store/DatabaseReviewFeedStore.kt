@@ -68,6 +68,18 @@ class DatabaseReviewFeedStore(private val database: Database) : ReviewFeedStore 
         } > 0
     }
 
+    override suspend fun retryFailed(entry: FeedEntry): Boolean = database.transaction {
+        ReviewFeedTable.update({
+            key(entry.marketplace, entry.reviewRef) and
+                (ReviewFeedTable.state eq FeedState.FAILED.name) and (ReviewFeedTable.updatedAt eq entry.updatedAt)
+        }) {
+            it[state] = FeedState.PENDING.name
+            it[attempts] = ZERO
+            it[misses] = ZERO
+            it[updatedAt] = CurrentTimestampWithTimeZone
+        } > 0
+    }
+
     override suspend fun markPosted(marketplace: Marketplace, reviewRef: String, channelId: Long, messageId: Long, contentHash: String): Boolean =
         database.transaction {
             ReviewFeedTable.update({ key(marketplace, reviewRef) and (ReviewFeedTable.state eq FeedState.PENDING.name) }) {
@@ -137,6 +149,7 @@ class DatabaseReviewFeedStore(private val database: Database) : ReviewFeedStore 
         contentHash = this[ReviewFeedTable.contentHash],
         misses = this[ReviewFeedTable.misses].toInt(),
         attempts = this[ReviewFeedTable.attempts].toInt(),
+        updatedAt = this[ReviewFeedTable.updatedAt],
     )
 
     private companion object {
