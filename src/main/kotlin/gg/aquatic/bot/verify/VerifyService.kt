@@ -85,12 +85,11 @@ class VerifyService(
     }
 
     private suspend fun link(userId: Long, marketplace: Marketplace, linker: PurchaseLinker, purchases: List<MarketplacePurchase>): String {
-        val outcomes = purchases.map { it to linker.link(userId, it) }
-        outcomes.filter { it.second == LinkResult.AlreadyClaimed }.forEach { (purchase, _) ->
-            flagConflict(purchase, userId)
+        val outcomes = purchases.map { purchase ->
+            linker.link(userId, purchase) { subject -> flagConflict(purchase, userId, subject) }
         }
-        val licenses = outcomes.mapNotNull {
-            when (val result = it.second) {
+        val licenses = outcomes.mapNotNull { result ->
+            when (result) {
                 is LinkResult.Linked -> result.license
                 is LinkResult.AlreadyLinked -> result.license
                 else -> null
@@ -99,21 +98,21 @@ class VerifyService(
         if (licenses.isNotEmpty()) {
             val owned = licenses.map { it.productId }.toSet()
             val names = products().filter { it.id in owned }.map { it.name }
-            val fresh = outcomes.any { it.second is LinkResult.Linked }
+            val fresh = outcomes.any { it is LinkResult.Linked }
             return if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED
         }
         val text = when {
-            outcomes.any { it.second == LinkResult.AlreadyClaimed } -> VerifyText.CLAIMED
-            outcomes.any { it.second is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED
+            LinkResult.AlreadyClaimed in outcomes -> VerifyText.CLAIMED
+            outcomes.any { it is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED
             else -> VerifyText.NO_MATCH
         }
         return failed(userId, marketplace, text)
     }
 
     /** Best effort: a failing holder lookup must not turn the purchases linked in the same claim into a failure. */
-    private suspend fun flagConflict(purchase: MarketplacePurchase, userId: Long) {
+    private suspend fun flagConflict(purchase: MarketplacePurchase, userId: Long, subject: Long) {
         try {
-            holderOf(purchase.payment)?.let { flags.conflict(purchase.payment, userId, it, purchase.productId) }
+            holderOf(purchase.payment)?.let { flags.conflict(purchase.payment, userId, it, purchase.productId, subject) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

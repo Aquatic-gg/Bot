@@ -5,6 +5,7 @@ import gg.aquatic.bot.audit.AuditBurstLimit
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.audit.Subjects
 import gg.aquatic.bot.config.VerifyConfig
 import gg.aquatic.bot.discord.DirectMessageResult
 import gg.aquatic.bot.expiry.ExpiryFixture
@@ -166,15 +167,42 @@ class ReviewServiceIT {
         )
         assertIs<DecideResult.Approved>(approve(submitted(12L), duration = Duration.ofHours(1)))
         fixture.clock.advance(Duration.ofHours(2))
-        limited.conflict(payment, 13L, 12L, product)
-        limited.conflict(payment, 14L, 12L, product)
+        suspend fun claimant(id: Long) = fixture.database.transaction { Subjects.idOf(this, id) }
+        limited.conflict(payment, 13L, 12L, product, claimant(13L))
+        limited.conflict(payment, 14L, 12L, product, claimant(14L))
         assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(12L), staff, reviewed = true))
-        limited.conflict(payment, 15L, 12L, product)
+        limited.conflict(payment, 15L, 12L, product, claimant(15L))
         assertEquals(
             listOf(ClaimFlag(Marketplace.BUILTBYBIT, "42-7", 13L, 12L), ClaimFlag(Marketplace.BUILTBYBIT, "42-7", 14L, 12L)),
             channel.flags,
         )
         assertEquals(1, auditRows("verify.claim_conflict"))
+    }
+
+    @Test
+    fun `a claim conflict cannot restore its erased claimant or report a new identity at the audit limit`() = runBlocking {
+        val privacy = ErasureService(fixture.database, fixture.clock)
+        val limited = ClaimFlags(
+            fixture.audited, channel, fixture.clock,
+            AuditBurstLimit(fixture.clock, 1, "claim conflicts", LoggerFactory.getLogger(ReviewServiceIT::class.java)),
+        )
+        val purchase = MarketplacePurchase(payment, "7", product, null, PurchaseState.Active(null))
+        assertIs<LinkResult.Linked>(linker.link(12L, purchase))
+        val decisions = mutableListOf<Long>()
+        for (claimant in listOf(13L, 14L)) {
+            val result = linker.link(claimant, purchase) { original ->
+                decisions += original
+                assertEquals(original, fixture.database.transaction { Subjects.existing(this, claimant) })
+                assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(claimant), staff, reviewed = true))
+                val current = if (claimant == 14L) fixture.database.transaction { Subjects.idOf(this, claimant) } else null
+                limited.conflict(payment, claimant, 12L, product, original)
+                assertEquals(current, fixture.database.transaction { Subjects.existing(this, claimant) })
+            }
+            assertEquals(LinkResult.AlreadyClaimed, result)
+        }
+        assertEquals(2, decisions.distinct().size)
+        assertEquals(emptyList(), channel.flags)
+        assertEquals(0, auditRows("verify.claim_conflict"))
     }
 
     @Test

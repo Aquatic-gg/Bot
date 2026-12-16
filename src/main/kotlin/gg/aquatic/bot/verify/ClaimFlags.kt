@@ -8,6 +8,7 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.audit.Subjects
 import gg.aquatic.bot.privacy.ErasedPaymentTable
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.verify.review.ClaimFlag
@@ -38,9 +39,9 @@ class ClaimFlags(
     private var lastDropLogged: Instant = Instant.MIN
 
     /** [holderId] already holds [payment]; [claimantId] asked for it. */
-    suspend fun conflict(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?) {
+    suspend fun conflict(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?, claimantSubject: Long) {
         if (!firstSighting(payment, claimantId)) return
-        if (!canReport(payment, claimantId, holderId, productId)) return
+        if (!canReport(payment, claimantId, holderId, productId, claimantSubject)) return
         try {
             channel.postFlag(ClaimFlag(payment.marketplace, payment.reference, claimantId, holderId))
         } catch (cancellation: CancellationException) {
@@ -50,13 +51,13 @@ class ClaimFlags(
         }
     }
 
-    private suspend fun canReport(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?): Boolean {
+    private suspend fun canReport(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?, claimantSubject: Long): Boolean {
         val record = burst.admit()
         try {
             return audited.write(ACTOR, REASON) { scope ->
-                // The conflicting holder could have been erased since the claim transaction finished.
+                // Either party could have been erased since the claim transaction finished.
                 scope.tx.exec("LOCK TABLE erased_payments IN ROW SHARE MODE")
-                if (ErasedPaymentTable.contains(scope.tx, payment)) {
+                if (Subjects.existing(scope.tx, claimantId) != claimantSubject || ErasedPaymentTable.contains(scope.tx, payment)) {
                     scope.noChange()
                     return@write false
                 }
@@ -64,9 +65,9 @@ class ClaimFlags(
                     scope.noChange()
                     return@write true
                 }
-                scope.record(
+                scope.recordResolved(
                     ACTION,
-                    AuditTarget(AuditTargetKind.USER, scope.subject(claimantId)),
+                    AuditTarget(AuditTargetKind.USER, claimantSubject),
                     after = Snapshot(
                         mapOf(
                             "marketplace" to payment.marketplace.name,
@@ -74,7 +75,7 @@ class ClaimFlags(
                             "holder" to scope.pseudonym(holderId),
                         ),
                     ),
-                    affected = claimantId,
+                    affectedId = claimantSubject,
                 )
                 true
             }

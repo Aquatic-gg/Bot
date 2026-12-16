@@ -39,7 +39,7 @@ class ClaimFlagsTest {
     fun `a database failure withholds the flag because the payment could have been erased`() = runTest {
         coEvery { audited.write<Any?>(any(), any(), any()) } throws IllegalStateException("database is down")
 
-        flags.conflict(payment, 2L, 1L, 5L)
+        flags.conflict(payment, 2L, 1L, 5L, claimantSubject = 72L)
 
         assertEquals(emptyList(), channel.flags)
     }

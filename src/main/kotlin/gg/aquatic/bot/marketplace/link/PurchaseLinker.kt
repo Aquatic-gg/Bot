@@ -37,7 +37,8 @@ class PurchaseLinker(
     private val clock: Clock = Clock.systemUTC(),
     private val otherClaims: OtherClaims = OtherClaims.None,
 ) {
-    suspend fun link(holderDiscordId: Long, purchase: MarketplacePurchase): LinkResult {
+    /** [onConflict] runs after commit with the claimant's subject as it was when the conflict was detected. */
+    suspend fun link(holderDiscordId: Long, purchase: MarketplacePurchase, onConflict: (suspend (Long) -> Unit)? = null): LinkResult {
         val verdict = guard.check(holderDiscordId, purchase.payment, purchase.productId)
         if (verdict != VerificationVerdict.Allowed) return LinkResult.Blacklisted(verdict)
         val state = purchase.state as? PurchaseState.Active ?: return LinkResult.NotActive
@@ -45,6 +46,14 @@ class PurchaseLinker(
         if (expiresAt != null && !expiresAt.isAfter(clock.instant())) return LinkResult.Expired
         val source = LicenseSource.valueOf(purchase.payment.marketplace.name)
         return audited.write(ACTOR, REASON) { scope ->
+            fun conflict(): LinkResult {
+                if (onConflict != null) {
+                    val subject = scope.subject(holderDiscordId)
+                    scope.afterCommit { onConflict(subject) }
+                }
+                return LinkResult.AlreadyClaimed
+            }
+            scope.tx.exec("LOCK TABLE erased_payments IN ROW SHARE MODE")
             links.lockPayment(scope, purchase.payment)
             // The poller's commit locks the poll state, then the row, then the license; a claim of a stored purchase takes them in that order too.
             if (links.peekStatus(scope, purchase.payment) != null) links.lockPollState(scope, purchase.payment.marketplace)
@@ -52,14 +61,18 @@ class PurchaseLinker(
             if (existing != null) {
                 scope.noChange()
                 val license = licenses.read(scope.tx, listOf(existing.licenseId)).single()
-                if (license.holderDiscordId != holderDiscordId) return@write LinkResult.AlreadyClaimed
+                if (license.holderDiscordId != holderDiscordId) return@write conflict()
                 if (existing.status != PurchaseLinkStatus.EXPIRED) return@write LinkResult.AlreadyLinked(license)
                 return@write renewed(scope, existing, license, expiresAt)
             }
             val other = otherClaims.claimantOf(scope, purchase.payment)
-            if ((other != null && other != holderDiscordId) || ErasedPaymentTable.contains(scope.tx, purchase.payment)) {
+            if (ErasedPaymentTable.contains(scope.tx, purchase.payment)) {
                 scope.noChange()
                 return@write LinkResult.AlreadyClaimed
+            }
+            if (other != null && other != holderDiscordId) {
+                scope.noChange()
+                return@write conflict()
             }
             val license = licenses.create(scope, purchase.productId, holderDiscordId, source, expiresAt)
             val stored = links.insert(scope, purchase.payment, purchase.buyerRef, purchase.productId, license.id, expiresAt)

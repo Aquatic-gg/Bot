@@ -75,8 +75,8 @@ class ReviewService(
         if (blocked) return SubmitResult.Blacklisted
         val note = noteRaw?.filterNot { Character.isISOControl(it) && it != '\n' }?.trim()?.takeIf { it.isNotEmpty() }?.let { LineCut.cut(it, MAX_NOTE) }
 
-        var holder: Long? = null
         val stored = audited.write(ACTOR, SUBMIT_REASON) { scope ->
+            scope.tx.exec("LOCK TABLE erased_payments IN ROW SHARE MODE")
             payment?.let { links.lockPayment(scope, it) }
             val owner = payment?.let { links.claimantIn(scope, it) ?: store.approvedClaimant(scope, it) }
             if (payment != null && ErasedPaymentTable.contains(scope.tx, payment)) {
@@ -84,9 +84,11 @@ class ReviewService(
                 return@write SubmitResult.ClaimedByOther
             }
             if (owner != null) {
-                holder = owner
                 scope.noChange()
-                return@write if (owner == userId) SubmitResult.AlreadyYours else SubmitResult.ClaimedByOther
+                if (owner == userId) return@write SubmitResult.AlreadyYours
+                val subject = scope.subject(userId)
+                scope.afterCommit { flags.conflict(checkNotNull(payment), userId, owner, productId, subject) }
+                return@write SubmitResult.ClaimedByOther
             }
             store.lockMember(scope, userId)
             if (store.countPending(scope, userId) >= MAX_PENDING) {
@@ -113,9 +115,6 @@ class ReviewService(
                 affected = userId,
             )
             SubmitResult.Submitted(id)
-        }
-        if (stored == SubmitResult.ClaimedByOther) {
-            holder?.let { flags.conflict(checkNotNull(payment), userId, it, productId) }
         }
         if (stored !is SubmitResult.Submitted) return stored
         return deliver(ReviewCard(stored.reviewId, userId, marketplace, name, payment?.reference, note, proof), stored)
