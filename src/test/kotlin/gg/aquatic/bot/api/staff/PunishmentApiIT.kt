@@ -10,6 +10,7 @@ import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditEntry
 import gg.aquatic.bot.audit.AuditFilter
 import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.discord.MemberModeration
 import gg.aquatic.bot.discord.ModerationResult
@@ -23,6 +24,7 @@ import gg.aquatic.bot.punishment.PunishStanding
 import gg.aquatic.bot.punishment.Punishment
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentEndKind
+import gg.aquatic.bot.punishment.PunishmentRequest
 import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentType
@@ -40,7 +42,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -146,6 +152,88 @@ class PunishmentApiIT {
         assertEquals(1, stored(TARGET).size)
         assertEquals(listOf(TARGET to Duration.ofHours(2)), timeouts)
         assertEquals(true, json(response.bodyAsText()).getValue("discord").jsonObject.getValue("applied").jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun `a shorter mute on another product cannot shorten the guild timeout`() = testApplication {
+        fixture.product("crates")
+        fixture.product("menus")
+        serve()
+        val path = "$USERS/$TARGET/punishments"
+        val first = call(HttpMethod.Post, path, """{"reason":"first mute","type":"MUTE","product":"crates","duration":"8h"}""")
+        assertEquals(HttpStatusCode.OK, first.status)
+        clock.advance(Duration.ofHours(1))
+
+        val second = call(HttpMethod.Post, path, """{"reason":"new mute","type":"MUTE","product":"menus","duration":"2h"}""")
+        val duplicate = call(HttpMethod.Post, path, """{"reason":"duplicate mute","type":"MUTE","product":"menus","duration":"1h"}""")
+        val id = json(second.bodyAsText()).getValue("punishment").jsonObject.getValue("id").jsonPrimitive.content
+        val pardon = call(HttpMethod.Post, "$PUNISHMENTS/$id/pardon", """{"reason":"second appeal"}""")
+
+        assertEquals(HttpStatusCode.Conflict, duplicate.status)
+        assertEquals(HttpStatusCode.OK, pardon.status)
+        assertEquals(listOf(TARGET to Duration.ofHours(8), TARGET to Duration.ofHours(7), TARGET to Duration.ofHours(7)), timeouts)
+        assertEquals(emptyList(), cleared)
+        assertEquals(2, trail(TARGET).count { it.action.value == "punishment.create" })
+    }
+
+    @Test
+    fun `pardoning a longer global mute falls back to the remaining product time`() = testApplication {
+        fixture.product()
+        serve()
+        val path = "$USERS/$TARGET/punishments"
+        val first = call(HttpMethod.Post, path, """{"reason":"product mute","type":"MUTE","product":"crates","duration":"3h"}""")
+        assertEquals(HttpStatusCode.OK, first.status)
+        val global = call(HttpMethod.Post, path, """{"reason":"longer mute","type":"MUTE","duration":"1d"}""")
+        val id = json(global.bodyAsText()).getValue("punishment").jsonObject.getValue("id").jsonPrimitive.content
+        clock.advance(Duration.ofHours(2))
+
+        val pardon = call(HttpMethod.Post, "$PUNISHMENTS/$id/pardon", """{"reason":"appeal accepted"}""")
+
+        assertEquals(HttpStatusCode.OK, pardon.status)
+        assertEquals(listOf(TARGET to Duration.ofHours(3), TARGET to Duration.ofDays(1), TARGET to Duration.ofHours(1)), timeouts)
+        assertEquals(emptyList(), cleared)
+    }
+
+    @Test
+    fun `a delayed Discord update cannot overwrite a concurrent committed pardon`() = runBlocking<Unit> {
+        val inFlight = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val effects = mutableListOf<String>()
+        val discord = object : MemberModeration {
+            override suspend fun timeout(userId: Long, duration: Duration, reason: String): ModerationResult {
+                inFlight.complete(Unit)
+                finish.await()
+                effects += "set"
+                return ModerationResult.Applied
+            }
+
+            override suspend fun clearTimeout(userId: Long, reason: String): ModerationResult {
+                effects += "clear"
+                return ModerationResult.Applied
+            }
+        }
+        val service = PunishmentService(punishments, discord)
+        val staff = Actor.Staff(STAFF)
+        val reason = checkNotNull(Reason.parse("staff decision"))
+        val request = PunishmentRequest(TARGET, PunishmentType.MUTE, null, Duration.ofHours(1))
+        val mute = async { service.punish(staff, reason, request, clear) }
+        withTimeout(10_000) { inFlight.await() }
+        val id = stored(TARGET).single().id
+        val pardon = async { service.pardon(staff, reason, id) }
+
+        // The second write must commit even while the first Discord request is suspended.
+        try {
+            withTimeout(10_000) {
+                while (fixture.database.transaction { punishments.historyOf(this, TARGET, 1).first.single().endedAt } == null) {
+                    yield()
+                }
+            }
+        } finally {
+            finish.complete(Unit)
+        }
+        mute.await()
+        assertEquals(ModerationResult.Applied, pardon.await().discord)
+        assertEquals(listOf("set", "clear"), effects)
     }
 
     @Test

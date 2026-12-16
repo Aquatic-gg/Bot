@@ -95,8 +95,8 @@ class PunishCommand(
         }
         return when (timeout) {
             null -> "$head$effect."
-            ModerationResult.Applied -> "$head; the timeout is set."
-            is ModerationResult.Denied -> "$head, but Discord refused the timeout: ${timeout.reason}. Set it by hand or pardon #${result.punishment.id}."
+            ModerationResult.Applied -> "$head. Discord timeout updated for all active mutes."
+            is ModerationResult.Denied -> "$head. Discord timeout update failed (${timeout.reason}). Check all active mutes."
         }
     }
 

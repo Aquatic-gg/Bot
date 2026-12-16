@@ -37,10 +37,10 @@ class PardonCommand(
         return when (val result = outcome.result) {
             is PunishResult.Pardoned -> {
                 val head = "Pardoned ${result.punishment.type.name} #$id of <@${result.punishment.userId}>"
-                when (val lifted = outcome.discord) {
+                when (val timeout = outcome.discord) {
                     null -> "$head."
-                    ModerationResult.Applied -> "$head; the timeout is lifted."
-                    is ModerationResult.Denied -> "$head, but Discord refused to lift the timeout: ${lifted.reason}. Lift it by hand."
+                    ModerationResult.Applied -> "$head. Discord timeout updated for all active mutes."
+                    is ModerationResult.Denied -> "$head. Discord timeout update failed (${timeout.reason}). Check all active mutes."
                 }
             }
             PunishResult.NotFound -> "There is no punishment #$id."

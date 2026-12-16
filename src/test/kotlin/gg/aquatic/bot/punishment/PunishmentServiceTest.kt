@@ -8,6 +8,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import java.time.Duration
 import java.time.Instant
@@ -89,6 +93,7 @@ class PunishmentServiceTest {
     fun `a mute is stored first and then the timeout is set`() = runTest {
         val created = PunishResult.Created(punishment(PunishmentType.MUTE), 0)
         coEvery { store.create(any(), any(), any(), any()) } returns created
+        coEvery { store.remainingMute(TARGET_ID) } returns Duration.ofDays(1)
         coEvery { moderation.timeout(any(), any(), any()) } returns ModerationResult.Applied
 
         val outcome = service.punish(staff, reason, mute(), clear)
@@ -104,6 +109,7 @@ class PunishmentServiceTest {
     fun `a timeout Discord refuses keeps the record and reports the refusal`() = runTest {
         val created = PunishResult.Created(punishment(PunishmentType.MUTE), 0)
         coEvery { store.create(any(), any(), any(), any()) } returns created
+        coEvery { store.remainingMute(TARGET_ID) } returns Duration.ofDays(1)
         coEvery { moderation.timeout(any(), any(), any()) } returns ModerationResult.Denied("no permission")
 
         val outcome = service.punish(staff, reason, mute(), clear)
@@ -125,10 +131,67 @@ class PunishmentServiceTest {
     }
 
     @Test
-    fun `pardoning a mute lifts the timeout and pardoning another type does not`() = runTest {
+    fun `a queued pardon checks the latest remaining time only after the previous Discord request finishes`() = runTest {
+        val created = PunishResult.Created(punishment(PunishmentType.MUTE), 0)
+        val finish = CompletableDeferred<Unit>()
+        var remaining = Duration.ofDays(1)
+        val effects = mutableListOf<Duration>()
+        coEvery { store.create(any(), any(), any(), any()) } returns created
+        coEvery { store.pardon(staff, reason, 7) } returns PunishResult.Pardoned(created.punishment, 0)
+        coEvery { store.remainingMute(TARGET_ID) } coAnswers { remaining }
+        coEvery { moderation.timeout(TARGET_ID, any(), any()) } coAnswers {
+            val duration = secondArg<Duration>()
+            if (duration == Duration.ofDays(1)) finish.await()
+            effects += duration
+            ModerationResult.Applied
+        }
+
+        val first = async(start = CoroutineStart.UNDISPATCHED) { service.punish(staff, reason, mute(), clear) }
+        remaining = Duration.ofHours(5)
+        val second = async(start = CoroutineStart.UNDISPATCHED) { service.pardon(staff, reason, 7) }
+        remaining = Duration.ofHours(4)
+        finish.complete(Unit)
+        first.await()
+        second.await()
+
+        assertEquals(listOf(Duration.ofDays(1), Duration.ofHours(4)), effects)
+    }
+
+    @Test
+    fun `a failed post-commit read reports the stored pardon without clearing an unknown timeout`() = runTest {
+        val pardoned = PunishResult.Pardoned(punishment(PunishmentType.MUTE), 0)
+        coEvery { store.pardon(staff, reason, 7) } returns pardoned
+        coEvery { store.remainingMute(TARGET_ID) } throws IllegalStateException("database unavailable")
+
+        assertEquals(
+            PunishmentService.Outcome.Stored(pardoned, ModerationResult.Denied("could not check active mutes")),
+            service.pardon(staff, reason, 7),
+        )
+        coVerify(exactly = 0) { moderation.clearTimeout(any(), any()) }
+        coVerify(exactly = 0) { moderation.timeout(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a stalled Discord update reports failure without blocking the next pardon`() = runTest {
+        val created = PunishResult.Created(punishment(PunishmentType.MUTE), 0)
+        coEvery { store.create(any(), any(), any(), any()) } returns created
+        coEvery { store.pardon(staff, reason, 7) } returns PunishResult.Pardoned(created.punishment, 0)
+        coEvery { store.remainingMute(TARGET_ID) } returns Duration.ofDays(1) andThen null
+        coEvery { moderation.timeout(any(), any(), any()) } coAnswers { awaitCancellation() }
+        coEvery { moderation.clearTimeout(TARGET_ID, any()) } returns ModerationResult.Applied
+
+        val outcome = service.punish(staff, reason, mute(), clear)
+
+        assertEquals(PunishmentService.Outcome.Stored(created, ModerationResult.Denied("the timeout update did not finish in time")), outcome)
+        assertEquals(ModerationResult.Applied, service.pardon(staff, reason, 7).discord)
+    }
+
+    @Test
+    fun `pardoning the last mute lifts the timeout and pardoning another type does not`() = runTest {
         coEvery { store.pardon(staff, reason, 7) } returns PunishResult.Pardoned(punishment(PunishmentType.MUTE), 0)
         coEvery { store.pardon(staff, reason, 8) } returns PunishResult.Pardoned(punishment(PunishmentType.WARN), 0)
         coEvery { store.pardon(staff, reason, 9) } returns PunishResult.NotActive
+        coEvery { store.remainingMute(TARGET_ID) } returns null
         coEvery { moderation.clearTimeout(TARGET_ID, "Staff pardon, punishment #7") } returns ModerationResult.Applied
 
         assertEquals(ModerationResult.Applied, service.pardon(staff, reason, 7).discord)

@@ -178,24 +178,54 @@ class PunishCommandTest {
         asStaffInvoking(options("MUTE", "duration" to text("4w")))
         val request = slot<PunishmentRequest>()
         coEvery { store.create(any(), any(), capture(request), any()) } returns created(PunishmentType.MUTE)
+        coEvery { store.remainingMute(TARGET_ID) } returns Duration.ofDays(28)
         coEvery { moderation.timeout(TARGET_ID, Duration.ofDays(28), any()) } returns ModerationResult.Applied
 
         command.execute(event)
 
         assertEquals(PunishmentRequest(TARGET_ID, PunishmentType.MUTE, null, Duration.ofDays(28), null), request.captured)
-        assertTrue("the timeout is set" in sent.captured, sent.captured)
+        assertTrue("Discord timeout updated for all active mutes" in sent.captured, sent.captured)
     }
 
     @Test
     fun `a timeout Discord refuses is reported to staff and the recorded mute stays`() = runTest {
         asStaffInvoking(options("MUTE", "duration" to text("1d")))
         coEvery { store.create(any(), any(), any(), any()) } returns created(PunishmentType.MUTE)
+        coEvery { store.remainingMute(TARGET_ID) } returns Duration.ofDays(1)
         coEvery { moderation.timeout(any(), any(), any()) } returns ModerationResult.Denied("the bot lacks the Moderate Members permission")
 
         command.execute(event)
 
-        assertTrue("Discord refused the timeout: the bot lacks the Moderate Members permission" in sent.captured, sent.captured)
+        assertTrue("Discord timeout update failed (the bot lacks the Moderate Members permission)" in sent.captured, sent.captured)
         assertTrue("#7" in sent.captured, sent.captured)
+    }
+
+    @Test
+    fun `a pardon with a remaining mute reports the guild update without promising a lift`() = runTest {
+        preparePardon(ModerationResult.Applied)
+
+        PardonCommand(PunishmentService(store, moderation)).execute(event)
+
+        assertEquals("Pardoned MUTE #7 of <@222>. Discord timeout updated for all active mutes.", sent.captured)
+        verify { event.deferReply(true) }
+    }
+
+    @Test
+    fun `a refused replacement timeout does not advise staff to lift another mute`() = runTest {
+        preparePardon(ModerationResult.Denied("permission missing"))
+
+        PardonCommand(PunishmentService(store, moderation)).execute(event)
+
+        assertEquals("Pardoned MUTE #7 of <@222>. Discord timeout update failed (permission missing). Check all active mutes.", sent.captured)
+    }
+
+    private fun preparePardon(result: ModerationResult) {
+        val id = mockk<OptionMapping> { every { asLong } returns 7L }
+        asStaffInvoking(mapOf("id" to id, "reason" to text("appeal accepted")))
+        val pardoned = PunishResult.Pardoned(created(PunishmentType.MUTE).punishment, 0)
+        coEvery { store.pardon(Actor.Staff(STAFF_ID), any(), 7) } returns pardoned
+        coEvery { store.remainingMute(TARGET_ID) } returns Duration.ofHours(2)
+        coEvery { moderation.timeout(TARGET_ID, Duration.ofHours(2), any()) } returns result
     }
 
     @Test
