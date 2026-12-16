@@ -35,6 +35,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingCall
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import kotlinx.coroutines.CancellationException
@@ -120,7 +121,7 @@ class PunishmentRoutes(
         }
     }
 
-    private suspend fun punish(call: ApplicationCall, endpoint: ApiEndpoint, caller: StaffCaller, body: WriteBody): Reply {
+    private suspend fun punish(call: RoutingCall, endpoint: ApiEndpoint, caller: StaffCaller, body: WriteBody): Reply {
         val reason = body.reason()
         val type = body.string(TYPE).let { name -> PunishmentType.entries.firstOrNull { it.name == name } }
             ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, TYPE)
