@@ -6,6 +6,8 @@ import gg.aquatic.bot.discord.MemberModeration
 import gg.aquatic.bot.discord.ModerationResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -45,24 +47,38 @@ class PunishmentService(
     /** Checks, stores and audits the punishment, then times a stored mute out; a timeout Discord refuses leaves the record in place. */
     suspend fun punish(actor: Actor.Staff, reason: Reason, request: PunishmentRequest, standing: PunishStanding): Outcome {
         check(actor.discordUserId, request.userId, request.type, request.duration, standing)?.let { return Outcome.Refused(it) }
-        val result = store.create(actor, reason, request)
-        if (result !is PunishResult.Created || request.type != PunishmentType.MUTE) return Outcome.Stored(result, null)
-        val timeout = syncTimeout(request.userId, "Staff mute, punishment #${result.punishment.id}")
-        return Outcome.Stored(result, timeout)
+        if (request.type != PunishmentType.MUTE) return Outcome.Stored(store.create(actor, reason, request), null)
+        return commitAndSync {
+            val result = store.create(actor, reason, request)
+            val timeout = if (result is PunishResult.Created) {
+                syncTimeout(request.userId, "Staff mute, punishment #${result.punishment.id}")
+            } else null
+            Outcome.Stored(result, timeout)
+        }
     }
 
     /** A pardon only lifts the guild timeout if no other mute is active. */
-    suspend fun pardon(actor: Actor.Staff, reason: Reason, punishmentId: Long): Outcome.Stored {
+    suspend fun pardon(actor: Actor.Staff, reason: Reason, punishmentId: Long): Outcome.Stored = commitAndSync {
         val result = store.pardon(actor, reason, punishmentId)
-        if (result !is PunishResult.Pardoned || result.punishment.type != PunishmentType.MUTE) return Outcome.Stored(result, null)
-        return Outcome.Stored(result, syncTimeout(result.punishment.userId, "Staff pardon, punishment #$punishmentId"))
+        val timeout = if (result is PunishResult.Pardoned && result.punishment.type == PunishmentType.MUTE) {
+            syncTimeout(result.punishment.userId, "Staff pardon, punishment #$punishmentId")
+        } else null
+        Outcome.Stored(result, timeout)
     }
 
-    // Both entry points share this service. A disconnected caller must not drop a committed update
-    // waiting behind an older Discord request. Read only once that request has finished.
-    private suspend fun syncTimeout(userId: Long, reason: String): ModerationResult = withContext(NonCancellable) {
+    // JDBC can commit during cancellation. Protect the return from the DB dispatcher as well as the
+    // Discord update, then propagate a disconnect to the caller.
+    private suspend fun commitAndSync(change: suspend () -> Outcome.Stored): Outcome.Stored {
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        val outcome = withContext(NonCancellable) { change() }
+        caller.ensureActive()
+        return outcome
+    }
+
+    private suspend fun syncTimeout(userId: Long, reason: String): ModerationResult {
         val lock = timeoutLocks[Math.floorMod(userId.hashCode(), timeoutLocks.size)]
-        lock.withLock {
+        return lock.withLock {
             withTimeoutOrNull(30.seconds) {
                 val remaining = try {
                     store.remainingMute(userId)

@@ -43,7 +43,10 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -73,11 +76,13 @@ class PunishmentApiIT {
     private val cleared = mutableListOf<Long>()
     private val moderation = object : MemberModeration {
         override suspend fun timeout(userId: Long, duration: Duration, reason: String): ModerationResult {
+            assertWriteCommitted(userId)
             timeouts += userId to duration
             return ModerationResult.Applied
         }
 
         override suspend fun clearTimeout(userId: Long, reason: String): ModerationResult {
+            assertWriteCommitted(userId)
             cleared += userId
             return ModerationResult.Applied
         }
@@ -192,6 +197,62 @@ class PunishmentApiIT {
         assertEquals(HttpStatusCode.OK, pardon.status)
         assertEquals(listOf(TARGET to Duration.ofHours(3), TARGET to Duration.ofDays(1), TARGET to Duration.ofHours(1)), timeouts)
         assertEquals(emptyList(), cleared)
+    }
+
+    @Test
+    fun `a longer mute committed during disconnect still extends the guild timeout`() = runBlocking<Unit> {
+        val service = PunishmentService(punishments, moderation)
+        val staff = Actor.Staff(STAFF)
+        val reason = checkNotNull(Reason.parse("staff decision"))
+        val shorter = PunishmentRequest(TARGET, PunishmentType.MUTE, fixture.product(), Duration.ofHours(1))
+        service.punish(staff, reason, shorter, clear)
+
+        disconnectDuringWrite {
+            service.punish(staff, reason, shorter.copy(productId = null, duration = Duration.ofHours(8)), clear)
+        }
+
+        assertEquals(2, stored(TARGET).size)
+        assertEquals(listOf(TARGET to Duration.ofHours(1), TARGET to Duration.ofHours(8)), timeouts)
+        assertEquals(emptyList(), cleared)
+    }
+
+    @Test
+    fun `the last pardon committed during disconnect still clears the guild timeout`() = runBlocking<Unit> {
+        val service = PunishmentService(punishments, moderation)
+        val staff = Actor.Staff(STAFF)
+        val reason = checkNotNull(Reason.parse("staff decision"))
+        service.punish(staff, reason, PunishmentRequest(TARGET, PunishmentType.MUTE, null, Duration.ofHours(1)), clear)
+        val id = stored(TARGET).single().id
+
+        disconnectDuringWrite { service.pardon(staff, reason, id) }
+
+        assertEquals(PunishmentEndKind.PARDONED, stored(TARGET).single().endKind)
+        assertEquals(listOf(TARGET), cleared)
+    }
+
+    private fun assertWriteCommitted(userId: Long) {
+        fixture.openObserver().use { observer ->
+            observer.createStatement().use { statement ->
+                statement.executeQuery("SELECT pg_try_advisory_xact_lock(hashtextextended('punishment_user:$userId', 0))").use {
+                    assertTrue(it.next() && it.getBoolean(1), "Discord called with the member write lock held")
+                }
+            }
+        }
+    }
+
+    private suspend fun disconnectDuringWrite(change: suspend () -> Unit) = coroutineScope {
+        fixture.openObserver().use { blocker ->
+            blocker.autoCommit = false
+            blocker.createStatement().use {
+                it.execute("SELECT pg_advisory_xact_lock(hashtextextended('punishment_user:$TARGET', 0))")
+            }
+            val caller = launch(start = CoroutineStart.UNDISPATCHED) { change() }
+            fixture.awaitLockWait()
+            caller.cancel()
+            blocker.rollback()
+            caller.join()
+            assertTrue(caller.isCancelled)
+        }
     }
 
     @Test

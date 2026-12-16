@@ -12,6 +12,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import java.time.Duration
 import java.time.Instant
@@ -87,6 +89,21 @@ class PunishmentServiceTest {
         assertEquals(PunishmentService.Outcome.Refused(PunishRefusal.MUTE_NEEDS_DURATION), outcome)
         coVerify(exactly = 0) { store.create(any(), any(), any(), any()) }
         coVerify(exactly = 0) { moderation.timeout(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a disconnected caller cannot start a mute or a pardon`() = runTest {
+        launch {
+            cancel()
+            service.punish(staff, reason, mute(), clear)
+        }.join()
+        launch {
+            cancel()
+            service.pardon(staff, reason, 7)
+        }.join()
+
+        coVerify(exactly = 0) { store.create(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { store.pardon(any(), any(), any()) }
     }
 
     @Test

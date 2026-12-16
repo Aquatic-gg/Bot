@@ -98,6 +98,13 @@ class PunishCommandTest {
         PunishResult.Created(Punishment(7, TARGET_ID, type, null, Instant.EPOCH, null, null, null), 2)
 
     @Test
+    fun `the product option warns that a mute applies to the whole server`() {
+        val description = command.data.options.single { it.name == "product" }.description
+        assertTrue("Discord timeouts affect the whole server" in description)
+        assertTrue(description.length in 1..100)
+    }
+
+    @Test
     fun `a member without Manage Server is refused privately and nothing is written`() = runTest {
         every { event.member } returns mockk<Member> { every { hasPermission(Permission.MANAGE_SERVER) } returns false }
         every { event.reply(any<String>()) } returns reply

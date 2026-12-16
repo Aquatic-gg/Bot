@@ -29,7 +29,7 @@ class PunishCommand(
                 PunishmentType.entries.map { Command.Choice(it.name.lowercase().replace('_', '-'), it.name) },
             ),
             OptionData(OptionType.STRING, "reason", "Why, recorded in the audit log", true),
-            OptionData(OptionType.STRING, PRODUCT, "Limit it to one product by its slug; leave out for every product"),
+            OptionData(OptionType.STRING, PRODUCT, "Product slug (omit for all products). Discord timeouts affect the whole server."),
             OptionData(OptionType.STRING, DURATION, "How long, such as 12h, 7d or 4w; leave out for until pardoned (a mute needs one, 28d at most)"),
             OptionData(OptionType.STRING, MARKETPLACE, "Blacklist only: the marketplace of a payment to blacklist").addChoices(
                 Marketplace.entries.map { Command.Choice(it.name.lowercase(), it.name) },
