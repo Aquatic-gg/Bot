@@ -2,7 +2,6 @@ package gg.aquatic.bot.ticket
 
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Finishes what a close owes: the transcript is stored, the thread locked and archived, and the opener sent the file.
@@ -14,15 +13,11 @@ class TranscriptWriter(
     private val discord: TicketDiscord,
 ) {
     private val logger = LoggerFactory.getLogger(TranscriptWriter::class.java)
-    private val running = ConcurrentHashMap.newKeySet<Long>()
 
     /** Does nothing for a ticket whose transcript is not PENDING or is being finished by another caller. */
     suspend fun finish(ticket: Ticket) {
-        if (!running.add(ticket.id)) return
-        try {
+        transcripts.duringDelivery(ticket.id) {
             if (transcripts.state(ticket.id) == TranscriptState.PENDING) deliver(ticket)
-        } finally {
-            running.remove(ticket.id)
         }
     }
 

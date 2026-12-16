@@ -5,6 +5,7 @@ import gg.aquatic.bot.analysis.source.MclogsLink
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.Validation
@@ -26,6 +27,7 @@ class TicketService(
     private val catalog: ProductCatalog,
     private val transcripts: TranscriptWriter,
     private val supportRoleId: Long,
+    private val operations: MemberOperations,
     private val versions: VersionLookup? = null,
     private val analysis: AnalysisRunner? = null,
 ) {
@@ -41,6 +43,11 @@ class TicketService(
 
     /** Opens a ticket from the modal values; the answer says what happened, and a refused or failed open leaves no row behind. */
     suspend fun open(userId: Long, raw: RawTicketForm): String {
+        val operation = operations.enter(userId) ?: return "Data erasure is in progress. Please try again later."
+        return operation.use { openTicket(userId, raw) }
+    }
+
+    private suspend fun openTicket(userId: Long, raw: RawTicketForm): String {
         when (val decision = gate.check(userId)) {
             is TicketGate.Decision.Denied -> return decision.message
             TicketGate.Decision.Allowed -> Unit

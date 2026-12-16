@@ -9,10 +9,13 @@ import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.privacy.ErasureCutoffTable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inSubQuery
 import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.batchInsert
@@ -23,9 +26,24 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.Collections
 
 /** Stored transcripts, keyed by the opener's subject, and the state a closed ticket is in towards delivering one. */
 class TranscriptStore(private val database: Database) {
+    private val retention = Mutex()
+    private val delivering = Collections.synchronizedSet(mutableSetOf<Long>())
+
+    // Keep PENDING (and thus the erasure block) while a writer holds a copy of the text.
+    // Only admission waits for a purge. No lock or transaction spans a Discord call.
+    internal suspend fun duringDelivery(ticketId: Long, deliver: suspend () -> Unit) {
+        if (!retention.withLock { delivering.add(ticketId) }) return
+        try {
+            deliver()
+        } finally {
+            delivering.remove(ticketId)
+        }
+    }
+
     /** Keeps the first text stored for the ticket, so a retried finish reuses what the thread looked like at close. */
     internal suspend fun save(ticket: Ticket, history: ThreadHistory): String? = database.transaction {
         val row = TicketTable.selectAll().where { TicketTable.id eq ticket.id }.forUpdate().singleOrNull()
@@ -90,18 +108,22 @@ class TranscriptStore(private val database: Database) {
         TicketTable.selectAll().where { TicketTable.id eq ticketId }.singleOrNull()?.get(TicketTable.transcriptState)?.let(TranscriptState::valueOf)
     }
 
+    suspend fun purgeBefore(before: Instant): Int = retention.withLock {
+        purgeIdle(before, synchronized(delivering) { delivering.toList() })
+    }
+
     /** Lock pending tickets before deleting text, so a concurrent save cannot restart retention. */
-    suspend fun purgeBefore(before: Instant): Int = database.transaction {
+    private suspend fun purgeIdle(before: Instant, busy: List<Long>): Int = database.transaction {
         val horizon = before.atOffset(ZoneOffset.UTC)
         val oldBodies = TicketTranscriptTable.select(TicketTranscriptTable.ticketId).where { TicketTranscriptTable.createdAt less horizon }
         TicketTable.update({
-            (TicketTable.transcriptState eq TranscriptState.PENDING.name) and
+            (TicketTable.id notInList busy) and (TicketTable.transcriptState eq TranscriptState.PENDING.name) and
                 ((TicketTable.closedAt less horizon) or (TicketTable.id inSubQuery oldBodies))
         }) {
             it[transcriptState] = TranscriptState.UNDELIVERABLE.name
         }
         val oldTickets = TicketTable.select(TicketTable.id).where { TicketTable.closedAt less horizon }
-        TicketTranscriptTable.deleteWhere { (createdAt less horizon) or (ticketId inSubQuery oldTickets) }
+        TicketTranscriptTable.deleteWhere { (ticketId notInList busy) and ((createdAt less horizon) or (ticketId inSubQuery oldTickets)) }
     }
 
     /** Moves a PENDING transcript to [state]; false when it was not PENDING, so a finish that lost a race records nothing twice. */

@@ -1,6 +1,7 @@
 package gg.aquatic.bot.verify
 
 import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.verify.review.ClaimFlag
@@ -32,7 +33,7 @@ class ClaimFlagsTest {
 
     private val audited = mockk<AuditedTransactions>()
     private val channel = RecordingChannel()
-    private val flags = ClaimFlags(audited, channel, Clock.systemUTC())
+    private val flags = ClaimFlags(audited, channel, Clock.systemUTC(), MemberOperations())
     private val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
 
     @Test

@@ -4,6 +4,7 @@ import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.ProductCatalog
 import io.mockk.coEvery
 import io.mockk.spyk
@@ -37,7 +38,7 @@ class TicketLifecycleIT {
     private val transcripts = TranscriptStore(fixtures.database)
     private val service = TicketService(
         store, fixtures.audited, discord, TicketGate.AllowAll, ProductCatalog(fixtures.database),
-        TranscriptWriter(transcripts, discord), SUPPORT_ROLE,
+        TranscriptWriter(transcripts, discord), SUPPORT_ROLE, MemberOperations(),
     )
     private val job = TicketLifecycleJob(store, service, warnHours = 48, closeHours = 24)
     private val log = AuditLog(fixtures.database)
@@ -115,7 +116,7 @@ class TicketLifecycleIT {
         discord.onPost = { throw postFailure }
         val failing = TicketService(
             spy, fixtures.audited, discord, TicketGate.AllowAll, ProductCatalog(fixtures.database),
-            TranscriptWriter(transcripts, discord), SUPPORT_ROLE,
+            TranscriptWriter(transcripts, discord), SUPPORT_ROLE, MemberOperations(),
         )
 
         val thrown = assertFailsWith<IllegalStateException> { runBlocking { failing.warnIdle(chosen, 24) } }

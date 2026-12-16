@@ -7,6 +7,9 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.privacy.ErasureResult
 import gg.aquatic.bot.privacy.ErasureService
 import gg.aquatic.bot.product.ProductCatalog
+import gg.aquatic.bot.testkit.OperationBarrier
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -32,11 +35,11 @@ class TranscriptErasureIT {
     private val product = fixtures.product()
     private val discord = FakeTicketDiscord()
     private val transcripts = TranscriptStore(database)
+    private val erasure = ErasureService(database, clock)
     private val service = TicketService(
         store, fixtures.audited, discord, TicketGate.AllowAll, ProductCatalog(database),
-        TranscriptWriter(transcripts, discord), 100L,
+        TranscriptWriter(transcripts, discord), 100L, erasure.operations,
     )
-    private val erasure = ErasureService(database, clock)
     private val history = ThreadHistory(
         listOf(
             TranscriptLine(clock.instant(), "Sam", "first", listOf("private attachment"), 7L),
@@ -56,6 +59,61 @@ class TranscriptErasureIT {
     }
 
     private suspend fun erase(user: Long) = erasure.confirm(erasure.request(user), 111L, true)
+
+    @Test
+    fun `a ticket waiting on admission protects only its opener until cancellation`() = runBlocking {
+        val gate = OperationBarrier()
+        val opening = TicketService(
+            store, fixtures.audited, discord, TicketGate { gate.pause(); TicketGate.Decision.Allowed },
+            ProductCatalog(database), TranscriptWriter(transcripts, discord), 100L, erasure.operations,
+        )
+        val form = RawTicketForm(product.toString(), "1.21.4", "Paper", "4.2.0", null)
+        val work = async { opening.open(9L, form) }
+        gate.awaitEntry()
+        assertEquals(ErasureResult.BLOCKED, erase(9L))
+        assertEquals(ErasureResult.ERASED, erase(10L))
+        work.cancelAndJoin()
+        assertEquals(ErasureResult.ERASED, erase(9L))
+        assertTrue(discord.created.isEmpty())
+    }
+
+    @Test
+    fun `retention cannot unblock an erasure while Discord is archiving the transcript`() = runBlocking {
+        val ticket = open()
+        val archive = OperationBarrier()
+        discord.beforeArchive = archive::pause
+        val writer = async { close(ticket) }
+        archive.awaitEntry()
+        clock.advance(Duration.ofDays(31))
+        val retention = TicketTranscriptRetentionJob(transcripts, 30, clock)
+        retention.run()
+        assertNotNull(transcripts.body(ticket.id))
+        assertEquals(ErasureResult.BLOCKED, erase(9L))
+        assertEquals(ErasureResult.BLOCKED, erase(7L))
+        archive.release()
+        writer.await()
+        assertEquals(1, discord.dms.size)
+        retention.run()
+        assertNull(transcripts.body(ticket.id))
+        assertEquals(ErasureResult.ERASED, erase(9L))
+        TranscriptWriter(transcripts, discord).finish(ticket)
+        assertEquals(1, discord.dms.size)
+    }
+
+    @Test
+    fun `cancelling an active delivery allows the next purge to expire it`() = runBlocking {
+        val ticket = open()
+        val archive = OperationBarrier()
+        discord.beforeArchive = archive::pause
+        val writer = async { close(ticket) }
+        archive.awaitEntry()
+        writer.cancelAndJoin()
+        clock.advance(Duration.ofDays(31))
+        TicketTranscriptRetentionJob(transcripts, 30, clock).run()
+        assertNull(transcripts.body(ticket.id))
+        assertEquals(ErasureResult.ERASED, erase(7L))
+        assertTrue(discord.dms.isEmpty())
+    }
 
     @Test
     fun `erasure removes only the author's parts even with duplicate names`() = runBlocking {

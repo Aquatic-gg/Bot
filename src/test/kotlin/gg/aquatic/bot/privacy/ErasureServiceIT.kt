@@ -141,6 +141,8 @@ class ErasureServiceIT {
         assertEquals(listOf(license), fixture.licenses.licensesOf(member))
         assertEquals(member, service.subjectOf(id))
         assertEquals(0, audit.historyOfUser(member).count { it.action.value == "privacy.erase" })
+        database.transaction { exec("ALTER TABLE subjects DROP CONSTRAINT force_rollback") }
+        assertEquals(ErasureResult.ERASED, service.confirm(id, staff, reviewed = true))
     }
 
     @Test

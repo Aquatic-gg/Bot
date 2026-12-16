@@ -24,6 +24,8 @@ import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitLicense
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
 import gg.aquatic.bot.marketplace.link.PurchaseLinker
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
+import gg.aquatic.bot.privacy.ErasureResult
+import gg.aquatic.bot.privacy.ErasureService
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.punishment.ChargebackHook
@@ -31,6 +33,7 @@ import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.VerificationGuard
+import gg.aquatic.bot.testkit.OperationBarrier
 import gg.aquatic.bot.verify.review.ClaimFlag
 import gg.aquatic.bot.verify.review.DecideResult
 import gg.aquatic.bot.verify.review.ReviewCard
@@ -38,6 +41,8 @@ import gg.aquatic.bot.verify.review.ReviewChannel
 import gg.aquatic.bot.verify.review.ReviewOtherClaims
 import gg.aquatic.bot.verify.review.ReviewService
 import gg.aquatic.bot.verify.review.ReviewStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -56,6 +61,7 @@ class VerifyFlowIT {
     private class FakeProvider(override val marketplace: Marketplace) : MarketplaceProvider {
         var answer: ProviderResult<List<MarketplacePurchase>> = ProviderResult.InvalidClaim
         var calls = 0
+        var lookupBarrier: OperationBarrier? = null
         override val maxBatch: Int = 10
         override val prompt: ClaimPrompt = ClaimPrompt("Transaction", 50, "Account", 50)
 
@@ -65,6 +71,7 @@ class VerifyFlowIT {
 
         override suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>> {
             calls++
+            lookupBarrier?.pause()
             return answer
         }
 
@@ -97,6 +104,8 @@ class VerifyFlowIT {
     }
 
     private val fixture = ExpiryFixture()
+    private val privacy = ErasureService(fixture.database, fixture.clock)
+    private var productBarrier: OperationBarrier? = null
     private val channel = RecordingChannel()
     private val punishments = PunishmentStore(
         fixture.database,
@@ -121,6 +130,7 @@ class VerifyFlowIT {
         fixture.audited,
         channel,
         fixture.clock,
+        privacy.operations,
         AuditBurstLimit(fixture.clock, 100, "claim conflicts", LoggerFactory.getLogger(VerifyFlowIT::class.java)),
     )
     private val product = fixture.product()
@@ -135,7 +145,7 @@ class VerifyFlowIT {
     private val reviews = ReviewService(
         fixture.audited, reviewStore, links, LicenseService(fixture.audited, fixture.licenses, fixture.policies, cascade, fixture.clock),
         fixture.licenses, punishments, channel, flags, fixture.dms, { id -> runBlocking { catalog.adminList() }.firstOrNull { it.id == id }?.name },
-        fixture.clock,
+        fixture.clock, privacy.operations,
     )
     private var holderLookupFails = false
     private val service = VerifyService(
@@ -146,9 +156,13 @@ class VerifyFlowIT {
         flags,
         { if (holderLookupFails) error("database unavailable") else links.claimantOf(it) ?: reviewStore.approvedClaimantOf(it) },
         reviews,
-        { catalog.adminList() },
+        {
+            productBarrier?.pause()
+            catalog.adminList()
+        },
         fixture.audited,
         fixture.clock,
+        privacy.operations,
     )
     private val claim = PurchaseClaim("42-7", "account")
 
@@ -178,6 +192,53 @@ class VerifyFlowIT {
 
     private fun approve(reviewId: Long) = runBlocking {
         reviews.decide(STAFF, true, reviewId, true, checkNotNull(Reason.parse("proof checked")), null)
+    }
+
+    private suspend fun erase(user: Long) = privacy.confirm(privacy.request(user), STAFF, reviewed = true)
+
+    @Test
+    fun `erasure cannot overtake the lookup of a new purchase`() = runBlocking {
+        val lookup = OperationBarrier()
+        builtByBit.lookupBarrier = lookup
+        builtByBit.answer = ProviderResult.Ok(listOf(bought(7)))
+        val pending = async { service.claim(1L, Marketplace.BUILTBYBIT, claim) }
+        lookup.awaitEntry()
+        assertEquals(ErasureResult.BLOCKED, erase(1L))
+        assertEquals(ErasureResult.ERASED, erase(2L))
+        lookup.release()
+        assertTrue("Crates" in pending.await())
+        assertEquals(1, fixture.licenses.licensesOf(1L).size)
+    }
+
+    @Test
+    fun `the fifth invalid lookup cannot recreate an erased subject with its lockout`() = runBlocking {
+        repeat(4) {
+            assertEquals(VerifyText.NO_MATCH, service.claim(5L, Marketplace.BUILTBYBIT, claim))
+            fixture.clock.advance(Duration.ofSeconds(16))
+        }
+        val lookup = OperationBarrier()
+        builtByBit.lookupBarrier = lookup
+        val pending = async { service.claim(5L, Marketplace.BUILTBYBIT, claim) }
+        lookup.awaitEntry()
+        assertEquals(ErasureResult.BLOCKED, erase(5L))
+        lookup.release()
+        assertEquals(VerifyText.NO_MATCH, pending.await())
+        assertEquals(1, auditRows("verify.rate_limited"))
+        assertEquals(ErasureResult.ERASED, erase(5L))
+    }
+
+    @Test
+    fun `cancelling a manual proof during product lookup releases the request`() = runBlocking {
+        val lookup = OperationBarrier()
+        productBarrier = lookup
+        val pending = async {
+            service.manual(1L, Marketplace.BUILTBYBIT, "crates", "proof.png", "image/png", 1000, "https://cdn.discordapp.com/attachments/1/2/proof.png", "7", null)
+        }
+        lookup.awaitEntry()
+        assertEquals(ErasureResult.BLOCKED, erase(1L))
+        pending.cancelAndJoin()
+        assertEquals(ErasureResult.ERASED, erase(1L))
+        assertTrue(channel.cards.isEmpty())
     }
 
     @Test

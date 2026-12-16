@@ -245,6 +245,7 @@ class BotApplication(private val config: BotConfig) {
             directMessages,
             marketplace,
             { productCatalog.adminList() },
+            erasure.operations,
             clock,
         )
     }
@@ -296,7 +297,7 @@ class BotApplication(private val config: BotConfig) {
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(
             it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() },
-            TicketGate.AllowAll, stats.store, analysis,
+            TicketGate.AllowAll, stats.store, analysis, erasure.operations,
         )
     }
 

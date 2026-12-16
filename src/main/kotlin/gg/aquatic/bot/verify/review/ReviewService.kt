@@ -16,6 +16,7 @@ import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.privacy.ErasedPaymentTable
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.Blacklist
 import gg.aquatic.bot.punishment.PaymentRef
@@ -56,12 +57,25 @@ class ReviewService(
     private val dms: DirectMessages,
     private val productName: suspend (Long) -> String?,
     private val clock: Clock,
+    private val operations: MemberOperations,
 ) {
     private val logger = LoggerFactory.getLogger(ReviewService::class.java)
     private val guard = VerificationGuard(blacklist)
     private val blacklist = blacklist
 
     suspend fun submit(
+        userId: Long,
+        marketplace: Marketplace,
+        productId: Long,
+        payment: PaymentRef?,
+        noteRaw: String?,
+        proof: Proof,
+    ): SubmitResult {
+        val operation = operations.enter(userId) ?: return SubmitResult.ErasureInProgress
+        return operation.use { submitReview(userId, marketplace, productId, payment, noteRaw, proof) }
+    }
+
+    private suspend fun submitReview(
         userId: Long,
         marketplace: Marketplace,
         productId: Long,

@@ -29,6 +29,7 @@ class ErasureService(
     private val reconcile: ReconcileTrigger = ReconcileTrigger.None,
 ) {
     private val audited = AuditedTransactions(database)
+    internal val operations = MemberOperations()
 
     suspend fun request(userId: Long): Long = database.transaction {
         require(userId > 0)
@@ -61,6 +62,20 @@ class ErasureService(
     suspend fun confirm(requestId: Long, staffId: Long, reviewed: Boolean): ErasureResult {
         require(staffId > 0)
         if (!reviewed) return ErasureResult.REVIEW_REQUIRED
+        // The request lock serializes repeat confirmations. Keep the reservation through commit,
+        // even when the caller is cancelled during JDBC or the transaction is retried.
+        var reservation: AutoCloseable? = null
+        try {
+            return confirmLocked(requestId, staffId) { userId ->
+                if (reservation == null) reservation = operations.beginErasure(userId)
+                reservation != null
+            }
+        } finally {
+            reservation?.close()
+        }
+    }
+
+    private suspend fun confirmLocked(requestId: Long, staffId: Long, reserve: (Long) -> Boolean): ErasureResult {
         return audited.write(Actor.Staff(staffId), Reason("Member requested data erasure")) { scope ->
             fun unchanged(result: ErasureResult): ErasureResult {
                 scope.noChange()
@@ -71,6 +86,7 @@ class ErasureService(
                 ?: return@write unchanged(ErasureResult.INVALID)
             val userId = row[ErasureRequestTable.userId]
             if (userId == staffId) return@write unchanged(ErasureResult.SELF)
+            if (!reserve(userId)) return@write unchanged(ErasureResult.BLOCKED)
             lockWrites(scope.tx)
             val at = now()
             if (row[ErasureRequestTable.expiresAt] <= at) return@write unchanged(ErasureResult.INVALID)

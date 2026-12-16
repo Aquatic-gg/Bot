@@ -9,6 +9,7 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.marketplace.MarketplaceProviders
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
+import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.verify.review.CheckedReviewChannel
@@ -37,16 +38,17 @@ class VerifyModule(
     directMessages: DirectMessages,
     marketplace: MarketplaceModule?,
     products: suspend () -> List<Product>,
+    operations: MemberOperations,
     clock: Clock = Clock.systemUTC(),
 ) : Service {
     override val name: String = "verify"
 
     private val channel = CheckedReviewChannel(JdaReviewChannel(config.reviewChannelId, guild))
-    private val flags = ClaimFlags(audited, channel, clock)
+    private val flags = ClaimFlags(audited, channel, clock, operations)
     private val providers = marketplace?.providers ?: MarketplaceProviders(emptyList())
     private val reviews = ReviewService(
         audited, reviewStore, links, licenseService, licenses, punishments, channel, flags, directMessages,
-        { id -> products().firstOrNull { it.id == id }?.name }, clock,
+        { id -> products().firstOrNull { it.id == id }?.name }, clock, operations,
     )
     private val service = VerifyService(
         providers,
@@ -59,6 +61,7 @@ class VerifyModule(
         products,
         audited,
         clock,
+        operations,
     )
 
     val maintenance = ReviewMaintenanceJob(config, audited, reviewStore, channel, directMessages, clock)
