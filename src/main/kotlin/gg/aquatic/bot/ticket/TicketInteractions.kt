@@ -34,6 +34,7 @@ class TicketInteractions(
     private val analysis: AnalysisRunner? = null,
 ) {
     private val logger = LoggerFactory.getLogger(TicketInteractions::class.java)
+    private val recentMessages = LinkedHashSet<Long>()
 
     suspend fun onButton(event: ButtonInteractionEvent) {
         val inGuild = event.guild?.idLong == guildId
@@ -67,10 +68,17 @@ class TicketInteractions(
         if (!event.isFromGuild || event.author.isBot || event.isWebhookMessage) return
         if (event.guild.idLong != guildId || event.channelType != ChannelType.GUILD_PRIVATE_THREAD) return
         val thread = event.channel.asThreadChannel()
-        if (thread.parentChannel.idLong != channelId) return
+        if (thread.parentChannel.idLong != channelId || !firstDelivery(event.message.idLong)) return
         if (!service.onMessage(thread.idLong, isStaff(event.member))) return
         val attachments = event.message.attachments.map { TextSource.Attachment(it.fileName, it.size.toLong(), it.url) }
         analysis?.submit(thread.idLong, SourceExtractor.from(event.message.contentRaw, attachments))
+    }
+
+    @Synchronized
+    private fun firstDelivery(messageId: Long): Boolean {
+        if (!recentMessages.add(messageId)) return false
+        if (recentMessages.size > 1_024) recentMessages.removeFirst()
+        return true
     }
 
     private suspend fun loadProducts(): List<Product>? =

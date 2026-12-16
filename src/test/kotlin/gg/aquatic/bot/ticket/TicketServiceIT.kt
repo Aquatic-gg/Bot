@@ -1,5 +1,6 @@
 package gg.aquatic.bot.ticket
 
+import gg.aquatic.bot.analysis.AnalysisInput
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
@@ -50,6 +51,29 @@ class TicketServiceIT {
     private fun entries(ticket: Ticket) = runBlocking { log.history(AuditTarget(AuditTargetKind.USER, ticket.openerSubject)) }
 
     private fun fresh(ticket: Ticket) = assertNotNull(runBlocking { store.find(ticket.id) })
+
+    @Test
+    fun `a YAML check uses the open ticket product and declared plugin version`() {
+        val ticket = open()
+        val replies = TicketAnalysis(store, discord) { slug, version, path, _ -> "$slug/$version/$path" }
+        val input = AnalysisInput("settings.yml", listOf("enabled: true"), false)
+        val result = runBlocking { replies.validate(assertNotNull(ticket.threadId), input) }
+        assertEquals("crates/4.2.0/settings.yml", result)
+    }
+
+    @Test
+    fun `a result arriving after the staff closed the ticket is discarded`() {
+        val service = service()
+        val ticket = open(service)
+        val replies = TicketAnalysis(store, discord) { _, _, _, _ -> error("closed ticket") }
+        val thread = assertNotNull(ticket.threadId)
+        runBlocking { service.close(staff, isStaff = true, ticketId = ticket.id) }
+        assertEquals(TicketStatus.CLOSED, fresh(ticket).status)
+        val before = discord.posts.toList()
+        runBlocking { replies.post(thread, "Late YAML result") }
+        assertEquals(before, discord.posts)
+        assertNull(runBlocking { store.configTarget(thread) })
+    }
 
     @Test
     fun `a banned user gets no row and no thread`() {

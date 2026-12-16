@@ -22,6 +22,7 @@ class AnalysisLimitsTest {
         val input = assertNotNull(AnalysisInput.of("long.log", ("y".repeat(10_000) + "\nshort").toByteArray()))
         assertEquals(listOf(AnalysisLimits.MAX_LINE, 5), input.lines.map { it.length })
         assertFalse(input.truncated)
+        assertTrue(input.incomplete)
     }
 
     @Test

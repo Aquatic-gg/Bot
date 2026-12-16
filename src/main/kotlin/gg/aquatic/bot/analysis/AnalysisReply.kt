@@ -56,6 +56,14 @@ object AnalysisReply {
         return (listOf(header) + shown + listOfNotNull(MORE.takeIf { more }) + factLines + noteLines).joinToString("\n")
     }
 
+    /** Keep each file's verdict visible when a message mixes several files and logs. */
+    internal fun combine(configs: List<String>, log: String?): String? {
+        if (configs.isEmpty()) return log
+        val sections = configs.mapIndexed { i, text -> "YAML #${i + 1}: $text" } + listOfNotNull(log)
+        val limit = (MAX_LENGTH + 1) / sections.size - 1
+        return sections.joinToString("\n") { if (it.length <= limit) it else it.take(limit - 1) + "…" }
+    }
+
     private fun findingLine(finding: Finding): String {
         val line = StringBuilder("- **${label(finding.severity)}:** ${clean(finding.explanation, MAX_TEXT)}\n  Fix: ${clean(finding.fix, MAX_TEXT)}")
         finding.evidence?.let { line.append("\n  Seen in the log: `${clean(it, MAX_VALUE)}`") }
