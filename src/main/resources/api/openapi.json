@@ -3,7 +3,7 @@
   "info": {
     "title": "Aquatic Bot public API",
     "version": "1",
-    "description": "Product catalog of active products, plus signed registry writes for the admin tooling. No personal or license data is served."
+    "description": "Public catalog of active products. Registry writes and staff access to member, license, punishment and audit data require signed requests and the corresponding permissions."
   },
   "paths": {
     "/api/v1/products": {
@@ -846,8 +846,13 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Internal": {
-        "description": "Internal error: the call failed inside the bot and was logged; retry later.",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "description": "The bot encountered an internal error. A write may already have taken effect. Check its outcome before retrying.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "internal" }
+          }
+        }
       },
       "ProductWritten": {
         "description": "The product as the public API shows it after the change",
@@ -989,6 +994,17 @@
           }
         }
       },
+      "PunishmentProduct": {
+        "type": "object",
+        "nullable": true,
+        "description": "The affected product, or null when the punishment covers every product.",
+        "required": ["id", "slug", "name"],
+        "properties": {
+          "id": { "type": "string", "description": "Product id" },
+          "slug": { "type": "string" },
+          "name": { "type": "string" }
+        }
+      },
       "AdminLicense": {
         "type": "object",
         "required": [
@@ -1120,8 +1136,7 @@
             "type": "string"
           },
           "product": {
-            "allOf": [{ "$ref": "#/components/schemas/LicenseProduct" }],
-            "nullable": true
+            "$ref": "#/components/schemas/PunishmentProduct"
           },
           "createdAt": {
             "type": "string",
@@ -1154,7 +1169,8 @@
             "$ref": "#/components/schemas/LicenseProduct"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": ["PENDING", "OPEN", "CLOSED"]
           },
           "priority": {
             "type": "string"
@@ -1380,11 +1396,11 @@
         "properties": {
           "id": { "type": "string" },
           "type": { "type": "string", "enum": ["WARN", "MUTE", "TICKET_BAN", "LICENSE_SUSPEND", "BLACKLIST"] },
-          "product": { "allOf": [{ "$ref": "#/components/schemas/LicenseProduct" }], "nullable": true },
+          "product": { "$ref": "#/components/schemas/PunishmentProduct" },
           "createdAt": { "type": "string", "format": "date-time" },
           "expiresAt": { "type": "string", "format": "date-time", "nullable": true },
           "endedAt": { "type": "string", "format": "date-time", "nullable": true },
-          "endKind": { "type": "string", "enum": ["PARDONED", "LAPSED"], "nullable": true }
+          "endKind": { "type": "string", "enum": ["PARDONED", "LAPSED", null], "nullable": true }
         }
       },
       "PunishmentResult": {
@@ -1406,7 +1422,7 @@
           "createdAt": { "type": "string", "format": "date-time" },
           "expiresAt": { "type": "string", "format": "date-time", "nullable": true },
           "endedAt": { "type": "string", "format": "date-time", "nullable": true },
-          "endKind": { "type": "string", "enum": ["PARDONED", "LAPSED"], "nullable": true }
+          "endKind": { "type": "string", "enum": ["PARDONED", "LAPSED", null], "nullable": true }
         }
       },
       "DiscordTimeout": {
@@ -1441,7 +1457,7 @@
         "properties": {
           "id": { "type": "string" },
           "occurredAt": { "type": "string", "format": "date-time" },
-          "actor": { "allOf": [{ "$ref": "#/components/schemas/AuditActor" }], "nullable": true, "description": "Null when the person was erased" },
+          "actor": { "$ref": "#/components/schemas/AuditActor" },
           "action": { "type": "string" },
           "reason": { "type": "string" },
           "changedKeys": { "type": "array", "items": { "type": "string" }, "description": "Names only, never the values" },
@@ -1450,8 +1466,9 @@
       },
       "AuditActor": {
         "type": "object",
+        "nullable": true,
         "required": ["kind"],
-        "description": "kind staff has userId, kind system has source",
+        "description": "A staff actor has userId, a system actor has source. The actor is null when the person was erased.",
         "properties": {
           "kind": { "type": "string", "enum": ["staff", "system"] },
           "userId": { "type": "string" },
