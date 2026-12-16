@@ -10,17 +10,18 @@ import gg.aquatic.bot.product.Marketplace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
-import java.util.concurrent.CountDownLatch
+import java.sql.Connection
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 @Tag("integration")
@@ -145,37 +146,52 @@ class ChargebackHookIT {
     }
 
     @Test
-    fun `a pardon waits for the member's lock, so a chargeback never leaves a payment on an ended blacklist`() = runBlocking {
+    fun `a chargeback waiting behind a pardon attaches the payment to a new blacklist`() = runBlocking {
         val staff = Actor.Staff(111L)
         val reason = checkNotNull(Reason.parse("abuse"))
         val existing = assertIs<PunishResult.Created>(store.create(staff, reason, PunishmentRequest(holder, PunishmentType.BLACKLIST))).punishment.id
-        val locked = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val chargeback = async(Dispatchers.IO) {
-            fixture.audited.write(staff, reason) { scope ->
-                scope.tx.exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", listOf(VarCharColumnType(160) to "punishment_user:$holder")) { it.next() }
-                scope.noChange()
-                locked.countDown()
-                assertTrue(release.await(10, TimeUnit.SECONDS))
+
+        // Hold the row until the pardon owns the member lock and the actual chargeback is waiting for it.
+        val (pardon, report) = fixture.openObserver().use { observer ->
+            observer.autoCommit = false
+            val owner = observer.prepareStatement("SELECT pg_backend_pid() FROM punishments WHERE id = ? FOR UPDATE").use { statement ->
+                statement.setLong(1, existing)
+                statement.executeQuery().use { rows ->
+                    check(rows.next())
+                    rows.getInt(1)
+                }
             }
+            val pardon = async(Dispatchers.IO) { store.pardon(staff, reason, existing) }
+            val pardoning = observer.awaitWaiter(owner, "transactionid")
+            val report = async(Dispatchers.IO) { hook.chargeback(payment, holder) }
+            observer.awaitWaiter(pardoning, "advisory")
+            observer.rollback()
+            pardon to report
         }
-        assertTrue(locked.await(10, TimeUnit.SECONDS))
 
-        val pardon = async(Dispatchers.IO) { store.pardon(staff, reason, existing) }
-        fixture.awaitLockWait()
-        val report = async(Dispatchers.IO) { hook.chargeback(payment, holder) }
-        release.countDown()
-        chargeback.await()
-        val results = listOf(pardon.await(), report.await())
-
-        assertTrue(results.any { it is PunishResult.Pardoned }, results.toString())
-        assertEquals(0, paymentsOnEndedBlacklists(), results.toString())
+        assertEquals(existing, assertIs<PunishResult.Pardoned>(pardon.await()).punishment.id)
+        assertNotEquals(existing, assertIs<PunishResult.Created>(report.await()).punishment.id)
+        assertEquals(VerificationVerdict.BlacklistedPayment, guard.check(holder + 1, payment))
+        assertEquals(0, paymentsOnEndedBlacklists())
+        assertEquals(PunishResult.PaymentKnown, hook.chargeback(payment, holder))
     }
 
-    private fun paymentsOnEndedBlacklists(): Int = runBlocking {
-        fixture.database.transaction {
-            (BlacklistedPaymentTable innerJoin PunishmentTable).selectAll().where { PunishmentTable.endedAt.isNotNull() }.count().toInt()
+    private suspend fun Connection.awaitWaiter(blocker: Int, lockType: String): Int {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        val sql = "SELECT pid FROM pg_locks WHERE NOT granted AND locktype = ? AND ? = ANY(pg_blocking_pids(pid))"
+        prepareStatement(sql).use { statement ->
+            statement.setString(1, lockType)
+            statement.setInt(2, blocker)
+            while (System.nanoTime() < deadline) {
+                statement.executeQuery().use { if (it.next()) return it.getInt(1) }
+                delay(10)
+            }
         }
+        error("No transaction waited for $lockType held by backend $blocker")
+    }
+
+    private suspend fun paymentsOnEndedBlacklists(): Int = fixture.database.transaction {
+        (BlacklistedPaymentTable innerJoin PunishmentTable).selectAll().where { PunishmentTable.endedAt.isNotNull() }.count().toInt()
     }
 
     @Test
