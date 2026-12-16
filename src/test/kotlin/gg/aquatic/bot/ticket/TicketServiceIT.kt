@@ -11,6 +11,7 @@ import gg.aquatic.bot.stats.MarketStats
 import gg.aquatic.bot.stats.ProductStats
 import gg.aquatic.bot.stats.StatsStore
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
 import java.io.IOException
@@ -18,6 +19,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -77,12 +79,34 @@ class TicketServiceIT {
     }
 
     @Test
-    fun `a banned user gets no row and no thread`() {
+    fun `a gate denial prevents a thread when the channel is unavailable`() {
         val denied = service(gate = { TicketGate.Decision.Denied("You cannot open tickets.") })
 
         val answer = runBlocking { denied.open(opener, form()) }
 
         assertEquals("You cannot open tickets.", answer)
+        assertEquals(0L, rows())
+        assertTrue(discord.created.isEmpty())
+    }
+
+    @Test
+    fun `a ban imposed after the form opens prevents ticket creation and support notifications`() = runBlocking {
+        val service = service()
+        val submission = form()
+        fixtures.ban(opener, product)
+
+        assertEquals("You cannot open a support ticket for this product.", service.open(opener, submission))
+        assertEquals(0L, rows())
+        assertTrue(discord.created.isEmpty())
+        assertTrue(discord.openings.isEmpty())
+        assertTrue(discord.dms.isEmpty())
+    }
+
+    @Test
+    fun `an unavailable punishment table cannot admit a ticket`() = runBlocking {
+        fixtures.database.transaction { exec("ALTER TABLE punishments RENAME TO unavailable_punishments") }
+        val failure = assertFailsWith<ExposedSQLException> { service().open(opener, form()) }
+        assertEquals("42P01", failure.sqlState)
         assertEquals(0L, rows())
         assertTrue(discord.created.isEmpty())
     }

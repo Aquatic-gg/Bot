@@ -108,7 +108,8 @@ class LicenseAdminApiIT {
         fixture.policies,
         clock,
     )
-    private val tickets = TicketStore(fixture.database, SupportPriority(fixture.licenses) { emptyList() }, 100, clock)
+    private val priority = SupportPriority(fixture.licenses, fixture.grants, fixture.policies)
+    private val tickets = TicketStore(fixture.database, priority, punishments, 100, clock)
     private val lookup = UserLookup(fixture.database, fixture.licenses, fixture.grants, punishments, fixture.policies, staffTrail, clock)
 
     private fun ApplicationTestBuilder.serve() {

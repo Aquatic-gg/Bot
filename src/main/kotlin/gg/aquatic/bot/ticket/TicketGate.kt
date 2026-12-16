@@ -1,6 +1,6 @@
 package gg.aquatic.bot.ticket
 
-/** Decides whether a user may open a ticket; the ticket-ban of BOT-13 supplies its own implementation. */
+/** Checks availability before the form is parsed. [TicketStore.open] enforces bans on the selected product. */
 fun interface TicketGate {
     sealed interface Decision {
         data object Allowed : Decision

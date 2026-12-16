@@ -59,6 +59,7 @@ class TicketService(
         }
         val ticket = when (val opened = store.open(NewTicket(userId, form.productId, form.mcVersion, form.serverSoftware, form.pluginVersion, form.logLink))) {
             is OpenResult.LimitReached -> return "You already have ${opened.maxOpen} open tickets. Close one, or wait for it to be answered, before opening another."
+            OpenResult.Banned -> return "You cannot open a support ticket for this product."
             is OpenResult.Opened -> opened.ticket
         }
         val product = products.first { it.id == ticket.productId }

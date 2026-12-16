@@ -57,17 +57,40 @@ class TicketInteractionsTest {
         return action
     }
 
-    @Test
-    fun `a pending ticket acknowledgement blocks erasure until cancellation`() = runTest {
-        val ack = replyAction()
-        val pending = CompletableFuture<InteractionHook>()
-        every { ack.submit() } returns pending
+    private fun submission(ack: ReplyCallbackAction): ModalInteractionEvent {
         val event = mockk<ModalInteractionEvent>()
         every { event.modalId } returns TicketCustomId.open()
         every { event.guild } returns mockk<Guild> { every { idLong } returns GUILD }
         every { event.user } returns mockk<User> { every { idLong } returns 9L }
         every { event.getValue(any<String>()) } returns null
         every { event.deferReply(true) } returns ack
+        return event
+    }
+
+    @Test
+    fun `a refused submission edits only the private acknowledgement`() = runTest {
+        val event = submission(replyAction())
+        val edit = mockk<WebhookMessageEditAction<Message>>()
+        every { edit.setAllowedMentions(any()) } returns edit
+        every { edit.submit() } returns CompletableFuture.completedFuture(mockk<Message>())
+        val hook = mockk<InteractionHook>()
+        every { hook.editOriginal(any<String>()) } returns edit
+        every { event.hook } returns hook
+        coEvery { service.open(9L, any()) } returns "Ticket refused."
+
+        interactions.onModal(event)
+
+        verify(exactly = 1) { event.deferReply(true) }
+        verify(exactly = 1) { hook.editOriginal("Ticket refused.") }
+        verify(exactly = 1) { edit.submit() }
+    }
+
+    @Test
+    fun `a pending ticket acknowledgement blocks erasure until cancellation`() = runTest {
+        val ack = replyAction()
+        val pending = CompletableFuture<InteractionHook>()
+        every { ack.submit() } returns pending
+        val event = submission(ack)
         val submission = async(start = CoroutineStart.UNDISPATCHED) { interactions.onModal(event) }
         verify { ack.submit() }
         assertNull(operations.beginErasure(9L))

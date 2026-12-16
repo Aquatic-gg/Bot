@@ -4,11 +4,20 @@ import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
+import gg.aquatic.bot.audit.Subjects
+import gg.aquatic.bot.privacy.ErasureResult
+import gg.aquatic.bot.privacy.ErasureService
+import gg.aquatic.bot.punishment.PunishResult
+import gg.aquatic.bot.punishment.PunishmentRequest
+import gg.aquatic.bot.punishment.PunishmentType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Tag
+import java.sql.Connection
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,6 +70,81 @@ class TicketStoreIT {
         assertEquals(TicketStatus.OPEN, live.status)
         assertEquals(123L, live.threadId)
         assertNull(runBlocking { store.attachThread(pending.id, 124L) }, "a ticket gets its thread once")
+    }
+
+    @Test
+    fun `a scoped ban affects only the named product and member`() = runBlocking {
+        val other = fixtures.product("menus")
+        val subuser = opener + 1
+        val license = fixtures.access.license(product, opener, null)
+        fixtures.access.subuser(license.id, subuser)
+        fixtures.ban(opener, product)
+
+        assertEquals(OpenResult.Banned, store.open(fixtures.newTicket(opener, product)))
+        val unrelated = assertIs<OpenResult.Opened>(store.open(fixtures.newTicket(opener, other)))
+        assertEquals(other, unrelated.ticket.productId)
+        val shared = assertIs<OpenResult.Opened>(store.open(fixtures.newTicket(subuser, product)))
+        assertEquals(subuser, shared.ticket.openerDiscordId)
+        assertEquals(TicketPriority.BUYER, shared.ticket.priority)
+    }
+
+    @Test
+    fun `a global ban protects every product without reconnecting an erased identity`() = runBlocking {
+        val other = fixtures.product("menus")
+        fixtures.ban(opener)
+        val privacy = ErasureService(fixtures.database, clock)
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(opener), staff, reviewed = true))
+
+        assertEquals(OpenResult.Banned, store.open(fixtures.newTicket(opener, product)))
+        assertEquals(OpenResult.Banned, store.open(fixtures.newTicket(opener, other)))
+        assertNull(fixtures.database.transaction { Subjects.existing(this, opener) })
+    }
+
+    @Test
+    fun `expiry lifts a ban at the deadline before the sweep`() = runBlocking {
+        fixtures.ban(opener, duration = Duration.ofHours(1))
+        val request = fixtures.newTicket(opener, product)
+        clock.advance(Duration.ofMinutes(59))
+        assertEquals(OpenResult.Banned, store.open(request))
+        clock.advance(Duration.ofMinutes(1))
+        assertEquals(clock.instant(), assertIs<OpenResult.Opened>(store.open(request)).ticket.openedAt)
+    }
+
+    @Test
+    fun `pardoning the ticket ban restores support even when blacklisted`() = runBlocking {
+        val blacklist = PunishmentRequest(opener, PunishmentType.BLACKLIST)
+        assertIs<PunishResult.Created>(fixtures.punishments.create(fixtures.staff, fixtures.reason, blacklist))
+        val ban = fixtures.ban(opener, product)
+        val request = fixtures.newTicket(opener, product)
+        assertEquals(OpenResult.Banned, store.open(request))
+
+        assertIs<PunishResult.Pardoned>(fixtures.punishments.pardon(fixtures.staff, fixtures.reason, ban))
+        assertEquals(opener, assertIs<OpenResult.Opened>(store.open(request)).ticket.openerDiscordId)
+    }
+
+    @Test
+    fun `a concurrent submission observes the ban committed while it waits`() = runBlocking {
+        val (ban, submission) = fixtures.access.openObserver().use { observer ->
+            observer.autoCommit = false
+            // Hold the ban at INSERT after it has taken the member lock. Ordinary reads can still proceed.
+            observer.createStatement().use { it.execute("LOCK TABLE punishments IN SHARE MODE") }
+            val ban = async(Dispatchers.IO) { fixtures.ban(opener, product) }
+            fixtures.access.awaitLockWait()
+            val submission = async(Dispatchers.IO) { store.open(fixtures.newTicket(opener, product)) }
+            awaitMemberLockWait(observer)
+            observer.rollback()
+            ban to submission
+        }
+        ban.await()
+        assertEquals(OpenResult.Banned, submission.await())
+    }
+
+    private suspend fun awaitMemberLockWait(observer: Connection) = withTimeout(15_000) {
+        observer.createStatement().use { statement ->
+            val sql = "SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) " +
+                "AND locktype = 'advisory' AND NOT granted"
+            while (!statement.executeQuery(sql).use { it.next() }) delay(10)
+        }
     }
 
     @Test
