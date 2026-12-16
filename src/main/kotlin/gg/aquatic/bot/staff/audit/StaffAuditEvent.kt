@@ -2,6 +2,7 @@ package gg.aquatic.bot.staff.audit
 
 import gg.aquatic.bot.audit.AccessSubjects
 import java.time.Instant
+import kotlin.time.TimeSource
 
 /**
  * One staff access event. [path] has no query string and no control characters, [detail] is a short reason code; neither
@@ -19,6 +20,8 @@ class StaffAuditEvent private constructor(
     val subjectId: Long?,
     val subjects: AccessSubjects?,
 ) {
+    internal val created = TimeSource.Monotonic.markNow()
+
     override fun toString(): String =
         "StaffAuditEvent(at=$at, action=${action.key}, outcome=$outcome, detail=$detail)"
 

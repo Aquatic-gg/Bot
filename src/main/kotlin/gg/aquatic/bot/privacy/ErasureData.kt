@@ -2,16 +2,19 @@ package gg.aquatic.bot.privacy
 
 import gg.aquatic.bot.subuser.SubuserService
 import org.jetbrains.exposed.v1.core.LongColumnType
+import org.jetbrains.exposed.v1.core.VarCharColumnType
+import org.jetbrains.exposed.v1.javatime.JavaOffsetDateTimeColumnType
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import java.time.OffsetDateTime
 
 /** Runs under the confirmation transaction's write locks. No Discord or marketplace IO inside this boundary. */
 internal class ErasureData(private val tx: JdbcTransaction, userId: Long) {
     private val member = LongColumnType() to userId
-    private val author = ErasureCutoffTable.digest.columnType to ErasureCutoffTable.authorKey(userId)
+    // Exposed mutates nullability on raw SQL parameters. Never pass a schema column's shared type.
+    private val author = VarCharColumnType(64) to ErasureCutoffTable.authorKey(userId)
 
     fun hasOpenCases(at: OffsetDateTime): Boolean {
-        val time = ErasureRequestTable.expiresAt.columnType
+        val time = JavaOffsetDateTimeColumnType()
         val args = listOf(
             member, time to at, member, member, time to at.minus(SubuserService.INVITE_LIFETIME),
             member, member, author, member,
@@ -45,7 +48,7 @@ internal class ErasureData(private val tx: JdbcTransaction, userId: Long) {
         )
     }
 
-    fun erase() {
+    fun erase(subject: Long, at: OffsetDateTime) {
         // Preserve the one-claim invariant even across the two different verification paths.
         tx.exec(
             """
@@ -76,7 +79,19 @@ internal class ErasureData(private val tx: JdbcTransaction, userId: Long) {
         )
         tx.exec("UPDATE subuser_grants SET subuser_discord_id = NULL WHERE subuser_discord_id = ?", listOf(member))
         tx.exec("UPDATE licenses SET holder_discord_id = NULL WHERE holder_discord_id = ?", listOf(member))
-        // Ongoing enforcement and the payments it protects must outlive removal of the subject mapping.
-        tx.exec("DELETE FROM punishments WHERE user_discord_id = ? AND (ended_at IS NOT NULL OR type = 'WARN')", listOf(member))
+        erasePunishments(subject, at)
+    }
+
+    private fun erasePunishments(subject: Long, at: OffsetDateTime) {
+        // Expiry takes effect before the sweep removes payment blocks. Drop the dependent rows first.
+        val inactive = "user_discord_id = ? AND (ended_at IS NOT NULL OR type = 'WARN' OR expires_at <= ?)"
+        val args = listOf(member, JavaOffsetDateTimeColumnType() to at)
+        tx.exec("DELETE FROM blacklisted_payments WHERE punishment_id IN (SELECT id FROM punishments WHERE $inactive)", args)
+        tx.exec("DELETE FROM punishments WHERE $inactive", args)
+        // Ongoing enforcement keeps its original audit target even through repeated erasure.
+        tx.exec(
+            "UPDATE punishments SET erased_subject = ? WHERE user_discord_id = ? AND erased_subject IS NULL",
+            listOf(LongColumnType() to subject, member),
+        )
     }
 }

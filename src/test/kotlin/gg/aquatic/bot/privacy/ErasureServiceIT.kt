@@ -14,9 +14,11 @@ import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
 import java.time.Duration
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
@@ -32,6 +34,23 @@ class ErasureServiceIT {
     private val audit = AuditLog(database)
     private val member = 913L
     private val staff = 712L
+
+    @Test
+    fun `checking dependencies leaves the schema types non-nullable`() = runBlocking {
+        database.transaction { ErasureData(this, member).hasOpenCases(clock.instant().atOffset(ZoneOffset.UTC)) }
+        assertFalse(ErasureCutoffTable.digest.columnType.nullable)
+        assertFalse(ErasureRequestTable.expiresAt.columnType.nullable)
+    }
+
+    @Test
+    fun `the daily cleanup protects in-flight denials but drops fully settled cutoffs`() = runBlocking {
+        assertEquals(ErasureResult.ERASED, service.confirm(service.request(member), staff, reviewed = true))
+        service.purgeExpired()
+        assertEquals(1L, database.transaction { ErasureCutoffTable.selectAll().count() })
+        clock.advance(Duration.ofDays(1).plusSeconds(1))
+        service.purgeExpired()
+        assertEquals(0L, database.transaction { ErasureCutoffTable.selectAll().count() })
+    }
 
     @Test
     fun `a repeat request does not extend consent or allow an old confirmation on the replacement`() = runBlocking {

@@ -184,7 +184,13 @@ class PunishmentStore(
             if (existing != null) {
                 if (payment == null) return unchanged(scope, PunishResult.AlreadyActive(existing))
                 if (!blacklistPayment(payment, existing)) return unchanged(scope, PunishResult.AlreadyActive(existing))
-                scope.record(PAYMENT, target(scope, request.userId), null, Snapshot(mapOf("id" to existing.toString(), "payments" to "1")), affected = request.userId)
+                val subject = erasedSubject(existing) ?: scope.subject(request.userId)
+                scope.recordResolved(
+                    PAYMENT,
+                    AuditTarget(AuditTargetKind.USER, subject),
+                    after = Snapshot(mapOf("id" to existing.toString(), "payments" to "1")),
+                    affectedId = subject,
+                )
                 return PunishResult.PaymentAdded(existing)
             }
         }
@@ -226,20 +232,28 @@ class PunishmentStore(
         return PunishResult.Created(punishment, subusers.size)
     }
 
+    private fun erasedSubject(id: Long): Long? =
+        PunishmentTable.selectAll().where { PunishmentTable.id eq id }.single()[PunishmentTable.erasedSubject]
+
     /** Ends [punishment], drops the payments it blacklisted and, when it withheld access, reconciles whoever gets it back. */
     private fun end(scope: AuditScope, punishment: Punishment, kind: PunishmentEndKind, action: AuditAction, at: Instant = clock.instant()): Int {
-        val now = at.atOffset(ZoneOffset.UTC)
-        PunishmentTable.update({ PunishmentTable.id eq punishment.id }) {
-            it[endedAt] = now
-            it[endKind] = kind.name
-        }
         BlacklistedPaymentTable.deleteWhere { BlacklistedPaymentTable.punishmentId eq punishment.id }
-        scope.record(
+        val erased = erasedSubject(punishment.id)
+        if (erased == null) {
+            PunishmentTable.update({ PunishmentTable.id eq punishment.id }) {
+                it[endedAt] = at.atOffset(ZoneOffset.UTC)
+                it[endKind] = kind.name
+            }
+        } else {
+            PunishmentTable.deleteWhere { PunishmentTable.id eq punishment.id }
+        }
+        val subject = erased ?: scope.subject(punishment.userId)
+        scope.recordResolved(
             action,
-            target(scope, punishment.userId),
+            AuditTarget(AuditTargetKind.USER, subject),
             Snapshot(mapOf("id" to punishment.id.toString(), "type" to punishment.type.name, "product_id" to punishment.productId?.toString())),
             Snapshot(mapOf("end_kind" to kind.name)),
-            affected = punishment.userId,
+            affectedId = subject,
         )
         if (!punishment.type.withholdsAccess) return 0
         val subusers = cascade.subusersOf(scope.tx, punishment.userId, punishment.productId)

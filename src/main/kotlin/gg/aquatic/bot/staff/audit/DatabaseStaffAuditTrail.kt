@@ -4,11 +4,14 @@ import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditAction
 import gg.aquatic.bot.audit.AuditBurstLimit
+import gg.aquatic.bot.audit.AuditScope
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.audit.SubjectTable
+import gg.aquatic.bot.privacy.ErasureCutoffTable
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -19,9 +22,12 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.slf4j.LoggerFactory
 import java.time.Clock
+import java.time.temporal.ChronoUnit
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -91,12 +97,25 @@ class DatabaseStaffAuditTrail internal constructor(
             else -> event.actorId == null
         }
 
+        // A denied API request has no read transaction to capture an actor in. Serialize with erasure
+        // before checking its cutoff. After a day that cutoff may be gone, so retain only the event.
+        private fun resolveActor(scope: AuditScope, event: StaffAuditEvent): Long? {
+            val id = event.actorId ?: return null
+            event.subjects?.actor?.let { return it }
+            scope.tx.exec("LOCK TABLE subjects IN ROW SHARE MODE")
+            val cutoff = ErasureCutoffTable.erasedThrough(scope.tx, listOf(id))[id]
+            if (event.created.elapsedNow() >= 1.days || (cutoff != null && event.at.truncatedTo(ChronoUnit.MICROS) <= cutoff)) {
+                return SubjectTable.insert { it[discordUserId] = null }[SubjectTable.id]
+            }
+            return scope.subject(id)
+        }
+
         private suspend fun write(audited: AuditedTransactions, event: StaffAuditEvent) {
             val actor = event.actorId?.let(Actor::Staff) ?: Actor.System(event.action.key.substringBefore('.'))
             val reason = checkNotNull(Reason.parse("${event.action.key} ${event.outcome.name.lowercase()}"))
             val after = Snapshot(mapOf("outcome" to event.outcome.name, "path" to event.path, "detail" to event.detail))
             audited.write(actor, reason) { scope ->
-                val staff = event.subjects?.actor ?: event.actorId?.let(scope::subject)
+                val staff = resolveActor(scope, event)
                 scope.recordResolved(
                     AuditAction(event.action.key),
                     AuditTarget(AuditTargetKind.ACCESS, NO_TARGET),

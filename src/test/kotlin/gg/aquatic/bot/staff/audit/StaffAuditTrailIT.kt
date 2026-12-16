@@ -117,11 +117,23 @@ class StaffAuditTrailIT {
     }
 
     @Test
-    fun `an existing staff actor erased after a search stays anonymous on the delayed entry`() = runBlocking {
+    fun `a delayed denial without a read snapshot cannot restore a staff identity`() = runBlocking {
+        val clock = MutableClock()
+        val privacy = ErasureService(database, clock)
+        val delayed = event(StaffAuditAction.API_READ_DENIED, StaffAuditOutcome.DENIED)
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(STAFF), VICTIM, reviewed = true))
+        trail.record(delayed)
+        assertNull(database.transaction { Subjects.existing(this, STAFF) })
+        assertNull(log.history(access).single().actor)
+        assertEquals(emptyList(), fallback.events)
+    }
+
+    @Test
+    fun `a first-time staff actor erased after a search stays anonymous on the delayed entry`() = runBlocking {
         val clock = MutableClock()
         val pending = RecordingAuditTrail()
         val privacy = ErasureService(database, clock)
-        database.transaction { Subjects.idOf(this, STAFF) }
+        assertNull(database.transaction { Subjects.existing(this, STAFF) })
         AuditQuery(log, pending, clock).search(Actor.Staff(STAFF), emptySet(), AuditFilter(productId = 51), 10, null, "/audit")
         assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(STAFF), VICTIM, reviewed = true))
         trail.record(pending.events.single())

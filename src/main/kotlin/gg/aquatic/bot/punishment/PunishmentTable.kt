@@ -1,5 +1,6 @@
 package gg.aquatic.bot.punishment
 
+import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.product.ProductTable
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.and
@@ -11,6 +12,7 @@ import org.jetbrains.exposed.v1.javatime.timestampWithTimeZone
 internal object PunishmentTable : Table("punishments") {
     val id = long("id").autoIncrement()
     val userDiscordId = long("user_discord_id")
+    val erasedSubject = long("erased_subject").references(SubjectTable.id).nullable()
     val type = varchar("type", 16)
     val productId = long("product_id").references(ProductTable.id).nullable()
     val createdAt = timestampWithTimeZone("created_at").defaultExpression(CurrentTimestampWithTimeZone)

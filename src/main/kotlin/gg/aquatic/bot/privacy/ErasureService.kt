@@ -54,7 +54,7 @@ class ErasureService(
     suspend fun purgeExpired() {
         database.transaction {
             ErasureRequestTable.deleteWhere { ErasureRequestTable.expiresAt lessEq now() }
-            ErasureCutoffTable.purge(this)
+            ErasureCutoffTable.purge(this, now())
         }
     }
 
@@ -79,7 +79,7 @@ class ErasureService(
 
             val subject = scope.subject(userId)
             scope.record(AuditAction("privacy.erase"), AuditTarget(AuditTargetKind.USER, subject), affected = userId)
-            data.erase()
+            data.erase(subject, at)
             ErasureCutoffTable.remember(scope.tx, userId, at)
             TranscriptErasure.erase(scope.tx, subject, userId)
             SubjectTable.update({ SubjectTable.id eq subject }) { it[discordUserId] = null }
