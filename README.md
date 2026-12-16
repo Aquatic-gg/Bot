@@ -260,6 +260,8 @@ v1
 <lower-case hex SHA-256 of the exact body bytes>
 ```
 
+Product slugs, marketplaces and IDs in route paths always come from the matched path. Query parameters with the same names cannot change the selected resource. This applies to public reads and signed staff requests alike.
+
 The HMAC key is the secret's bytes after base64url decoding (not the text). `<path>` is the request path exactly as sent on the wire, percent-encoding and all, without the query string; `<METHOD>` is upper case; an empty body hashes the empty string. The bot compares in constant time and remembers every accepted signature for 122 seconds (at most 10000), which outlasts the whole span in which a timestamp passes (60 seconds either side of the bot's clock, to the second), so a captured call cannot be replayed; resend with a fresh timestamp and body instead. When the replay memory is full, calls answer `503 unavailable` until entries expire. Sign the bytes you send: any re-serialisation changes the hash.
 
 Worked example with a placeholder secret (the 32 ASCII bytes `0123456789abcdef0123456789abcdef`, base64url `MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY`, never use it): `BOT_API_KEYS=website:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY`, calling `POST /api/v1/admin/products/aqua-crates/archive` with the body `{"reason":"Retired in favour of v2"}` (no newline), timestamp `1767225600`, actor `123456789012345678`. The body hash is `c68d71cb02c360e6557545b1a2d4bf4a8723be31f484a12bd671ab129dd14b36`, so the signed text is

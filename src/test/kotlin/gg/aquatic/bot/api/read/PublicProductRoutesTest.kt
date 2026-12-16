@@ -40,6 +40,28 @@ class PublicProductRoutesTest {
     private suspend fun HttpResponse.error() = bodyAsText()
 
     @Test
+    fun `a slug query leaves the matched detail, its tag and the list unchanged`() = testApplication {
+        serve()
+        val products = ApiEndpoint.LIST_PRODUCTS.path
+        val detail = client.get("$products/aqua")
+        val tag = assertNotNull(detail.headers[HttpHeaders.ETag])
+        val list = client.get(products)
+
+        val selected = client.get("$products/aqua?slug=old")
+        val cached = client.get("$products/aqua?slug=old") { header(HttpHeaders.IfNoneMatch, tag) }
+        val missing = client.get("$products/missing?slug=aqua")
+        val queriedList = client.get("$products?slug=aqua")
+
+        assertEquals(HttpStatusCode.OK, selected.status)
+        assertEquals(detail.bodyAsText(), selected.bodyAsText())
+        assertEquals(tag, selected.headers[HttpHeaders.ETag])
+        assertEquals(HttpStatusCode.NotModified, cached.status)
+        assertEquals(HttpStatusCode.NotFound, missing.status)
+        assertEquals(list.bodyAsText(), queriedList.bodyAsText())
+        assertEquals(list.headers[HttpHeaders.ETag], queriedList.headers[HttpHeaders.ETag])
+    }
+
+    @Test
     fun `an archived and an unknown slug answer with the same 404`() = testApplication {
         serve()
 
