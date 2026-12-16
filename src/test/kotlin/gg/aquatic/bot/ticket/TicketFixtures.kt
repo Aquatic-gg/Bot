@@ -10,7 +10,6 @@ import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentRequest
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentType
-import gg.aquatic.bot.reconcile.SubuserGrant
 import java.time.Duration
 import kotlin.test.assertIs
 
@@ -25,8 +24,7 @@ internal class TicketFixtures {
         database, audited, PunishmentCascade(ReconcileTrigger.None, access.dms, LicenseInactiveListener.None),
         access.grants, licenses, access.policies, clock,
     )
-    val grants = mutableListOf<SubuserGrant>()
-    val priority = SupportPriority(licenses) { grants.toList() }
+    private val priority = SupportPriority(licenses, access.grants, access.policies)
     val staff = Actor.Staff(111L)
     val reason = checkNotNull(Reason.parse("because tests"))
 

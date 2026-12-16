@@ -62,7 +62,8 @@ class UserLookupIT {
         fixture.policies,
         clock,
     )
-    private val tickets = TicketStore(fixture.database, SupportPriority(fixture.licenses) { emptyList() }, punishments, 100, clock)
+    private val priority = SupportPriority(fixture.licenses, fixture.grants, fixture.policies)
+    private val tickets = TicketStore(fixture.database, priority, punishments, 100, clock)
 
     private fun lookup(with: StaffAuditTrail = trail) =
         UserLookup(fixture.database, fixture.licenses, fixture.grants, punishments, fixture.policies, with, clock)

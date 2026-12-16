@@ -294,7 +294,7 @@ class BotApplication(private val config: BotConfig) {
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(
             it, config.guildId, database, AuditedTransactions(database), productCatalog, { discord.guild() },
-            punishments, stats.store, analysis, erasure.operations, erasure.transcripts,
+            punishments, subuserGrants, accessPolicies, stats.store, analysis, erasure.operations, erasure.transcripts,
         )
     }
 

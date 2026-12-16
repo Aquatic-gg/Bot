@@ -85,6 +85,7 @@ class TicketStoreIT {
         assertEquals(other, unrelated.ticket.productId)
         val shared = assertIs<OpenResult.Opened>(store.open(fixtures.newTicket(subuser, product)))
         assertEquals(subuser, shared.ticket.openerDiscordId)
+        assertEquals(TicketPriority.BUYER, shared.ticket.priority)
     }
 
     @Test

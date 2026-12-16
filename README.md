@@ -385,7 +385,8 @@ Setup:
 
 Flow:
 
-- A member presses **Open a ticket** and fills a form: the product, Minecraft version, server software, plugin version and an optional https log link. The ticket gets a private thread named `[P1]` or `[P2]` with its number and product. `[P1]` is a buyer: the person holds an active license of that product (a license shared with them counts once shared licenses are provided to the bot; none are yet); others, and holders whose license is expired or suspended, are `[P2]` (the opening message says when the license is inactive). The support role is mentioned once, in the opening message; text people type is never allowed to ping anyone.
+- A member presses **Open a ticket** and enters the product, Minecraft version, server software, plugin version and an optional HTTPS log link. The bot creates a private thread with the priority, ticket number and product. Only the opening message mentions the support role. Text people type cannot ping anyone.
+- `[P1]` applies to the holder or active subuser of a license that grants the selected product, including during its grace period. Pending invitations and ended shares do not count. Everyone else gets `[P2]`. The opening message notes when the member has a license for the product but it is inactive, such as after suspension or the end of grace.
 - A person has at most `TICKET_MAX_OPEN` tickets open at once. The limit holds when two forms arrive together.
 - The bot checks the member's ticket bans when the form is submitted, even if it was opened earlier. A refusal is private and creates no thread or support notification. A pardon or expiry takes effect immediately.
 - The thread shows the reported plugin version next to the latest one when the stored product stats hold a version (see Product stats). The ticket makes no request of its own and never fetches a URL staff typed; a product with no stored version simply has no hint.
