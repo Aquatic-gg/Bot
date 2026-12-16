@@ -30,6 +30,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingCall
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
@@ -141,11 +142,11 @@ class AdminProductRoutes(
         is ProductError.RoleTaken, is ProductError.PingRoleTaken, ProductError.SameRoles, is ProductError.GithubRepoTaken -> ApiError.INTERNAL
     }
 
-    private fun pathSlug(call: ApplicationCall): String =
-        ProductRules.slug(call.parameters["slug"].orEmpty()).orInvalid(SLUG)
+    private fun pathSlug(call: RoutingCall): String =
+        ProductRules.slug(call.pathParameters["slug"].orEmpty()).orInvalid(SLUG)
 
-    private fun pathMarketplace(call: ApplicationCall): Marketplace =
-        Marketplace.entries.firstOrNull { it.name.equals(call.parameters["marketplace"], ignoreCase = true) }
+    private fun pathMarketplace(call: RoutingCall): Marketplace =
+        Marketplace.entries.firstOrNull { it.name.equals(call.pathParameters["marketplace"], ignoreCase = true) }
             ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, MARKETPLACE)
 
     private fun versionSource(change: Change<String>): Change<String> = checked(change, VERSION_SOURCE, ProductRules::versionSource)

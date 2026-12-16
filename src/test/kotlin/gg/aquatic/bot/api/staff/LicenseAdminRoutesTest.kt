@@ -142,6 +142,17 @@ class LicenseAdminRoutesTest {
     }
 
     @Test
+    fun `a query cannot supply a valid holder for an invalid path`() = testApplication {
+        serve()
+
+        val response = call(HttpMethod.Post, "/api/v1/admin/users/0/licenses/aqua", GRANT_BODY, query = "?userId=$HOLDER")
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertEquals("""{"error":"invalid_field","field":"userId"}""", response.bodyAsText())
+        noServiceCalls()
+    }
+
+    @Test
     fun `a path id that is not a positive number of at most 19 digits is 400 naming it and reaches no service`() = testApplication {
         serve()
         val hostile = listOf("abc", "0", "-1", "12345678901234567890", "1e5", "%20")
@@ -212,6 +223,20 @@ class LicenseAdminRoutesTest {
             response.bodyAsText(),
         )
         assertEquals(emptyList(), trail.events)
+    }
+
+    @Test
+    fun `the signed path selects the holder, product and subuser regardless of the query`() = testApplication {
+        serve()
+        coEvery { subusers.removeAsStaff(any(), any(), any(), any(), any()) } returns StaffRemoveResult.Removed(hadAccess = true)
+
+        val response = call(
+            HttpMethod.Delete, "$USER/subusers/555", """{"reason":"for a test"}""",
+            query = "?userId=333&slug=ghost&subuserId=666",
+        )
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        coVerify(exactly = 1) { subusers.removeAsStaff(Actor.Staff(STAFF), any(), HOLDER, 7L, 555L) }
     }
 
     @Test

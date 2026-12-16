@@ -282,6 +282,24 @@ class PunishmentRoutesTest {
     }
 
     @Test
+    fun `a query cannot change the user being punished or the punishment being pardoned`() = testApplication {
+        serve()
+        coEvery { service.punish(any(), any(), any(), any()) } returns stored(PunishResult.Created(punishment(), 0), ModerationResult.Applied)
+        val ended = punishment().copy(endedAt = created.plusSeconds(60), endKind = PunishmentEndKind.PARDONED)
+        coEvery { service.pardon(any(), any(), any()) } returns stored(PunishResult.Pardoned(ended, 1), ModerationResult.Applied)
+
+        val punished = call(HttpMethod.Post, PUNISH, MUTE_BODY, query = "?userId=333")
+        val pardoned = call(HttpMethod.Post, "$PARDON/41/pardon", """{"reason":"appeal accepted"}""", query = "?punishmentId=42")
+
+        assertEquals(HttpStatusCode.OK, punished.status)
+        assertEquals(HttpStatusCode.OK, pardoned.status)
+        coVerify(exactly = 1) {
+            service.punish(Actor.Staff(STAFF), any(), PunishmentRequest(TARGET, PunishmentType.MUTE, null, Duration.ofDays(1), null), CLEAR)
+        }
+        coVerify(exactly = 1) { service.pardon(Actor.Staff(STAFF), any(), 41L) }
+    }
+
+    @Test
     fun `a punishment passes the staff actor, reason, request and standing to the service and answers the record and the timeout`() = testApplication {
         serve()
         coEvery { service.punish(any(), any(), any(), any()) } returns stored(PunishResult.Created(punishment(), 0), ModerationResult.Applied)
