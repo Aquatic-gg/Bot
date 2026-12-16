@@ -50,9 +50,11 @@ internal class ExpiryFixture {
     private val staff = Actor.Staff(111L)
     private val reason = checkNotNull(Reason.parse("because tests"))
 
+    fun openObserver(): Connection = DriverManager.getConnection(config.databaseUrl, config.databaseUser, config.databasePassword)
+
     /** Polls until some backend of this database is parked on a row lock another transaction holds, so the order is not left to timing. */
     fun awaitLockWait(timeoutSeconds: Long = 30) {
-        DriverManager.getConnection(config.databaseUrl, config.databaseUser, config.databasePassword).use { observer ->
+        openObserver().use { observer ->
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
             while (!lockWaiting(observer)) {
                 check(System.nanoTime() < deadline) { "no transaction ever waited for a row lock" }
