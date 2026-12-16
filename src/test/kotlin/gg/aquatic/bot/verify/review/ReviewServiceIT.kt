@@ -158,6 +158,26 @@ class ReviewServiceIT {
     private fun licensesOf(user: Long) = runBlocking { fixture.licenses.licensesOf(user) }
 
     @Test
+    fun `the audit limit still checks erasure before reporting a delayed conflict`() = runBlocking {
+        val privacy = ErasureService(fixture.database, fixture.clock)
+        val limited = ClaimFlags(
+            fixture.audited, channel, fixture.clock,
+            AuditBurstLimit(fixture.clock, 1, "claim conflicts", LoggerFactory.getLogger(ReviewServiceIT::class.java)),
+        )
+        assertIs<DecideResult.Approved>(approve(submitted(12L), duration = Duration.ofHours(1)))
+        fixture.clock.advance(Duration.ofHours(2))
+        limited.conflict(payment, 13L, 12L, product)
+        limited.conflict(payment, 14L, 12L, product)
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(12L), staff, reviewed = true))
+        limited.conflict(payment, 15L, 12L, product)
+        assertEquals(
+            listOf(ClaimFlag(Marketplace.BUILTBYBIT, "42-7", 13L, 12L), ClaimFlag(Marketplace.BUILTBYBIT, "42-7", 14L, 12L)),
+            channel.flags,
+        )
+        assertEquals(1, auditRows("verify.claim_conflict"))
+    }
+
+    @Test
     fun `the signed staff lookup cannot resolve an erased holder through an old license id`() = runBlocking {
         val privacy = ErasureService(fixture.database, fixture.clock)
         val lookup = UserLookup(

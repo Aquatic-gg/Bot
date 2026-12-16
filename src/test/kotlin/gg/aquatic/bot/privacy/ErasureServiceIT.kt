@@ -25,7 +25,10 @@ class ErasureServiceIT {
     private val fixture = ExpiryFixture()
     private val database = fixture.database
     private val clock = fixture.clock
-    private val service = ErasureService(database, clock)
+    private val service = ErasureService(database, clock) { userId ->
+        assertEquals(emptyList(), fixture.licenses.licensesOf(userId))
+        fixture.reconciled += userId
+    }
     private val audit = AuditLog(database)
     private val member = 913L
     private val staff = 712L
@@ -79,9 +82,11 @@ class ErasureServiceIT {
         val target = AuditTarget(AuditTargetKind.LICENSE, license.id)
         val before = audit.history(target).single()
         assertEquals(ErasureResult.BLOCKED, service.confirm(request, staff, reviewed = true))
+        assertEquals(emptyList(), fixture.reconciled)
         assertEquals(listOf(license), fixture.licenses.licensesOf(member))
         clock.advance(Duration.ofHours(2))
         assertEquals(ErasureResult.ERASED, service.confirm(request, staff, reviewed = true))
+        assertEquals(listOf(member), fixture.reconciled)
         assertEquals(emptyList(), fixture.licenses.licensesOf(member))
         assertEquals(emptyList(), database.transaction { fixture.licenses.read(this, listOf(license.id)) })
         assertEquals(LicenseChange.Missing, fixture.renew(license.id, clock.instant().plusSeconds(600)))
@@ -113,6 +118,7 @@ class ErasureServiceIT {
         database.transaction { exec("ALTER TABLE subjects ADD CONSTRAINT force_rollback CHECK (discord_user_id IS NOT NULL)") }
         val failure = assertFailsWith<ExposedSQLException> { service.confirm(id, staff, reviewed = true) }
         assertEquals("23514", failure.sqlState)
+        assertEquals(emptyList(), fixture.reconciled)
         assertEquals(listOf(license), fixture.licenses.licensesOf(member))
         assertEquals(member, service.subjectOf(id))
         assertEquals(0, audit.historyOfUser(member).count { it.action.value == "privacy.erase" })

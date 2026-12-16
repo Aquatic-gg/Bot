@@ -106,6 +106,7 @@ internal class ExpiryFixture {
                 it[subuserDiscordId] = user
                 it[SubuserGrantTable.status] = status.name
                 val now = clock.instant().atOffset(ZoneOffset.UTC)
+                it[invitedAt] = now
                 if (status != SubuserStatus.PENDING) it[acceptedAt] = now
                 if (status == SubuserStatus.ENDED) {
                     it[endedAt] = now

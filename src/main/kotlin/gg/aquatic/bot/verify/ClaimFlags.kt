@@ -40,7 +40,7 @@ class ClaimFlags(
     /** [holderId] already holds [payment]; [claimantId] asked for it. */
     suspend fun conflict(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?) {
         if (!firstSighting(payment, claimantId)) return
-        if (burst.admit() && !audit(payment, claimantId, holderId, productId)) return
+        if (!canReport(payment, claimantId, holderId, productId)) return
         try {
             channel.postFlag(ClaimFlag(payment.marketplace, payment.reference, claimantId, holderId))
         } catch (cancellation: CancellationException) {
@@ -50,7 +50,8 @@ class ClaimFlags(
         }
     }
 
-    private suspend fun audit(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?): Boolean {
+    private suspend fun canReport(payment: PaymentRef, claimantId: Long, holderId: Long, productId: Long?): Boolean {
+        val record = burst.admit()
         try {
             return audited.write(ACTOR, REASON) { scope ->
                 // The conflicting holder could have been erased since the claim transaction finished.
@@ -58,6 +59,10 @@ class ClaimFlags(
                 if (ErasedPaymentTable.contains(scope.tx, payment)) {
                     scope.noChange()
                     return@write false
+                }
+                if (!record) {
+                    scope.noChange()
+                    return@write true
                 }
                 scope.record(
                     ACTION,
@@ -76,8 +81,8 @@ class ClaimFlags(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.error("Could not audit a {} claim conflict ({})", payment.marketplace, failure.javaClass.simpleName)
-            return true
+            logger.error("Withheld a {} claim conflict after a database failure ({})", payment.marketplace, failure.javaClass.simpleName)
+            return false
         }
     }
 

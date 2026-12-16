@@ -96,11 +96,13 @@ class DatabaseStaffAuditTrail internal constructor(
             val reason = checkNotNull(Reason.parse("${event.action.key} ${event.outcome.name.lowercase()}"))
             val after = Snapshot(mapOf("outcome" to event.outcome.name, "path" to event.path, "detail" to event.detail))
             audited.write(actor, reason) { scope ->
-                scope.record(
+                val staff = event.subjects?.actor ?: event.actorId?.let(scope::subject)
+                scope.recordResolved(
                     AuditAction(event.action.key),
                     AuditTarget(AuditTargetKind.ACCESS, NO_TARGET),
                     after = after,
-                    affected = event.subjectId ?: event.actorId,
+                    affectedId = if (event.subjectId == null) staff else event.subjects?.affected,
+                    recordedActor = staff,
                 )
             }
         }

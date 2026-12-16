@@ -36,11 +36,11 @@ class ClaimFlagsTest {
     private val payment = PaymentRef(Marketplace.BUILTBYBIT, "42-7")
 
     @Test
-    fun `a failing audit write neither throws nor keeps staff from the flag`() = runTest {
+    fun `a database failure withholds the flag because the payment could have been erased`() = runTest {
         coEvery { audited.write<Any?>(any(), any(), any()) } throws IllegalStateException("database is down")
 
         flags.conflict(payment, 2L, 1L, 5L)
 
-        assertEquals(listOf(ClaimFlag(Marketplace.BUILTBYBIT, "42-7", 2L, 1L)), channel.flags)
+        assertEquals(emptyList(), channel.flags)
     }
 }

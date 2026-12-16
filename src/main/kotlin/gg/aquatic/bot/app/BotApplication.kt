@@ -132,7 +132,6 @@ class BotApplication(private val config: BotConfig) {
         }
 
     private val clock: Clock = Clock.systemUTC()
-    private val erasure = ErasureService(database, clock)
 
     private val productCatalog = ProductCatalog(database)
     private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
@@ -171,6 +170,8 @@ class BotApplication(private val config: BotConfig) {
         policies = accessPolicies,
         now = clock::instant,
     )
+
+    private val erasure = ErasureService(database, clock, roleReconciler)
 
     private val memberModeration = JdaMemberModeration { discord.guild() }
     private val punishmentService = PunishmentService(punishments, memberModeration)

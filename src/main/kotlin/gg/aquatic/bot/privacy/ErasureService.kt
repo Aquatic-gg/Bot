@@ -7,6 +7,7 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.SubjectTable
+import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.ticket.TranscriptErasure
 import org.jetbrains.exposed.v1.core.LongColumnType
@@ -22,7 +23,11 @@ import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Clock
 import java.time.ZoneOffset
 
-class ErasureService(private val database: Database, private val clock: Clock = Clock.systemUTC()) {
+class ErasureService(
+    private val database: Database,
+    private val clock: Clock = Clock.systemUTC(),
+    private val reconcile: ReconcileTrigger = ReconcileTrigger.None,
+) {
     private val audited = AuditedTransactions(database)
 
     suspend fun request(userId: Long): Long = database.transaction {
@@ -79,6 +84,8 @@ class ErasureService(private val database: Database, private val clock: Clock = 
             TranscriptErasure.erase(scope.tx, subject, userId)
             SubjectTable.update({ SubjectTable.id eq subject }) { it[discordUserId] = null }
             ErasureRequestTable.deleteWhere { ErasureRequestTable.id eq requestId }
+            // After unlinking the holder, an expiry sweep can no longer find whose roles need removing.
+            scope.afterCommit { reconcile.enqueue(userId) }
             ErasureResult.ERASED
         }
     }

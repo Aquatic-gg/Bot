@@ -1,17 +1,24 @@
 package gg.aquatic.bot.lookup
 
 import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.audit.AuditLog
+import gg.aquatic.bot.audit.AuditTarget
+import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.SubjectTable
+import gg.aquatic.bot.audit.Subjects
 import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.privacy.ErasureResult
+import gg.aquatic.bot.privacy.ErasureService
 import gg.aquatic.bot.punishment.PunishResult
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentRequest
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentType
+import gg.aquatic.bot.staff.audit.DatabaseStaffAuditTrail
 import gg.aquatic.bot.staff.audit.StaffAuditAction
 import gg.aquatic.bot.staff.audit.StaffAuditEvent
 import gg.aquatic.bot.staff.audit.StaffAuditOutcome
@@ -70,6 +77,30 @@ class UserLookupIT {
         assertIs<OpenResult.Opened>(runBlocking { tickets.open(NewTicket(user, product, "1.21.4", "Paper", "4.2.0", logLink)) }).ticket
 
     private fun subjects(): Int = runBlocking { fixture.database.transaction { SubjectTable.selectAll().count().toInt() } }
+
+    @Test
+    fun `delayed lookup records retain the old pseudonym without restoring an erased subject`() = runBlocking {
+        val database = fixture.database
+        val privacy = ErasureService(database, clock)
+        val fallback = RecordingAuditTrail()
+        val persisted = DatabaseStaffAuditTrail(fixture.audited, fallback)
+        val license = fixture.license(fixture.product(), member, clock.instant())
+        val subject = assertNotNull(database.transaction { Subjects.existing(this, member) })
+        val reads = lookup()
+        reads.profile(staff, roles, member, "/lookup")
+        reads.punishments(staff, roles, member, "/history")
+        reads.license(staff, roles, license.id, "/licenses/{id}")
+        assertEquals(ErasureResult.ERASED, privacy.confirm(privacy.request(member), staff.discordUserId, reviewed = true))
+        trail.events.forEach { persisted.record(it) }
+        lookup(persisted).profile(staff, roles, member, "/lookup")
+        lookup(persisted).profile(staff, roles, member, "/lookup")
+        persisted.stop()
+
+        assertNull(database.transaction { Subjects.existing(this, member) })
+        val entries = AuditLog(database).history(AuditTarget(AuditTargetKind.ACCESS, 0L))
+        assertEquals(listOf(subject, subject, subject, null, null), entries.map { it.affectedSubject })
+        assertEquals(emptyList(), fallback.events)
+    }
 
     @Test
     fun `the profile carries licenses, grants both ways, active punishments and the newest ten tickets of that member only`() {
