@@ -24,6 +24,7 @@ internal object VerificationReviewTable : Table("verification_reviews") {
     val messageId = long("message_id").nullable()
     val decidedBy = long("decided_by").nullable()
     val decidedAt = timestampWithTimeZone("decided_at").nullable()
+    val reminderAttemptedAt = timestampWithTimeZone("reminder_attempted_at").nullable()
     val licenseId = long("license_id").references(LicenseTable.id).nullable()
     val createdAt = timestampWithTimeZone("created_at").defaultExpression(CurrentTimestampWithTimeZone)
 
@@ -46,5 +47,6 @@ internal object VerificationReviewTable : Table("verification_reviews") {
             filterCondition = { (status eq ReviewStatus.APPROVED.name) and paymentRef.isNotNull() },
         )
         index("verification_reviews_user_pending", false, userDiscordId, filterCondition = { status eq ReviewStatus.PENDING.name })
+        index("verification_reviews_pending_age", false, createdAt, id, filterCondition = { status eq ReviewStatus.PENDING.name })
     }
 }

@@ -10,6 +10,8 @@ interface ReviewChannel {
 
     suspend fun postFlag(flag: ClaimFlag)
 
+    suspend fun postReminder(reviewId: Long)
+
     /** Replaces the text of the review message [messageId] with [text] and removes its buttons. */
     suspend fun markDecided(messageId: Long, text: String)
 }

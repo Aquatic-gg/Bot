@@ -6,6 +6,8 @@ import gg.aquatic.bot.reviewfeed.store.FeedEntry
 import gg.aquatic.bot.reviewfeed.store.FeedState
 import gg.aquatic.bot.reviewfeed.store.ReviewFeedStore
 import org.slf4j.LoggerFactory
+import java.time.Clock
+import java.time.Duration
 
 /**
  * Compares one complete answer about a listing with what the feed stored and decides the writes. It changes the store only
@@ -15,6 +17,7 @@ class ReviewFeedPlanner(
     private val store: ReviewFeedStore,
     private val badges: BuyerBadgeSource,
     private val renderer: ReviewFeedRenderer = ReviewFeedRenderer(),
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     private val logger = LoggerFactory.getLogger(ReviewFeedPlanner::class.java)
 
@@ -34,6 +37,7 @@ class ReviewFeedPlanner(
         val manual = reviews.mapNotNull { review -> provider.manualPayment(review, listing)?.let { review.reviewerRef to it } }.toMap()
         val badged = badges.verified(marketplace, listing, reviews.map { it.reviewerRef }.distinct(), manual)
         val url = product.listings.filter { it.marketplace == marketplace }.singleOrNull()?.url
+        val retryBefore = clock.instant().minus(FAILURE_DELAY)
         for (review in reviews) {
             val entry = entries[review.reviewRef]
             if (entry != null && entry.misses > 0) store.clearMisses(marketplace, review.reviewRef)
@@ -51,7 +55,11 @@ class ReviewFeedPlanner(
                         writes += FeedWrite.Edit(marketplace, review.reviewRef, messageId, shown)
                     }
                 }
-                FeedState.SEEDED, FeedState.HIDDEN, FeedState.FAILED -> Unit
+                FeedState.FAILED ->
+                    if (!entry.updatedAt.toInstant().isAfter(retryBefore) && store.retryFailed(entry)) {
+                        writes += FeedWrite.Post(marketplace, review.reviewRef, card(), review.createdAt, recovering = true)
+                    }
+                FeedState.SEEDED, FeedState.HIDDEN -> Unit
             }
         }
         return writes
@@ -92,6 +100,7 @@ class ReviewFeedPlanner(
     private companion object {
         const val MISSES_TO_REMOVE = 2
         const val MIN_FOR_CANARY = 2
+        val FAILURE_DELAY: Duration = Duration.ofHours(24)
 
         /** HIDDEN is left out: a review staff took down must stay hidden even if the marketplace drops and restores it. */
         val MISSED = setOf(FeedState.PENDING, FeedState.POSTED)

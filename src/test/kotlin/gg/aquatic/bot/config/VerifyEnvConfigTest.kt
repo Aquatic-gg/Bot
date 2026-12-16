@@ -53,6 +53,26 @@ class VerifyEnvConfigTest {
     }
 
     @Test
+    fun `the reminder must precede expiry and both use whole days within a year`() {
+        val problems = mutableListOf<String>()
+        fun configured(reminder: String, expiry: String): VerifyConfig? {
+            problems.clear()
+            val env = mapOf(
+                "VERIFY_REVIEW_CHANNEL_ID" to "42",
+                "VERIFY_REVIEW_REMINDER_DAYS" to reminder,
+                "VERIFY_REVIEW_EXPIRY_DAYS" to expiry,
+            )
+            return VerifyEnvConfig.load(env, problems, null, null, null)
+        }
+        assertEquals(VerifyConfig(42, 3, 14), configured("", " "))
+        assertEquals(VerifyConfig(42, 1, 365), configured("1", "365"))
+        for ((reminder, expiry) in listOf("0" to "10", "1" to "366", "3" to "3", "7" to "6", "1.5" to "8")) {
+            assertNull(configured(reminder, expiry))
+            assertFalse(problems.isEmpty())
+        }
+    }
+
+    @Test
     fun `missing other channels do not clash`() {
         assertEquals(VerifyConfig(7), load("7", ticket = null, showcase = null, release = null).first)
     }

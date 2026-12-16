@@ -1,6 +1,7 @@
 package gg.aquatic.bot.reviewfeed.store
 
 import gg.aquatic.bot.product.Marketplace
+import java.time.OffsetDateTime
 
 /** The feed's record of one review: ids, the message it became and the hash of its card, never the review's text or author. */
 data class FeedEntry(
@@ -14,4 +15,5 @@ data class FeedEntry(
     val contentHash: String?,
     val misses: Int,
     val attempts: Int,
+    val updatedAt: OffsetDateTime,
 )

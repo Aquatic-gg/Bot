@@ -5,9 +5,13 @@ import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
+import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
@@ -64,6 +68,28 @@ class ReviewStore(private val database: Database) {
     /** The review [id] locked until the transaction ends, or null when it is gone. */
     fun lock(scope: AuditScope, id: Long): VerificationReview? = scope.tx.run {
         VerificationReviewTable.selectAll().where { VerificationReviewTable.id eq id }.forUpdate().singleOrNull()?.toReview()
+    }
+
+    /** The same row lock as a staff decision. PostgreSQL rechecks the predicate after waiting for another writer. */
+    fun lockDue(scope: AuditScope, through: Instant, reminderAfter: Instant? = null): VerificationReview? = scope.tx.run {
+        with(VerificationReviewTable) {
+            val due = (status eq ReviewStatus.PENDING.name) and (createdAt lessEq through.atOffset(ZoneOffset.UTC))
+            val eligible = if (reminderAfter == null) due else {
+                due and (createdAt greater reminderAfter.atOffset(ZoneOffset.UTC)) and reminderAttemptedAt.isNull()
+            }
+            selectAll().where { eligible }.orderBy(createdAt to SortOrder.ASC, id to SortOrder.ASC)
+                .limit(1).forUpdate().singleOrNull()?.toReview()
+        }
+    }
+
+    fun markReminder(scope: AuditScope, reviewId: Long, at: Instant?) {
+        scope.tx.run {
+            VerificationReviewTable.update({
+                (VerificationReviewTable.id eq reviewId) and (VerificationReviewTable.status eq ReviewStatus.PENDING.name)
+            }) {
+                it[reminderAttemptedAt] = at?.atOffset(ZoneOffset.UTC)
+            }
+        }
     }
 
     /** The member whose review of [payment] was approved, or null when none was. */
