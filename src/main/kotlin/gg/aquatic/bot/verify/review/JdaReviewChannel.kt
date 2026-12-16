@@ -8,6 +8,9 @@ import net.dv8tion.jda.api.components.actionrow.ActionRow
 import net.dv8tion.jda.api.components.buttons.Button
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel
+import net.dv8tion.jda.api.exceptions.ErrorResponseException
+import net.dv8tion.jda.api.exceptions.PermissionException
+import net.dv8tion.jda.api.requests.ErrorResponse
 import net.dv8tion.jda.api.utils.MarkdownSanitizer
 import net.dv8tion.jda.api.utils.messages.MessageCreateBuilder
 import net.dv8tion.jda.api.utils.messages.MessageCreateData
@@ -33,6 +36,20 @@ class JdaReviewChannel(
 
     override suspend fun postFlag(flag: ClaimFlag) {
         channel().sendMessage(flagData(flag)).await()
+    }
+
+    override suspend fun postReminder(reviewId: Long) {
+        try {
+            channel().sendMessage(ReviewText.reminder(reviewId)).setAllowedMentions(emptySet()).await()
+        } catch (_: PermissionException) {
+            throw ReviewChannelUnavailable("The bot lacks permission to post a reminder")
+        } catch (failure: ErrorResponseException) {
+            when (failure.errorResponse) {
+                ErrorResponse.MISSING_ACCESS, ErrorResponse.MISSING_PERMISSIONS ->
+                    throw ReviewChannelUnavailable("Discord refused access to the review channel")
+                else -> throw failure
+            }
+        }
     }
 
     override suspend fun markDecided(messageId: Long, text: String) {

@@ -11,6 +11,7 @@ class CheckedReviewChannelTest {
         var problems = emptyList<String>()
         val posted = mutableListOf<Long>()
         val flags = mutableListOf<ClaimFlag>()
+        val reminders = mutableListOf<Long>()
 
         override suspend fun problems(): List<String> = problems
 
@@ -21,6 +22,10 @@ class CheckedReviewChannelTest {
 
         override suspend fun postFlag(flag: ClaimFlag) {
             flags += flag
+        }
+
+        override suspend fun postReminder(reviewId: Long) {
+            reminders += reviewId
         }
 
         override suspend fun markDecided(messageId: Long, text: String) = Unit
@@ -39,9 +44,11 @@ class CheckedReviewChannelTest {
 
         assertFailsWith<ReviewChannelUnavailable> { channel.postReview(card) }
         assertFailsWith<ReviewChannelUnavailable> { channel.postFlag(flag) }
+        assertFailsWith<ReviewChannelUnavailable> { channel.postReminder(5L) }
 
         assertEquals(emptyList(), delegate.posted)
         assertEquals(emptyList(), delegate.flags)
+        assertEquals(emptyList(), delegate.reminders)
     }
 
     @Test
@@ -53,6 +60,8 @@ class CheckedReviewChannelTest {
 
         assertEquals(5L, channel.postReview(card))
         channel.postFlag(flag)
+        channel.postReminder(5L)
+        assertEquals(listOf(5L), delegate.reminders)
         assertEquals(listOf(flag), delegate.flags)
         assertEquals(emptyList(), channel.problems())
     }
