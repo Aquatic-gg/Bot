@@ -21,6 +21,13 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6
+      - name: Isolate Docker credentials for public images
+        shell: bash
+        run: |
+          config="$(mktemp -d "$RUNNER_TEMP/docker.XXXXXX")"
+          auth='{"auths":{}}'
+          printf '%s\n' "$auth" > "$config/config.json"
+          printf 'DOCKER_CONFIG=%s\nDOCKER_AUTH_CONFIG=%s\n' "$config" "$auth" >> "$GITHUB_ENV"
       - name: Unit and integration tests
         run: ./gradlew build integrationTest
       - name: Image build

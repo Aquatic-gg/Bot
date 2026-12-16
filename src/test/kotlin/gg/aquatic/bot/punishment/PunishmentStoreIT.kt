@@ -118,6 +118,17 @@ class PunishmentStoreIT {
     }
 
     @Test
+    fun `an unswept expired mute ignores other members and other types`() = runBlocking<Unit> {
+        create(PunishmentType.MUTE, duration = Duration.ofHours(1))
+        create(PunishmentType.MUTE, duration = Duration.ofDays(1), user = subuser)
+        create(PunishmentType.TICKET_BAN, duration = Duration.ofDays(2))
+        clock.advance(Duration.ofHours(1))
+
+        assertNull(store.remainingMute(holder))
+        assertEquals(Duration.ofHours(23), store.remainingMute(subuser))
+    }
+
+    @Test
     fun `a suspension blocks the holder and lapses by itself, and holder and subuser are reconciled both ways`() {
         val product = fixture.product()
         val license = fixture.license(product, holder, null)
