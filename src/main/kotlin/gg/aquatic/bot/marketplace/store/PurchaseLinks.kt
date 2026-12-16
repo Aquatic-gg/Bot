@@ -1,7 +1,9 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.store
 
 import gg.aquatic.bot.audit.AuditScope
 import gg.aquatic.bot.license.LicenseTable
+import gg.aquatic.bot.marketplace.poll.MarketplacePollStateTable
+import gg.aquatic.bot.marketplace.poll.PollState
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef

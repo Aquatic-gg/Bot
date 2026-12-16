@@ -6,6 +6,11 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
+import gg.aquatic.bot.marketplace.link.OtherClaims
+import gg.aquatic.bot.marketplace.link.PurchaseLinker
+import gg.aquatic.bot.marketplace.poll.PurchasePollJob
+import gg.aquatic.bot.marketplace.poll.PurchasePoller
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product

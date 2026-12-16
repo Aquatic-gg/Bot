@@ -4,8 +4,8 @@ import gg.aquatic.bot.expiry.ExpiryFixture
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.marketplace.ListingRef
-import gg.aquatic.bot.marketplace.MarketplacePurchaseTable
-import gg.aquatic.bot.marketplace.PurchaseLinkStatus
+import gg.aquatic.bot.marketplace.store.MarketplacePurchaseTable
+import gg.aquatic.bot.marketplace.store.PurchaseLinkStatus
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.verify.review.ReviewStatus
 import gg.aquatic.bot.verify.review.VerificationReviewTable

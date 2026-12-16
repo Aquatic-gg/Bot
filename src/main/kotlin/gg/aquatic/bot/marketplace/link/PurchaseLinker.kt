@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.link
 
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditScope
@@ -10,6 +10,12 @@ import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.license.SyncResult
+import gg.aquatic.bot.marketplace.MarketplacePurchase
+import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.marketplace.store.PurchaseInsert
+import gg.aquatic.bot.marketplace.store.PurchaseLinkStatus
+import gg.aquatic.bot.marketplace.store.PurchaseLinks
+import gg.aquatic.bot.marketplace.store.PurchaseRecord
 import gg.aquatic.bot.privacy.ErasedPaymentTable
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict

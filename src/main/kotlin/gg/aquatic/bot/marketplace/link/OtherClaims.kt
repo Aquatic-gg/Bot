@@ -1,4 +1,4 @@
-package gg.aquatic.bot.marketplace
+package gg.aquatic.bot.marketplace.link
 
 import gg.aquatic.bot.audit.AuditScope
 import gg.aquatic.bot.punishment.PaymentRef
