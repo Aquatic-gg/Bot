@@ -4,7 +4,6 @@ import gg.aquatic.bot.marketplace.PurchaseState
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import java.time.Instant
 
 /**
@@ -25,19 +24,31 @@ object BuiltByBitLicenses {
      */
     fun read(element: JsonElement): BuiltByBitLicense? {
         val license = element as? JsonObject ?: return null
+        if ((license["content_type"] as? JsonPrimitive)?.content != "resource") return null
         val contentId = id(license["content_id"]) ?: return null
         val buyerId = id(license["buyer_id"]) ?: return null
-        val permanent = (license["permanent"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return null
+        val permanent = flag(license["permanent"]) ?: return null
+        val active = if ("active" in license) flag(license["active"]) ?: return null else null
         val state = if (permanent) {
-            val active = (license["active"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return null
-            if (active) PurchaseState.Active(null) else PurchaseState.Absent
+            when (active) {
+                true -> PurchaseState.Active(null)
+                false -> PurchaseState.Absent
+                null -> return null
+            }
         } else {
             val end = whole(license["end_date"]) ?: return null
             if (end !in EARLIEST_END..LATEST_END) return null
-            PurchaseState.Active(Instant.ofEpochSecond(end))
+            if (active == false) PurchaseState.Absent else PurchaseState.Active(Instant.ofEpochSecond(end))
         }
         return BuiltByBitLicense(contentId, buyerId, state)
     }
+
+    private fun flag(element: JsonElement?): Boolean? =
+        when ((element as? JsonPrimitive)?.takeUnless { it.isString }?.content) {
+            "true", "1" -> true
+            "false", "0" -> false
+            else -> null
+        }
 
     private fun id(element: JsonElement?): Long? = whole(element)?.takeIf { it in 1..MAX_ID }
 

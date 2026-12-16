@@ -16,7 +16,7 @@ import gg.aquatic.bot.punishment.PaymentRef
  * transaction of that buyer, which [lookup] checks against the purchases endpoint before it reads any license. A claim
  * that fails either factor is [ProviderResult.InvalidClaim] without saying which.
  *
- * NOT_VERIFIED (no token, no live call): the unit of `end_date` and of `retry-after`, the authorization scheme, and whether
+ * NOT_VERIFIED: the unit of `end_date` and of `retry-after`, and whether
  * the buyer can see the `external_tid` of their own purchase, which is the transaction id the member is asked for.
  */
 class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProvider {

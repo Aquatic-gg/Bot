@@ -20,9 +20,8 @@ import kotlin.time.Duration as KotlinDuration
  * request, a rate limit, a malformed body or a list of more than [MAX_PAGES] pages is never an empty list, because the
  * poller reads a purchase missing from an answer as a refund.
  *
- * NOT_VERIFIED: no live call was made. The `Authorization: <scheme> <token>` form, the unit of `retry-after` and the
- * `data.stats.max_page` paging follow the published OpenAPI spec and the v1 wrapper. Whether the buyer can see the
- * `external_tid` of their own purchase is not verified either.
+ * The creator API takes each filter as one comma-separated value. Array-style parameters can silently return
+ * unrelated rows, so every response must also match the filters.
  */
 class BuiltByBitClient(
     private val fetcher: Fetcher,
@@ -42,7 +41,9 @@ class BuiltByBitClient(
         if (resourceIds.isEmpty() || buyerIds.isEmpty()) return ProviderResult.Failed("no ids to look up")
         if ((resourceIds + buyerIds).any { it < 1 }) return ProviderResult.Failed("invalid id")
         val query = ids("resource_ids", resourceIds) + "&" + ids("buyer_ids", buyerIds)
-        return list("licenses", "license", query, BuiltByBitLicenses::read)
+        return list("licenses", "license", query) { row ->
+            BuiltByBitLicenses.read(row)?.takeIf { it.contentId in resourceIds && it.buyerId in buyerIds }
+        }
     }
 
     /**
@@ -56,14 +57,20 @@ class BuiltByBitClient(
     ): ProviderResult<List<BuiltByBitPurchase>> {
         if (resourceIds.isEmpty() || buyerIds.isEmpty() || externalTids.isEmpty()) return ProviderResult.Failed("no ids to look up")
         if ((resourceIds + buyerIds).any { it < 1 } || externalTids.any { !TRANSACTION.matches(it) }) return ProviderResult.Failed("invalid id")
-        val query = listOf(ids("resource_ids", resourceIds), ids("buyer_ids", buyerIds), names("external_tids", externalTids)).joinToString("&")
-        return list("purchases", "purchase", query, BuiltByBitPurchase::read)
+        val query = listOf(ids("resource_ids", resourceIds), ids("buyer_ids", buyerIds), ids("external_tids", externalTids)).joinToString("&")
+        return list("purchases", "purchase", query) { row ->
+            BuiltByBitPurchase.read(row)?.takeIf {
+                it.contentId in resourceIds && it.buyerId in buyerIds && it.externalTid in externalTids
+            }
+        }
     }
 
     /** Every review of [resourceId], all pages. */
     suspend fun reviews(resourceId: Long): ProviderResult<List<BuiltByBitReview>> {
         if (resourceId < 1) return ProviderResult.Failed("invalid id")
-        return list("reviews", "review", ids("resource_ids", listOf(resourceId)), BuiltByBitReview::read)
+        return list("reviews", "review", ids("resource_ids", listOf(resourceId))) { row ->
+            BuiltByBitReview.read(row)?.takeIf { it.resourceId == resourceId }
+        }
     }
 
     private suspend fun <T : Any> list(
@@ -74,20 +81,24 @@ class BuiltByBitClient(
     ): ProviderResult<List<T>> {
         val all = ArrayList<T>()
         var page = 1
-        var maxPage = 1
-        while (page <= maxPage) {
+        var first: Page<T>? = null
+        while (true) {
             val answer = when (val result = page(endpoint, noun, query, page, reader)) {
                 is ProviderResult.Ok -> result.value
                 is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
                 is ProviderResult.Failed -> return result
                 ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
             }
+            val expected = first
+            if (expected == null) {
+                first = answer
+            } else if (answer.maxPage != expected.maxPage || answer.total != expected.total || answer.perPage != expected.perPage) {
+                return ProviderResult.Failed("inconsistent pagination", unreadable = true)
+            }
             all += answer.rows
-            maxPage = answer.maxPage
-            if (maxPage > MAX_PAGES) return ProviderResult.Failed("too many pages", unreadable = true)
+            if (page >= answer.maxPage) return ProviderResult.Ok(all)
             page++
         }
-        return ProviderResult.Ok(all)
     }
 
     private suspend fun <T : Any> page(
@@ -100,7 +111,7 @@ class BuiltByBitClient(
         val url = "$BASE/$endpoint?$query&page=$page&per_page=$PER_PAGE"
         val request = FetchRequest(url, HOSTS, headers = mapOf("Authorization" to authorization))
         return when (val result = fetcher.fetch(request)) {
-            is FetchResult.Ok -> parse(result.body, endpoint, noun, reader)
+            is FetchResult.Ok -> parse(result.body, endpoint, noun, page, reader)
             is FetchResult.Status -> when (result.code) {
                 HTTP_TOO_MANY_REQUESTS -> ProviderResult.RateLimited(clampRetry(result.retryAfter))
                 HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> ProviderResult.Failed("unauthorized")
@@ -113,26 +124,38 @@ class BuiltByBitClient(
         }
     }
 
-    private fun <T : Any> parse(body: ByteArray, endpoint: String, noun: String, reader: (JsonElement) -> T?): ProviderResult<Page<T>> {
+    private fun <T : Any> parse(
+        body: ByteArray,
+        endpoint: String,
+        noun: String,
+        page: Int,
+        reader: (JsonElement) -> T?,
+    ): ProviderResult<Page<T>> {
         val root = JsonFields.parse(body) as? JsonObject ?: return ProviderResult.Failed("malformed body")
         if ((root["result"] as? JsonPrimitive)?.contentOrNull == "error") {
             val code = (JsonFields.member(root, "error", "code") as? JsonPrimitive)?.contentOrNull
             return ProviderResult.Failed("api error ${code?.takeIf { ERROR_CODE.matches(it) } ?: "unknown"}")
         }
+        if (root["result"] != JsonPrimitive("success")) return ProviderResult.Failed("malformed body")
         val rows = JsonFields.array(JsonFields.member(root, "data", endpoint)) ?: return ProviderResult.Failed("malformed body")
-        val maxPage = JsonFields.count(JsonFields.member(root, "data", "stats", "max_page")) ?: return ProviderResult.Failed("malformed body")
+        val invalid = ProviderResult.Failed("inconsistent pagination", unreadable = true)
+        val stats = JsonFields.member(root, "data", "stats") as? JsonObject ?: return invalid
+        val maxPage = JsonFields.count(stats["max_page"]) ?: return invalid
+        if (maxPage > MAX_PAGES) return ProviderResult.Failed("too many pages", unreadable = true)
+        val perPage = JsonFields.count(stats["per_page"])?.takeIf { it in 1..PER_PAGE } ?: return invalid
+        val total = JsonFields.count(stats["total"]) ?: return invalid
+        if (JsonFields.count(stats["page"]) != page || page > maxPage.coerceAtLeast(1)) return invalid
+        if (maxPage != (total + perPage - 1) / perPage || rows.size != minOf(perPage, total - (page - 1) * perPage)) return invalid
         val read = rows.map { reader(it) ?: return ProviderResult.Failed("malformed $noun", unreadable = true) }
-        return ProviderResult.Ok(Page(read, maxPage.coerceAtLeast(1)))
+        return ProviderResult.Ok(Page(read, maxPage, total, perPage))
     }
 
-    // Only validated longs reach the query, and the brackets of the array parameters are encoded because a URI refuses them.
-    private fun ids(name: String, values: Collection<Long>) = values.distinct().sorted().joinToString("&") { "$name%5B%5D=$it" }
-
-    private fun names(name: String, values: Collection<String>) = values.distinct().sorted().joinToString("&") { "$name%5B%5D=$it" }
+    private fun <T : Comparable<T>> ids(name: String, values: Collection<T>) =
+        values.distinct().sorted().joinToString(",", prefix = "$name=")
 
     override fun toString() = "BuiltByBitClient"
 
-    private class Page<T>(val rows: List<T>, val maxPage: Int)
+    private class Page<T>(val rows: List<T>, val maxPage: Int, val total: Int, val perPage: Int)
 
     companion object {
         const val MAX_PAGES = 20
