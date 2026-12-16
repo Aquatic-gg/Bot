@@ -24,10 +24,14 @@ import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.verify.ClaimFlags
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
@@ -35,8 +39,10 @@ import org.junit.jupiter.api.Tag
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -44,9 +50,11 @@ import kotlin.test.assertTrue
 class ReviewServiceIT {
     private class RecordingChannel : ReviewChannel {
         val posted = mutableListOf<ReviewCard>()
-        val flags = mutableListOf<ClaimFlag>()
-        val decided = mutableListOf<Pair<Long, String>>()
-        val reminders = mutableListOf<Long>()
+        val flags = CopyOnWriteArrayList<ClaimFlag>()
+        val decided = CopyOnWriteArrayList<Pair<Long, String>>()
+        val reminders = CopyOnWriteArrayList<Long>()
+        var beforeEdit: suspend (Long) -> Unit = {}
+        var afterReminder: suspend (Long) -> Unit = {}
         var refuseReminder = false
         var uncertainReminder = false
         var failEdit = false
@@ -58,8 +66,10 @@ class ReviewServiceIT {
 
         override suspend fun postReview(card: ReviewCard): Long {
             if (failPost) throw ReviewChannelUnavailable("down")
-            posted += card
-            return nextId++
+            return synchronized(posted) {
+                posted += card
+                nextId++
+            }
         }
 
         override suspend fun postFlag(flag: ClaimFlag) {
@@ -69,10 +79,12 @@ class ReviewServiceIT {
         override suspend fun postReminder(reviewId: Long) {
             if (refuseReminder) throw ReviewChannelUnavailable("offline")
             reminders += reviewId
+            afterReminder(reviewId)
             check(!uncertainReminder) { "connection lost" }
         }
 
         override suspend fun markDecided(messageId: Long, text: String) {
+            beforeEdit(messageId)
             check(!failEdit)
             decided += messageId to text
         }
@@ -202,6 +214,47 @@ class ReviewServiceIT {
     }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `a stalled card edit cannot block the private notice or the next expiry`() = runTest {
+        pending()
+        pending(2L)
+        channel.beforeEdit = { if (it == 9000L) awaitCancellation() }
+        fixture.clock.advance(Duration.ofDays(7))
+
+        maintenance().run()
+
+        assertEquals(10_000L, testScheduler.currentTime)
+        assertEquals(9001L, channel.decided.single().first)
+        for (user in 1L..2L) assertTrue(fixture.dms.to(user).single().contains("/verify manual"))
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `a timed out reminder stays claimed while later requests still reach staff`() = runTest {
+        val first = pending()
+        val second = pending(2L)
+        channel.afterReminder = { if (it == first) awaitCancellation() }
+        fixture.clock.advance(Duration.ofDays(2))
+
+        maintenance().run()
+        maintenance().run()
+
+        assertEquals(10_000L, testScheduler.currentTime)
+        assertEquals(listOf(first, second), channel.reminders)
+    }
+
+    @Test
+    fun `cancelling maintenance during a card edit stops delivery`() = runTest {
+        pending()
+        channel.beforeEdit = { throw CancellationException("stopping") }
+        fixture.clock.advance(Duration.ofDays(7))
+
+        assertFailsWith<CancellationException> { maintenance().run() }
+
+        assertTrue(fixture.dms.attempts.isEmpty())
+    }
+
+    @Test
     fun `expiry skips reminders even with no card and a failed edit cannot prevent the private notice`() {
         val missing = pending(withoutMessage = true)
         val closed = pending(2L)
@@ -320,7 +373,11 @@ class ReviewServiceIT {
             many.map { id -> async(Dispatchers.IO) { service.submit(1L, Marketplace.BUILTBYBIT, id, null, null, proof) } }.awaitAll()
         }
 
-        assertEquals(3, results.count { it is SubmitResult.Submitted })
+        val submitted = results.filterIsInstance<SubmitResult.Submitted>().map { it.reviewId }
+        assertEquals(3, submitted.distinct().size)
+        assertEquals(submitted.sorted(), channel.posted.map { it.reviewId }.sorted())
+        val messages = runBlocking { submitted.map { reviews.find(it)?.messageId } }
+        assertEquals(setOf(9000L, 9001L, 9002L), messages.toSet())
         assertEquals(5, results.count { it == SubmitResult.TooManyPending })
     }
 

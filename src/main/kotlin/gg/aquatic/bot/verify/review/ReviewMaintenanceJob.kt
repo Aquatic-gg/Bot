@@ -12,10 +12,12 @@ import gg.aquatic.bot.discord.DirectMessageResult
 import gg.aquatic.bot.discord.DirectMessages
 import gg.aquatic.bot.schedule.ScheduledJob
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class ReviewMaintenanceJob(
     config: VerifyConfig,
@@ -38,13 +40,16 @@ class ReviewMaintenanceJob(
             val review = claim(expire = true) ?: break
             notifyExpiry(review)
         }
-        if (channel.problems().isNotEmpty()) return
+        val problems = withTimeoutOrNull(CHANNEL_TIMEOUT) { channel.problems() } ?: return
+        if (problems.isNotEmpty()) return
         for (i in 1..BATCH_SIZE) {
             val review = claim(expire = false) ?: break
             try {
-                channel.postReminder(review.id)
+                if (withTimeoutOrNull(CHANNEL_TIMEOUT) { channel.postReminder(review.id) } == null) {
+                    logger.warn("Reminder for review {} timed out, delivery is uncertain", review.id)
+                }
             } catch (failure: ReviewChannelUnavailable) {
-                // The channel check failed before any message was sent. Leave it for a later pass.
+                // A definite refusal is safe to retry, unlike a timeout after submitting the message.
                 audited.write(ACTOR, REASON) { scope ->
                     store.markReminder(scope, review.id, null)
                     scope.noChange()
@@ -83,7 +88,10 @@ class ReviewMaintenanceJob(
     private suspend fun notifyExpiry(review: VerificationReview) {
         review.messageId?.let { messageId ->
             try {
-                channel.markDecided(messageId, ReviewText.expired(review.id))
+                val closed = withTimeoutOrNull(CHANNEL_TIMEOUT) {
+                    channel.markDecided(messageId, ReviewText.expired(review.id))
+                }
+                if (closed == null) logger.warn("Closing the staff card for expired review {} timed out", review.id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -99,6 +107,7 @@ class ReviewMaintenanceJob(
 
     private companion object {
         const val BATCH_SIZE = 25
+        val CHANNEL_TIMEOUT = 10.seconds
         val ACTOR = Actor.System("verify")
         val REASON = checkNotNull(Reason.parse("pending verification review maintenance"))
         val EXPIRE = AuditAction("verify.review_expire")
