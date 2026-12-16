@@ -31,9 +31,11 @@ import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -80,6 +82,21 @@ class PunishmentStore(
             .orderBy(PunishmentTable.id)
             .firstOrNull()
             ?.toPunishment()
+    }
+
+    /** Discord has one timeout per member, shared by global and product mutes. */
+    internal suspend fun remainingMute(userId: Long): Duration? {
+        val until = database.transaction {
+            PunishmentTable.select(PunishmentTable.expiresAt)
+                .where {
+                    (PunishmentTable.userDiscordId eq userId) and (PunishmentTable.type eq PunishmentType.MUTE.name) and
+                        PunishmentTable.endedAt.isNull() and (PunishmentTable.expiresAt greater clock.instant().atOffset(ZoneOffset.UTC))
+                }
+                .orderBy(PunishmentTable.expiresAt to SortOrder.DESC)
+                .limit(1)
+                .singleOrNull()?.get(PunishmentTable.expiresAt)?.toInstant()
+        } ?: return null
+        return Duration.between(clock.instant(), until).takeIf { it > Duration.ZERO }
     }
 
     /** Every punishment of [userId] that is active now, global and per product, oldest first; for the transaction the caller reads in. */
