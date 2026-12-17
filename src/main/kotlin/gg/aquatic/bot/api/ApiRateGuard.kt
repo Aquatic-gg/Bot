@@ -25,10 +25,14 @@ class ApiRateGuard(
     suspend fun admit(call: ApplicationCall): Boolean = admitClient(call) && admitTotal(call)
 
     /** The per-client limit only. */
-    suspend fun admitClient(call: ApplicationCall): Boolean = respondUnless(clients.allow(ClientAddress.of(call, trustProxy)), call)
+    suspend fun admitClient(call: ApplicationCall): Boolean = respondUnless(allowClient(call), call)
 
     /** The limit shared by all clients only. */
-    suspend fun admitTotal(call: ApplicationCall): Boolean = respondUnless(everyone.allow(TOTAL_KEY), call)
+    suspend fun admitTotal(call: ApplicationCall): Boolean = respondUnless(allowTotal(), call)
+
+    internal fun allowClient(call: ApplicationCall) = clients.allow(ClientAddress.of(call, trustProxy))
+
+    internal fun allowTotal() = everyone.allow(TOTAL_KEY)
 
     private suspend fun respondUnless(allowed: Boolean, call: ApplicationCall): Boolean {
         if (allowed) return true

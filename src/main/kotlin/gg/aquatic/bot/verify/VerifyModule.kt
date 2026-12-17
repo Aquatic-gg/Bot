@@ -12,6 +12,7 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.marketplace.MarketplaceProviders
+import gg.aquatic.bot.marketplace.ProviderResult
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitOAuthClient
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.privacy.MemberOperations
@@ -77,10 +78,12 @@ class VerifyModule(
         val guard = ApiRateGuard(clock, trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL)
         ConnectRoutes(operations, clock, guard) { guildId, member, code ->
             service.connect(member) {
-                val server = guild()?.takeIf { it.idLong == guildId } ?: return@connect null
-                if (!isReady()) return@connect null
-                val identity = api.identify(code, member) ?: return@connect null
-                server.retrieveMemberById(member).useCache(false).await()
+                val server = guild()
+                if (server == null || server.idLong != guildId || !isReady()) {
+                    return@connect ProviderResult.Failed("Discord verification unavailable")
+                }
+                val identity = api.identify(code, member)
+                if (identity is ProviderResult.Ok) server.retrieveMemberById(member).useCache(false).await()
                 identity
             }
         }
