@@ -5,17 +5,35 @@ import gg.aquatic.bot.marketplace.ProviderResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 
 class BuiltByBitOAuthClientTest {
     private val config = BuiltByBitOAuth("id", "secret", "https://example.org/oauth/builtbybit/callback")
+
+    @Test
+    fun `exchange uses a bare form media type and escapes reserved characters once`() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("application/x-www-form-urlencoded", request.body.contentType.toString())
+            assertContentEquals(
+                "grant_type=authorization_code&code=a%2Bb%2Fc%3D%26%25".encodeToByteArray(),
+                request.body.toByteArray(),
+            )
+            respond("{}", HttpStatusCode.BadRequest)
+        }
+        BuiltByBitOAuthClient(config, HttpClient(engine)).use { api ->
+            assertIs<ProviderResult.Failed>(api.identify("a+b/c=&%", 123))
+        }
+    }
 
     @Test
     fun `an oversized exchange cannot initiate a member lookup`() = runTest {

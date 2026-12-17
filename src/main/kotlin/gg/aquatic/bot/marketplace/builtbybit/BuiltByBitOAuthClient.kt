@@ -7,14 +7,15 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.basicAuth
 import io.ktor.client.request.bearerAuth
-import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
+import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.formUrlEncode
 import io.ktor.utils.io.readRemaining
 import kotlinx.io.readByteArray
@@ -51,10 +52,12 @@ internal class BuiltByBitOAuthClient(
     suspend fun identify(code: String, member: Long): ProviderResult<Identity> {
         val token = http.preparePost("https://api.builtbybit.com/oauth2/token") {
             basicAuth(config.clientId, config.secret)
-            setBody(FormDataContent(Parameters.build {
+            val form = Parameters.build {
                 append("grant_type", "authorization_code")
                 append("code", code)
-            }))
+            }
+            // BuiltByBit rejects the charset parameter added by Ktor's FormDataContent.
+            setBody(ByteArrayContent(form.formUrlEncode().encodeToByteArray(), ContentType.Application.FormUrlEncoded))
         }.execute { it.json()?.string("access_token") } ?: return UNAVAILABLE
         if (token.length > 4096 || !TOKEN.matches(token)) return UNAVAILABLE
         val body = http.prepareGet("https://api.builtbybit.com/v2/members/self") {
