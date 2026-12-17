@@ -26,9 +26,11 @@ read_state() { if [ -f "$state/$1" ]; then cat "$state/$1"; fi; }
 # stack. Each instance names its own.
 project=${COMPOSE_PROJECT_NAME:-}
 if [ -z "$project" ]; then
-    project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -n 1 | tr -d '"'"'"' \r')
+    project=$(sed -n 's/^\(export[[:space:]]\{1,\}\)\{0,1\}COMPOSE_PROJECT_NAME=//p' .env | tail -n 1 | sed 's/[[:space:]]\{1,\}#.*//' | tr -d '"'"'"' \r')
 fi
 [ -n "$project" ] || die "set COMPOSE_PROJECT_NAME (in .env or the environment) to a name of its own for this instance, e.g. bot-production"
+# The name found here is the one compose uses, whatever the .env syntax: the environment wins over .env.
+export COMPOSE_PROJECT_NAME="$project"
 
 # compose.yaml insists on BOT_IMAGE even for commands that do not start the bot.
 export BOT_IMAGE
