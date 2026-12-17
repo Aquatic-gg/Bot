@@ -16,7 +16,7 @@ import gg.aquatic.bot.punishment.PaymentRef
  * transaction of that buyer, which [lookup] checks against the purchases endpoint before it reads any license. A claim
  * that fails either factor is [ProviderResult.InvalidClaim] without saying which.
  *
- * NOT_VERIFIED (no token, no live call): the unit of `end_date` and of `retry-after`, the authorization scheme, and whether
+ * NOT_VERIFIED: the unit of `end_date` and of `retry-after`, and whether
  * the buyer can see the `external_tid` of their own purchase, which is the transaction id the member is asked for.
  */
 class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProvider {
@@ -44,7 +44,11 @@ class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProv
         if (bought.none { it.buyerId == buyer && it.externalTid == transaction && it.contentId in products }) return ProviderResult.InvalidClaim
         return when (val answer = client.licenses(products.keys, listOf(buyer))) {
             is ProviderResult.Ok -> ProviderResult.Ok(
-                answer.value.filter { it.buyerId == buyer }.mapNotNull { license -> products[license.contentId]?.let(license::toPurchase) },
+                answer.value.filter { it.buyerId == buyer }.groupBy { it.payment }.values.mapNotNull { licenses ->
+                    val license = licenses.first()
+                    val product = products[license.contentId] ?: return@mapNotNull null
+                    license.copy(state = stateOf(licenses)).toPurchase(product)
+                },
             )
             is ProviderResult.RateLimited -> ProviderResult.RateLimited(answer.wait)
             is ProviderResult.Failed -> ProviderResult.Failed(answer.reason)

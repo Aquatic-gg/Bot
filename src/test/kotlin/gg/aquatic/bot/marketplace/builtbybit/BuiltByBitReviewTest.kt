@@ -40,8 +40,8 @@ class BuiltByBitReviewTest {
 
     @Test
     fun `a review of another resource than the one asked fails the answer instead of being dropped`() {
-        val url = "https://api.builtbybit.com/v2/resources/creator/reviews?resource_ids%5B%5D=42&page=1&per_page=100"
-        val body = """{"data":{"reviews":[${row()},${row(id = "12", resource = "43")}],"stats":{"max_page":1}}}"""
+        val url = "https://api.builtbybit.com/v2/resources/creator/reviews?resource_ids=42&page=1&per_page=100"
+        val body = """{"result":"success","data":{"reviews":[${row()},${row(id = "12", resource = "43")}],"stats":{"page":1,"per_page":100,"total":2,"max_page":1}}}"""
         val provider = BuiltByBitReviewProvider(BuiltByBitClient(FakeFetcher().answerJson(url, body), "test-token-not-real"))
 
         val result = runBlocking { provider.reviews(ListingRef(5L, "42")) }
@@ -51,8 +51,8 @@ class BuiltByBitReviewTest {
 
     @Test
     fun `reviews of the asked resource become marketplace reviews with the marketplace ids as text`() {
-        val url = "https://api.builtbybit.com/v2/resources/creator/reviews?resource_ids%5B%5D=42&page=1&per_page=100"
-        val body = """{"data":{"reviews":[${row()}],"stats":{"max_page":1}}}"""
+        val url = "https://api.builtbybit.com/v2/resources/creator/reviews?resource_ids=42&page=1&per_page=100"
+        val body = """{"result":"success","data":{"reviews":[${row()}],"stats":{"page":1,"per_page":100,"total":1,"max_page":1}}}"""
         val provider = BuiltByBitReviewProvider(BuiltByBitClient(FakeFetcher().answerJson(url, body), "test-token-not-real"))
 
         val result = runBlocking { provider.reviews(ListingRef(5L, "42")) }

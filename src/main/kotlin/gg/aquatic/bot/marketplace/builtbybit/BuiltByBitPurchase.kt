@@ -15,6 +15,7 @@ data class BuiltByBitPurchase(val purchaseId: Long, val contentId: Long, val buy
         /** A record whose ids are missing or out of range reads as null, so the caller fails instead of guessing. */
         fun read(element: JsonElement): BuiltByBitPurchase? {
             val purchase = element as? JsonObject ?: return null
+            if ((purchase["content_type"] as? JsonPrimitive)?.content != "resource") return null
             val purchaseId = id(purchase["purchase_id"]) ?: return null
             val contentId = id(purchase["content_id"]) ?: return null
             val buyerId = id(purchase["buyer_id"]) ?: return null

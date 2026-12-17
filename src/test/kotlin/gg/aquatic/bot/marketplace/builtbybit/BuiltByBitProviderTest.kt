@@ -10,6 +10,7 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.stats.source.FakeFetcher
 import kotlinx.coroutines.runBlocking
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -18,18 +19,18 @@ class BuiltByBitProviderTest {
     private val base = "https://api.builtbybit.com/v2/resources/creator"
     private val tail = "&page=1&per_page=100"
     private val listings = listOf(ListingRef(5L, "42"), ListingRef(6L, "not-a-number"))
-    private val purchasesUrl = "$base/purchases?resource_ids%5B%5D=42&buyer_ids%5B%5D=7&external_tids%5B%5D=TX-1$tail"
-    private val licensesUrl = "$base/licenses?resource_ids%5B%5D=42&buyer_ids%5B%5D=7$tail"
+    private val purchasesUrl = "$base/purchases?resource_ids=42&buyer_ids=7&external_tids=TX-1$tail"
+    private val licensesUrl = "$base/licenses?resource_ids=42&buyer_ids=7$tail"
 
     private fun provider(fetcher: FakeFetcher) = BuiltByBitProvider(BuiltByBitClient(fetcher, "test-token-not-real"))
 
     private fun lookup(fetcher: FakeFetcher, proof: String, account: String?) =
         runBlocking { provider(fetcher).lookup(PurchaseClaim(proof, account), listings) }
 
-    private fun purchases(buyer: Int, tid: String?) = """{"data":{"purchases":[{"purchase_id":900,"content_id":42,"buyer_id":$buyer,"external_tid":${tid?.let { "\"$it\"" }}}],"stats":{"max_page":1}}}"""
+    private fun purchases(buyer: Int, tid: String?) = """{"result":"success","data":{"purchases":[{"purchase_id":900,"content_type":"resource","content_id":42,"buyer_id":$buyer,"external_tid":${tid?.let { "\"$it\"" }}}],"stats":{"page":1,"per_page":100,"total":1,"max_page":1}}}"""
 
-    private val noPurchases = """{"data":{"purchases":[],"stats":{"max_page":1}}}"""
-    private val oneLicense = """{"data":{"licenses":[{"content_id":42,"buyer_id":7,"permanent":true,"active":true}],"stats":{"max_page":1}}}"""
+    private val noPurchases = """{"result":"success","data":{"purchases":[],"stats":{"page":1,"per_page":100,"total":0,"max_page":0}}}"""
+    private val oneLicense = """{"result":"success","data":{"licenses":[{"content_type":"resource","content_id":42,"buyer_id":7,"permanent":true,"active":true}],"stats":{"page":1,"per_page":100,"total":1,"max_page":1}}}"""
 
     @Test
     fun `a purchase the licenses answer does not return is reported absent, one it returns keeps its state`() {
@@ -37,7 +38,7 @@ class BuiltByBitProviderTest {
             TrackedPurchase(1, PaymentRef(Marketplace.BUILTBYBIT, "42-7"), "7", 5L, 10L, null),
             TrackedPurchase(2, PaymentRef(Marketplace.BUILTBYBIT, "42-8"), "8", 5L, 11L, null),
         )
-        val url = "$base/licenses?resource_ids%5B%5D=42&buyer_ids%5B%5D=7&buyer_ids%5B%5D=8$tail"
+        val url = "$base/licenses?resource_ids=42&buyer_ids=7,8$tail"
         val fetcher = FakeFetcher().answerJson(url, oneLicense)
 
         val result = runBlocking { provider(fetcher).refresh(tracked) }
@@ -58,16 +59,96 @@ class BuiltByBitProviderTest {
         assertEquals(listOf(PaymentRef(Marketplace.BUILTBYBIT, "42-7")), result.value.map { it.payment })
     }
 
+    private fun claimedPurchase(vararg records: String): MarketplacePurchase {
+        val rows = records.joinToString(",") { """{"content_type":"resource","content_id":42,"buyer_id":7,$it}""" }
+        val body = """{"result":"success","data":{"licenses":[$rows],
+            "stats":{"page":1,"per_page":100,"total":${records.size},"max_page":1}}}"""
+        val fetcher = FakeFetcher().answerJson(purchasesUrl, purchases(7, "TX-1")).answerJson(licensesUrl, body)
+        return assertIs<ProviderResult.Ok<List<MarketplacePurchase>>>(lookup(fetcher, "7", "TX-1")).value.single()
+    }
+
+    @Test
+    fun `a permanent license wins in either order when claiming one payment`() {
+        val permanent = """"permanent":true,"active":true"""
+        val temporary = """"permanent":false,"end_date":1900000000"""
+        val purchase = claimedPurchase(temporary, permanent)
+
+        assertEquals(PurchaseState.Active(null), purchase.state)
+        assertEquals(null, purchase.expiresAt)
+        assertEquals(purchase, claimedPurchase(permanent, temporary))
+    }
+
+    @Test
+    fun `a claim takes the longest active temporary license regardless of inactive records`() {
+        val purchase = claimedPurchase(
+            """"permanent":false,"end_date":1900000000""",
+            """"permanent":false,"end_date":2000000000""",
+            """"permanent":true,"active":false""",
+        )
+        val expiry = Instant.ofEpochSecond(2000000000)
+        assertEquals(PurchaseState.Active(expiry), purchase.state)
+        assertEquals(expiry, purchase.expiresAt)
+    }
+
+    @Test
+    fun `only inactive records produce one absent payment`() {
+        val purchase = claimedPurchase(
+            """"permanent":false,"active":false,"end_date":2000000000""",
+            """"permanent":true,"active":false""",
+        )
+        assertEquals(PurchaseState.Absent, purchase.state)
+        assertEquals(null, purchase.expiresAt)
+    }
+
     @Test
     fun `a transaction that is not the buyer's, or another buyer's, proves nothing and no license is read`() {
         val none = FakeFetcher().answerJson(purchasesUrl, noPurchases)
         val otherBuyer = FakeFetcher().answerJson(purchasesUrl, purchases(8, "TX-1"))
         val otherTransaction = FakeFetcher().answerJson(purchasesUrl, purchases(7, "TX-2"))
 
-        for (fetcher in listOf(none, otherBuyer, otherTransaction)) {
-            assertEquals(ProviderResult.InvalidClaim, lookup(fetcher, "7", "TX-1"))
+        assertEquals(ProviderResult.InvalidClaim, lookup(none, "7", "TX-1"))
+        assertEquals(listOf(purchasesUrl), none.requests.map { it.url })
+        for (fetcher in listOf(otherBuyer, otherTransaction)) {
+            assertIs<ProviderResult.Failed>(lookup(fetcher, "7", "TX-1"))
             assertEquals(listOf(purchasesUrl), fetcher.requests.map { it.url })
         }
+    }
+
+    @Test
+    fun `one matching transaction proves the buyer for all requested licenses`() {
+        val fetcher = FakeFetcher()
+            .answerJson("$base/purchases?resource_ids=42,43&buyer_ids=7&external_tids=TX-1$tail", purchases(7, "TX-1"))
+            .answerJson("$base/licenses?resource_ids=42,43&buyer_ids=7$tail", oneLicense.replace("42", "43"))
+        val result = runBlocking {
+            provider(fetcher).lookup(PurchaseClaim("7", "TX-1"), listings + ListingRef(9L, "43"))
+        }
+
+        assertEquals(listOf(9L), assertIs<ProviderResult.Ok<List<MarketplacePurchase>>>(result).value.map { it.productId })
+    }
+
+    @Test
+    fun `out of scope records cannot establish ownership or count as missing licenses`() {
+        val tracked = listOf(TrackedPurchase(1, PaymentRef(Marketplace.BUILTBYBIT, "42-7"), "7", 5L, 10L, null))
+        for ((key, replacement) in listOf("resource" to "other", "42" to "43", "content_type" to "missing")) {
+            val wrongProof = FakeFetcher().answerJson(purchasesUrl, purchases(7, "TX-1").replace(key, replacement))
+            assertIs<ProviderResult.Failed>(lookup(wrongProof, "7", "TX-1"))
+            assertEquals(listOf(purchasesUrl), wrongProof.requests.map { it.url })
+
+            val wrongLicense = FakeFetcher().answerJson(licensesUrl, oneLicense.replace(key, replacement))
+            assertIs<ProviderResult.Failed>(runBlocking { provider(wrongLicense).refresh(tracked) })
+        }
+    }
+
+    @Test
+    fun `a cross product row inside the filters does not become a tracked payment`() {
+        val tracked = listOf(
+            TrackedPurchase(1, PaymentRef(Marketplace.BUILTBYBIT, "42-8"), "8", 5L, 10L, null),
+            TrackedPurchase(2, PaymentRef(Marketplace.BUILTBYBIT, "43-7"), "7", 6L, 11L, null),
+        )
+        val fetcher = FakeFetcher().answerJson("$base/licenses?resource_ids=42,43&buyer_ids=7,8$tail", oneLicense)
+        val result = runBlocking { provider(fetcher).refresh(tracked) }
+
+        assertEquals(ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Absent }), result)
     }
 
     @Test
