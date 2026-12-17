@@ -67,6 +67,28 @@ class PasteCommandTest {
     }
 
     @Test
+    fun `ambiguous credentials never produce a draft`() = runBlocking {
+        val samples = listOf(
+            "token: |\n  first\n  second",
+            "password: >- # folded\n\n  first\n  second",
+            "credentials:\n  api_key: # nested\n    value: hidden",
+            "token:\n- hidden",
+            "\"token\": [\n\"hidden\"]",
+            "password: \"first\nsecond\"",
+            "password: first\n\n  second",
+            "pass=first\\\nsecond",
+            "token: &alias |2\n  hidden",
+        )
+        for (sample in samples) {
+            val bytes = sample.toByteArray()
+            val handler = PasteCommand(1, operations, drafts, { AnalysisInput.of(it.name, bytes) }) {
+                error("No publication expected")
+            }
+            assertNull(handler.prepare(2, file.copy(size = bytes.size.toLong())))
+        }
+    }
+
+    @Test
     fun `download accepts complete text only and sanitizes before confirmation`() = runBlocking {
         var bytes = "ok\r\npassword: hidden\nuser@example.org\n127.0.0.1\n123456789012345678\nhttps://example.org".toByteArray()
         HttpClient(MockEngine { respond(bytes) }).use { client ->

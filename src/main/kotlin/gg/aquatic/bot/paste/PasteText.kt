@@ -6,9 +6,13 @@ import gg.aquatic.bot.analysis.source.TextSource
 
 internal object PasteText {
     private const val LIMIT = 128 * 1024
+    private val credential = Regex(
+        """(?i)password|passwd|passphrase|secret|token|authorization|cookie|bearer\b|(?:api|access|license|private)[ _-]?key|""" +
+            """\b(?:pwd|pass|key|auth)\b(?=["']?\s*[:=])""",
+    )
+    private val inlineValue = Regex("""["']?\s*[:=]\s*[a-zA-Z0-9._+/=-]+\s*""")
     private val secret = Regex(
-        """(?i)password|passwd|passphrase|secret|token|authorization|cookie|bearer\s|(?:api|access|license|private)[ _-]?key|""" +
-            """\b(?:pwd|pass|key|auth)\b["']?\s*[:=]|https?://|jdbc:|github_pat_|gh[pousr]_|sk-|""" +
+        """(?i)https?://|jdbc:|github_pat_|gh[pousr]_|sk-|""" +
             """[a-z0-9_-]{20,32}\.[a-z0-9_-]{6,32}\.[a-z0-9_-]{20}""",
     )
     private val identifier = Regex(
@@ -25,8 +29,23 @@ internal object PasteText {
         if (text.isBlank()) return null
         if (text.any { it == '\uFFFD' || (it.isISOControl() && it != '\n' && it != '\t') }) return null
         if (text.contains("-----BEGIN", ignoreCase = true)) return null
+        if (hasAmbiguousCredential(input.lines)) return null
         return input.lines.joinToString("\n") { line ->
-            if (secret.containsMatchIn(line) || identifier.containsMatchIn(line)) "[redacted]" else line
+            if (credential.containsMatchIn(line) || secret.containsMatchIn(line) || identifier.containsMatchIn(line)) {
+                "[redacted]"
+            } else line
         }.takeIf { it.toByteArray().size <= LIMIT }
+    }
+
+    // Unknown text formats have no reliable end marker for a nested or continued credential.
+    private fun hasAmbiguousCredential(lines: List<String>): Boolean {
+        var previousSuffix: String? = null
+        for (line in lines) {
+            if (line.isBlank()) continue
+            if (previousSuffix != null && (line.first().isWhitespace() || !inlineValue.matches(previousSuffix))) return true
+            val marker = credential.find(line)
+            previousSuffix = marker?.let { line.substring(it.range.last + 1) }
+        }
+        return false
     }
 }

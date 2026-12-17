@@ -80,10 +80,7 @@ class ErasureService(
         var reservation: AutoCloseable? = null
         try {
             return confirmLocked(requestId, staffId) { userId ->
-                if (reservation == null) {
-                    reservation = operations.beginErasure(userId)
-                    if (reservation != null) clearPending(userId)
-                }
+                if (reservation == null) reservation = operations.beginErasure(userId)
                 reservation != null
             }
         } finally {
@@ -116,6 +113,7 @@ class ErasureService(
             TranscriptErasure.erase(scope.tx, subject, userId)
             SubjectTable.update({ SubjectTable.id eq subject }) { it[discordUserId] = null }
             ErasureRequestTable.deleteWhere { ErasureRequestTable.id eq requestId }
+            scope.afterCommit { clearPending(userId) }
             // After unlinking the holder, an expiry sweep can no longer find whose roles need removing.
             scope.afterCommit { reconcile.enqueue(userId) }
             ErasureResult.ERASED
