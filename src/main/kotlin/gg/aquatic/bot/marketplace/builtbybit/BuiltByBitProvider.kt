@@ -26,7 +26,10 @@ import kotlin.time.TimeSource
  * for [PROOF_TTL] on a monotonic clock (the wall clock is not used, a step of it cannot extend a proof), and the buyer of that
  * license (the canary) is then asked together with the batch in a second query, which must list a license of the resource
  * held by the canary and every buyer the first answer listed. Live (2026-12-17) `buyer_ids=a,b,c` lists all three buyers, so
- * the comma list is honoured; the second condition guards against a filter that stops doing so. An empty list is what BuiltByBit answers for a resource the token cannot see, for one
+ * the comma list is honoured; the second condition guards against a filter that stops doing so. The guard has a limit: when
+ * the first answer lists no row at all (a single-resource batch whose purchases are all absent, or every row absent) there
+ * is no buyer to check and `answer.all {...}` is vacuously true, so a filter honouring only the canary is not caught; that
+ * case rests on the live check above. An empty list is what BuiltByBit answers for a resource the token cannot see, for one
  * nobody bought (live, 2026-12-17) and for a query whose filter it misread, so such a purchase is [PurchaseState.Unknown] and
  * never counts a miss. A resource whose license list is empty (no sale, or every license deleted) therefore cannot be proven.
  *
@@ -143,9 +146,10 @@ class BuiltByBitProvider(
             }
             val againBy = again.groupBy { it.payment }
             val againHeld = again.mapTo(HashSet()) { it.contentId to it.buyerId }
-            // Buyers the first answer proved present must reappear, or the filter dropped part of the asked list.
+            // Buyers the first answer proved present must reappear, or the filter dropped part of the asked list. With no
+            // row in the first answer there is nothing to check and this holds vacuously.
             val witnessed = answer.all { (it.contentId to it.buyerId) in againHeld }
-            var filterWarned = false
+            val doubted = sortedSetOf<Long>()
             for ((purchase, key) in unproven) {
                 val state = stateOf(againBy[purchase.payment].orEmpty())
                 val canaryListed = canaries[key.first]?.let { key.first to it in againHeld } == true
@@ -153,13 +157,16 @@ class BuiltByBitProvider(
                     state != PurchaseState.Absent -> state
                     canaryListed && witnessed -> PurchaseState.Absent
                     else -> {
-                        if (again.isNotEmpty() && !filterWarned) {
-                            filterWarned = true
-                            logger.warn("buyer_ids filter did not honour the full list, purchases of resource {} stay unknown", key.first)
-                        }
+                        doubted += key.first
                         PurchaseState.Unknown
                     }
                 }
+            }
+            if (again.isNotEmpty() && doubted.isNotEmpty()) {
+                logger.warn(
+                    "second answer lacked the canary or a buyer of the first answer, purchases of resources {} stay unknown",
+                    doubted,
+                )
             }
         }
         return ProviderResult.Ok(states)

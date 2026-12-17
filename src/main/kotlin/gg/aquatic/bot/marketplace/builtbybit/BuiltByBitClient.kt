@@ -164,7 +164,7 @@ class BuiltByBitClient(
         if (root["result"] == JsonPrimitive("error")) {
             val code = JsonFields.member(root, "error", "code")
             val limited = RATE_LIMIT_CODES.any { code == JsonPrimitive(it) }
-            return ProviderResult.Failed(if (limited) "api error rate_limited" else "api error")
+            return if (limited) ProviderResult.RateLimited(clampRetry(null)) else ProviderResult.Failed("api error")
         }
         if (root["result"] != JsonPrimitive("success")) return ProviderResult.Failed("malformed body")
         val rows = JsonFields.array(JsonFields.member(root, "data", endpoint)) ?: return ProviderResult.Failed("malformed body")
