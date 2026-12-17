@@ -33,6 +33,7 @@ class HealthCommandTest {
             followUp
         }
         val event = mockk<SlashCommandInteractionEvent>()
+        every { event.member } returns mockk { every { hasPermission(net.dv8tion.jda.api.Permission.MANAGE_SERVER) } returns true }
         every { event.deferReply(true) } returns defer
         every { event.hook } returns hook
         val check = HealthCheck(
