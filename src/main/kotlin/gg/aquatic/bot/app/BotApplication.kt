@@ -208,15 +208,15 @@ class BotApplication(private val config: BotConfig) {
         clock,
     )
 
-    // Off unless BUILTBYBIT_API_TOKEN is set. It shares the stats fetcher so that api.builtbybit.com is paced once; BOT-16 claims and BOT-27 checks go through it.
+
     // A payment an approved manual review holds is claimed for the marketplace link too, so the review store is built first.
     private val reviewStore = ReviewStore(database)
 
-    val marketplace: MarketplaceModule? = config.stats.builtByBitToken?.let { token ->
+    val marketplace: MarketplaceModule? = if (config.stats.builtByBitToken == null && config.marketplace.voxelApiKey == null) null else run {
         val licenses = LicenseStore(database, roleReconciler)
         MarketplaceModule(
             config.marketplace,
-            token,
+            config.stats.builtByBitToken,
             stats.fetcher,
             database,
             AuditedTransactions(database),
@@ -229,7 +229,7 @@ class BotApplication(private val config: BotConfig) {
         )
     }
 
-    // Off unless VERIFY_REVIEW_CHANNEL_ID is set. Without BuiltByBit only /verify manual exists.
+    // Without a configured provider only /verify manual exists.
     private val verify: VerifyModule? = config.verify?.let {
         VerifyModule(
             it,
@@ -419,12 +419,11 @@ class BotApplication(private val config: BotConfig) {
         staffAuditTrail,
         rejectionAudit,
         stats.job,
-        marketplace?.pollJob,
         verify?.maintenance,
         showcase?.let { ShowcaseJob(it) },
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
         reviewFeed?.let { ReviewFeedJob(it, config.marketplace.pollMinutes.minutes) },
-    ) + tickets?.jobs.orEmpty()
+    ) + tickets?.jobs.orEmpty() + marketplace?.pollJobs.orEmpty()
 
     private val services: List<Service> = listOfNotNull(
         database,
@@ -432,6 +431,7 @@ class BotApplication(private val config: BotConfig) {
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         analysis,
+        marketplace,
         discord,
         stats,
         showcase,
@@ -444,7 +444,7 @@ class BotApplication(private val config: BotConfig) {
     private val lifecycle = Lifecycle(services)
 
     init {
-        if (marketplace == null) logger.info("BuiltByBit verification disabled")
+        if (config.stats.builtByBitToken == null) logger.info("BuiltByBit verification disabled")
         if (verify == null) logger.info("Verification disabled: VERIFY_REVIEW_CHANNEL_ID is not set")
         (reviewFeedStartup as? ReviewFeedStartup.Off)?.let { logger.info(it.reason) }
     }

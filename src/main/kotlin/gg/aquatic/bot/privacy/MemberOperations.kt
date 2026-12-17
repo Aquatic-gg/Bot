@@ -8,6 +8,7 @@ class MemberOperations {
     private val active = mutableMapOf<Long, Int>()
     private val erasing = mutableSetOf<Long>()
     internal val connections = PendingConnections()
+    internal val voxel = PendingConnections(hex = true)
 
     @Synchronized
     internal fun enter(vararg users: Long): AutoCloseable? {
@@ -28,6 +29,7 @@ class MemberOperations {
     internal fun beginErasure(user: Long): AutoCloseable? {
         if (user in active || !erasing.add(user)) return null
         connections.forget(user)
+        voxel.forget(user)
         return AutoCloseable { synchronized(this) { erasing.remove(user) } }
     }
 }

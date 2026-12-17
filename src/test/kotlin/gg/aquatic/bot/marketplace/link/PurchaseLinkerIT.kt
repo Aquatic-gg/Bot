@@ -101,7 +101,7 @@ class PurchaseLinkerIT {
     }
 
     @Test
-    fun `a payment another route gave to a member is refused to a second member and writes nothing, and stays linkable by its holder`() {
+    fun `a manually claimed payment creates no license or link for either its holder or another member`() {
         val held = PurchaseLinker(fixture.audited, VerificationGuard(store), fixture.licenses, sync, links, fixture.clock) { _, ref ->
             if (ref == payment) 1L else null
         }
@@ -109,7 +109,9 @@ class PurchaseLinkerIT {
         assertEquals(LinkResult.AlreadyClaimed, runBlocking { held.link(2L, purchase()) })
         assertEquals(emptyList(), licensesOf(2L))
         assertEquals(null, runBlocking { links.find(payment) })
-        assertIs<LinkResult.Linked>(runBlocking { held.link(1L, purchase()) })
+        assertEquals(LinkResult.ManuallyClaimed, runBlocking { held.link(1L, purchase()) })
+        assertEquals(emptyList(), licensesOf(1L))
+        assertEquals(null, runBlocking { links.find(payment) })
     }
 
     @Test

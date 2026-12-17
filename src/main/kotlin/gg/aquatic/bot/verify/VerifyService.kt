@@ -17,6 +17,8 @@ import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitOAuthClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
 import gg.aquatic.bot.marketplace.link.LinkResult
 import gg.aquatic.bot.marketplace.link.PurchaseLinker
+import gg.aquatic.bot.marketplace.voxel.VoxelListing
+import gg.aquatic.bot.marketplace.voxel.VoxelProvider
 import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
@@ -63,6 +65,29 @@ class VerifyService(
             val provider = providers[marketplace] ?: return VerifyText.NOT_AVAILABLE
             verify(userId, marketplace) { provider.lookup(claim, it) }.message
         }
+    }
+
+    private val voxelStarts = AttemptLimiter(clock)
+
+    internal suspend fun startVoxel(guild: Long, user: Long, listing: ListingRef): Pair<String, String>? {
+        val provider = providers[Marketplace.POLYMART] as? VoxelProvider ?: return null
+        if (limiter.lockedOut(user) != null || voxelStarts.admit(user) != Admission.Admitted) return null
+        try {
+            val nonce = operations.voxel.issue(guild, user, clock.instant(), listing) ?: return null
+            val url = provider.authorize(nonce) ?: return null
+            return nonce to url
+        } finally {
+            voxelStarts.release(user)
+        }
+    }
+
+    internal suspend fun finishVoxel(guild: Long, user: Long, nonce: String, code: String): String {
+        val provider = providers[Marketplace.POLYMART] as? VoxelProvider ?: return VerifyText.NOT_AVAILABLE
+        val selected = operations.voxel.consume(nonce, guild, user, clock.instant()) ?: return VerifyText.VOXEL_RETRY
+        if (VoxelListing.active(products()).none { it.ref == selected }) return VerifyText.VOXEL_PRODUCT
+        return verify(user, Marketplace.POLYMART) { listings ->
+            provider.verified(nonce, code, listings.filter { it == selected })
+        }.message
     }
 
     internal suspend fun connect(
@@ -141,6 +166,8 @@ class VerifyService(
             val fresh = outcomes.any { it is LinkResult.Linked && it.license.grants(now) }
             return Verification(if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED, ConnectionResult.VERIFIED)
         }
+        if (LinkResult.ListingChanged in outcomes) return Verification(VerifyText.VOXEL_PRODUCT)
+        if (LinkResult.ManuallyClaimed in outcomes) return Verification(VerifyText.ALREADY_LINKED)
         val (text, status) = when {
             LinkResult.AlreadyClaimed in outcomes -> VerifyText.CLAIMED to ConnectionResult.FAILED
             outcomes.any { it is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED to ConnectionResult.FAILED

@@ -91,7 +91,7 @@ class VerifyModule(
     val command = VerifyCommand(providers, service, products, operations, ::isReady, connect = client?.let { api ->
         { server, member -> operations.connections.issue(server, member, clock.instant())?.let(api::authorize) }
     })
-    val buttons = VerifyButtons()
+    val buttons = VerifyButtons(operations, clock)
     val modals = VerifyModals(providers, service, reviews, operations, ::isReady)
 
     private suspend fun isReady() = channel.problems().isEmpty()

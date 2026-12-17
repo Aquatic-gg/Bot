@@ -1,5 +1,8 @@
 package gg.aquatic.bot.marketplace
 
+import gg.aquatic.bot.app.Service
+import gg.aquatic.bot.marketplace.voxel.VoxelClient
+import gg.aquatic.bot.marketplace.voxel.VoxelProvider
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.config.MarketplaceConfig
 import gg.aquatic.bot.license.LicenseStore
@@ -28,7 +31,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 class MarketplaceModule(
     config: MarketplaceConfig,
-    token: String,
+    token: String?,
     fetcher: Fetcher,
     database: Database,
     audited: AuditedTransactions,
@@ -38,26 +41,39 @@ class MarketplaceModule(
     products: suspend () -> List<Product>,
     clock: Clock = Clock.systemUTC(),
     otherClaims: OtherClaims = OtherClaims.None,
-) {
+) : Service {
+    override val name = "marketplace"
     private val listings = ListingRefs(products)
+    private val voxel = config.voxelApiKey?.let { VoxelClient(it) }
 
-    val providers = MarketplaceProviders(listOf(BuiltByBitProvider(BuiltByBitClient(fetcher, token, config.authScheme))))
+    override suspend fun start() = Unit
+
+    override suspend fun stop() {
+        voxel?.close()
+    }
+
+    val providers = MarketplaceProviders(listOfNotNull(
+        token?.let { BuiltByBitProvider(BuiltByBitClient(fetcher, it, config.authScheme)) },
+        voxel?.let(::VoxelProvider),
+    ))
     val links = PurchaseLinks(database)
     val linker = PurchaseLinker(audited, VerificationGuard(punishments), licenses, sync, links, clock, otherClaims)
 
-    val pollJob = PurchasePollJob(
-        PurchasePoller(
-            checkNotNull(providers[Marketplace.BUILTBYBIT]),
-            database,
-            audited,
-            links,
-            licenses,
-            sync,
-            ChargebackHook(punishments),
-        ),
-        config.pollMinutes.minutes,
-        clock,
-    )
+    val pollJobs = providers.marketplaces.map { market ->
+        PurchasePollJob(
+            PurchasePoller(
+                checkNotNull(providers[market]),
+                database,
+                audited,
+                links,
+                licenses,
+                sync,
+                ChargebackHook(punishments),
+            ),
+            config.pollMinutes.minutes,
+            clock,
+        )
+    }
 
     /** The listings of [marketplace] the provider can look purchases up for; BOT-16 passes them to [MarketplaceProvider.lookup]. */
     suspend fun listingRefs(marketplace: Marketplace): List<ListingRef> = listings.of(marketplace)
