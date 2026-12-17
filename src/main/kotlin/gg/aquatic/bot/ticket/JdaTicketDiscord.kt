@@ -1,6 +1,7 @@
 package gg.aquatic.bot.ticket
 
 import dev.minn.jda.ktx.coroutines.await
+import gg.aquatic.bot.support.HintMessage
 import kotlinx.coroutines.future.await as awaitFuture
 import net.dv8tion.jda.api.EmbedBuilder
 import net.dv8tion.jda.api.Permission
@@ -83,6 +84,10 @@ class JdaTicketDiscord(
             .setAllowedMentions(listOf(Message.MentionType.ROLE))
             .mentionRoles(message.supportRoleId)
             .await()
+    }
+
+    override suspend fun hint(threadId: Long, text: String) {
+        HintMessage.send(requireThread(threadId), text)
     }
 
     override suspend fun post(threadId: Long, text: String, pingUserId: Long?) {

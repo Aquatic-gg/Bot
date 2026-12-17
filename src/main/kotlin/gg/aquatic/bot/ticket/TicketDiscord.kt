@@ -20,6 +20,8 @@ interface TicketDiscord {
     /** A message from the bot; [pingUserId] is the only user it may notify. */
     suspend fun post(threadId: Long, text: String, pingUserId: Long? = null)
 
+    suspend fun hint(threadId: Long, text: String) = post(threadId, text)
+
     /** The newest [max] messages of the thread, oldest first. */
     suspend fun history(threadId: Long, max: Int = MAX_HISTORY): ThreadHistory
 

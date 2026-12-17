@@ -42,9 +42,11 @@ class VersionLookupTest {
     }
 
     @Test
-    fun `the hint says latest when the reported version matches ignoring a v prefix and case`() {
-        assertEquals("You run 4.2.0, the latest is 4.3.1.", VersionHint.text("4.2.0", "4.3.1"))
-        assertEquals("You run v4.3.1, the latest version.", VersionHint.text("v4.3.1", "4.3.1"))
-        assertEquals("You run 2.0-snapshot, the latest version.", VersionHint.text("2.0-snapshot", "2.0-SNAPSHOT"))
+    fun `only comparable older releases prompt an update`() {
+        assertEquals("Update the plugin to 4.10.1 and check whether the problem persists.", VersionHint.text("v4.9.9", "4.10.1"))
+        for (value in listOf("V4.10.1", "4.11.0", "latest", "", "2.0-snapshot", "2.0", "1.02.0", "99999999999.0.0")) {
+            assertNull(VersionHint.text(value, "4.10.1"))
+        }
+        assertNull(VersionHint.text("1.0.0", "2.0.0-beta"))
     }
 }

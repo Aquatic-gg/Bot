@@ -5,6 +5,7 @@ import gg.aquatic.bot.analysis.AnalysisRunner
 import gg.aquatic.bot.analysis.log.LogAnalyzer
 import gg.aquatic.bot.analysis.log.LogRuleCatalog
 import gg.aquatic.bot.app.Service
+import gg.aquatic.bot.support.SupportHints
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.config.TicketConfig
 import gg.aquatic.bot.license.AccessPolicyStore
@@ -59,6 +60,7 @@ class TicketModule(
         fetch = texts.fetcher::fetch,
         analyzers = listOf(LogAnalyzer(LogRuleCatalog.fromClasspath())),
         post = replies::post,
+        hints = SupportHints(),
         validate = replies::validate,
     )
     private val service = TicketService(

@@ -14,6 +14,6 @@ internal class TicketAnalysis(
 
     suspend fun post(threadId: Long, text: String) {
         // A staff member can close the ticket while a download is in flight.
-        if (store.byThread(threadId)?.status == TicketStatus.OPEN) discord.post(threadId, text)
+        if (store.byThread(threadId)?.status == TicketStatus.OPEN) discord.hint(threadId, text)
     }
 }

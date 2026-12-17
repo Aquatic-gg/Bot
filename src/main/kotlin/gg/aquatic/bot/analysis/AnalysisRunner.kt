@@ -1,6 +1,7 @@
 package gg.aquatic.bot.analysis
 
 import gg.aquatic.bot.analysis.source.TextSource
+import gg.aquatic.bot.support.SupportHints
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ class AnalysisRunner(
     private val post: suspend (threadId: Long, text: String) -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(PARALLELISM),
     private val validate: suspend (Long, AnalysisInput) -> String = { _, _ -> "Validation is unavailable." },
+    private val hints: SupportHints? = null,
 ) {
     private val logger = LoggerFactory.getLogger(AnalysisRunner::class.java)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -38,8 +40,8 @@ class AnalysisRunner(
     private val pendingByThread = ConcurrentHashMap<Long, Int>()
 
     /** Analyzes [sources] and posts the answer in [threadId]; returns at once, and does nothing when stopped or too busy. */
-    fun submit(threadId: Long, sources: List<TextSource>) {
-        if (sources.isEmpty() || !scope.isActive) return
+    fun submit(threadId: Long, sources: List<TextSource>, advice: String? = null) {
+        if ((sources.isEmpty() && advice == null) || !scope.isActive) return
         var admitted = false
         pendingByThread.compute(threadId) { _, count ->
             val current = count ?: 0
@@ -58,7 +60,7 @@ class AnalysisRunner(
         }
         scope.launch {
             try {
-                permits.withPermit { process(threadId, sources) }
+                permits.withPermit { process(threadId, sources, advice) }
             } finally {
                 pending.decrementAndGet()
                 release(threadId)
@@ -75,7 +77,7 @@ class AnalysisRunner(
         scope.cancel()
     }
 
-    private suspend fun process(threadId: Long, sources: List<TextSource>) {
+    private suspend fun process(threadId: Long, sources: List<TextSource>, advice: String?) {
         try {
             val results = ArrayList<AnalysisResult>()
             val notes = LinkedHashSet<String>()
@@ -99,7 +101,8 @@ class AnalysisRunner(
                     results += result
                 }
             }
-            val log = AnalysisReply.text(results, notes.toList(), explicitLog)
+            val log = if (hints == null) AnalysisReply.text(results, notes.toList(), explicitLog)
+            else hints.render(threadId, results, advice)
             val text = AnalysisReply.combine(configs, log) ?: return
             currentCoroutineContext().ensureActive()
             post(threadId, text)

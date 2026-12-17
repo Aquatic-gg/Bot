@@ -277,7 +277,7 @@ class TicketServiceIT {
         val ticket = open(service)
 
         val hint = discord.posts.single()
-        assertEquals("You run 4.2.0, the latest is 4.3.1.", hint.text)
+        assertEquals("Update the plugin to 4.3.1 and check whether the problem persists.", hint.text)
         assertEquals(ticket.threadId, hint.threadId)
         assertNull(hint.pingUserId)
     }
