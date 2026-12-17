@@ -370,10 +370,10 @@ class PurchasePollerIT {
     }
 
     @Test
-    fun `an answer that lists none of several purchases counts no miss, so a wrong token refunds nobody`() {
+    fun `an unknown answer counts no miss, so a wrong token refunds nobody`() {
         link(holder, first)
         link(holder + 1, second)
-        answers(PurchaseState.Absent)
+        answers(PurchaseState.Unknown)
 
         run()
         clock.advance(Duration.ofMinutes(31))
@@ -387,9 +387,23 @@ class PurchasePollerIT {
     }
 
     @Test
-    fun `a single tracked purchase the answer does not list counts no miss, there is nothing to tell it from a wrong token`() {
+    fun `a single tracked purchase the answer does not list is refunded after two misses 30 minutes apart`() {
         link(holder, first)
         answers(PurchaseState.Absent)
+
+        run()
+        assertEquals(1, row(first).misses)
+        clock.advance(Duration.ofMinutes(31))
+        run()
+
+        assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
+        assertEquals(true, blacklisted(first))
+    }
+
+    @Test
+    fun `a single tracked purchase the provider cannot prove it sees counts no miss`() {
+        link(holder, first)
+        answers(PurchaseState.Unknown)
 
         run()
         clock.advance(Duration.ofMinutes(31))
@@ -401,42 +415,47 @@ class PurchasePollerIT {
     }
 
     @Test
-    fun `a trailing batch of one purchase under a wrong token counts no miss, the neighbouring purchase is asked with it`() {
-        val third = PaymentRef(mk, "42-9")
+    fun `an unknown pass between two misses neither resets nor adds a miss`() {
         link(holder, first)
-        link(holder + 1, second)
-        link(holder + 2, third)
-        val small = ScriptedProvider(maxBatch = 2)
-        small.answer = { tracked -> ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Absent }) }
-        val poller = poller(small)
+        answers(PurchaseState.Absent)
+        run()
+        clock.advance(Duration.ofMinutes(16))
+        answers(PurchaseState.Unknown)
+        run()
+        assertEquals(1, row(first).misses)
+        assertEquals(PurchaseLinkStatus.ACTIVE, row(first).status)
 
-        run(poller)
-        clock.advance(Duration.ofMinutes(31))
-        run(poller)
+        clock.advance(Duration.ofMinutes(15))
+        answers(PurchaseState.Absent)
+        run()
 
-        assertEquals(setOf(row(second).id, row(third).id), small.calls.first { row(third).id in it }.toSet())
-        listOf(first, second, third).forEach {
-            assertEquals(PurchaseLinkStatus.ACTIVE, row(it).status)
-            assertEquals(0, row(it).misses)
-        }
-        assertEquals(false, blacklisted(third))
+        assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
     }
 
     @Test
-    fun `a trailing batch of one purchase the answer leaves out while its neighbour is listed still counts the miss`() {
+    fun `an unknown answer for a purchase past its reported end still expires it, without a miss`() {
+        link(holder, first)
+        clock.advance(Duration.ofDays(11))
+        answers(PurchaseState.Unknown)
+
+        run()
+
+        assertEquals(PurchaseLinkStatus.EXPIRED, row(first).status)
+        assertEquals(false, blacklisted(first))
+    }
+
+    @Test
+    fun `a batch of one purchase is asked alone`() {
         val third = PaymentRef(mk, "42-9")
         link(holder, first)
         link(holder + 1, second)
         link(holder + 2, third)
         val small = ScriptedProvider(maxBatch = 2)
-        small.answer = { tracked ->
-            ProviderResult.Ok(tracked.associate { it.payment to if (it.payment == third) PurchaseState.Absent else PurchaseState.Active(null) })
-        }
+        small.answer = { tracked -> ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Active(null) }) }
 
         run(poller(small))
 
-        assertEquals(1, row(third).misses)
-        assertEquals(0, row(second).misses)
+        assertEquals(listOf(row(third).id), small.calls.single { row(third).id in it })
     }
 
     @Test

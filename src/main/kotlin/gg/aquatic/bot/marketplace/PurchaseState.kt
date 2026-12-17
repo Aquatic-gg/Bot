@@ -12,4 +12,7 @@ sealed interface PurchaseState {
 
     /** A complete answer did not list the purchase. For a marketplace without a refund signal this is the only one, so the poller confirms it before it acts. */
     data object Absent : PurchaseState
+
+    /** The provider could not prove it sees this purchase's listing (BuiltByBit: the token is not shown to see the resource); it counts no miss (a purchase already past its end still expires). */
+    data object Unknown : PurchaseState
 }

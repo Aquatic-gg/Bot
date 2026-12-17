@@ -10,16 +10,35 @@ import gg.aquatic.bot.marketplace.PurchaseState
 import gg.aquatic.bot.marketplace.TrackedPurchase
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * BuiltByBit's side of verification. The buyer id is public on BuiltByBit, so a claim needs a second factor: the id of a
  * transaction of that buyer, which [lookup] checks against the purchases endpoint before it reads any license. A claim
  * that fails either factor is [ProviderResult.InvalidClaim] without saying which.
  *
- * NOT_VERIFIED: the unit of `end_date` and of `retry-after`, and whether
- * the buyer can see the `external_tid` of their own purchase, which is the transaction id the member is asked for.
+ * [refresh] reports a purchase as [PurchaseState.Absent] only when this pass proved the token sees its resource: the answer
+ * lists a license of it, or [BuiltByBitClient.probe] (one license of the resource, no buyer filter) returns one, remembered
+ * for [PROOF_TTL], and the buyer of that license (the canary) is then asked together with the batch in a second query, which
+ * must list a license of the resource. An empty list is what BuiltByBit answers for a resource the token cannot see, for one
+ * nobody bought (live, 2026-12-17) and for a query whose filter it misread, so such a purchase is [PurchaseState.Unknown] and
+ * never counts a miss. A resource whose license list is empty (no sale, or every license deleted) therefore cannot be proven.
+ *
+ * NOT_VERIFIED: the unit of `end_date` and of `retry-after`, whether
+ * the buyer can see the `external_tid` of their own purchase, which is the transaction id the member is asked for, and
+ * whether a refunded license stays listed with `active=false` or is deleted (a resource whose only license was refunded
+ * then proves nothing and its purchase stays Unknown).
  */
-class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProvider {
+class BuiltByBitProvider(
+    private val client: BuiltByBitClient,
+    private val clock: Clock = Clock.systemUTC(),
+) : MarketplaceProvider {
+    // Bounded by the resources of the listings; read and written only by the poll job.
+    private val proofs = ConcurrentHashMap<Long, Proof>()
+
     override val marketplace = Marketplace.BUILTBYBIT
     override val maxBatch = MAX_BATCH
     override val prompt = ClaimPrompt("BuiltByBit buyer id", BUYER_MAX, "Transaction id", TRANSACTION_MAX)
@@ -79,8 +98,61 @@ class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProv
             ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
         }
         val byPayment = answer.groupBy { it.payment }
-        return ProviderResult.Ok(tracked.associate { it.payment to stateOf(byPayment[it.payment].orEmpty()) })
+        val listed = answer.mapTo(HashSet()) { it.contentId }
+        val now = clock.instant()
+        proofs.values.removeIf { !it.at.plus(PROOF_TTL).isAfter(now) }
+        val states = HashMap<PaymentRef, PurchaseState>()
+        val canaries = HashMap<Long, Long?>()
+        val unproven = ArrayList<Pair<TrackedPurchase, Pair<Long, Long>>>()
+        for ((purchase, key) in tracked.zip(keys)) {
+            val state = stateOf(byPayment[purchase.payment].orEmpty())
+            if (state != PurchaseState.Absent || key.first in listed) {
+                states[purchase.payment] = state
+                continue
+            }
+            if (!canaries.containsKey(key.first)) {
+                canaries[key.first] = when (val proof = canaryOf(key.first, now)) {
+                    is ProviderResult.Ok -> proof.value
+                    is ProviderResult.RateLimited -> return ProviderResult.RateLimited(proof.wait)
+                    // A probe that cannot be read proves nothing; it delays a refund and never wedges the batch.
+                    is ProviderResult.Failed -> null
+                    ProviderResult.InvalidClaim -> null
+                }
+            }
+            if (canaries[key.first] == null) states[purchase.payment] = PurchaseState.Unknown else unproven += purchase to key
+        }
+        if (unproven.isNotEmpty()) {
+            // The empty answer is trusted only when a second, differently shaped one lists a license of the resource: the
+            // canary buyer is known to hold one, so an answer that still lists none of it is the wrong one, not a refund.
+            val asked = keys.map { it.second } + unproven.mapNotNull { canaries[it.second.first] }
+            val again = when (val result = client.licenses(keys.map { it.first }, asked)) {
+                is ProviderResult.Ok -> result.value
+                is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
+                is ProviderResult.Failed -> emptyList()
+                ProviderResult.InvalidClaim -> emptyList()
+            }
+            val againBy = again.groupBy { it.payment }
+            val againListed = again.mapTo(HashSet()) { it.contentId }
+            for ((purchase, key) in unproven) {
+                val state = stateOf(againBy[purchase.payment].orEmpty())
+                states[purchase.payment] = when {
+                    state != PurchaseState.Absent -> state
+                    key.first in againListed -> PurchaseState.Absent
+                    else -> PurchaseState.Unknown
+                }
+            }
+        }
+        return ProviderResult.Ok(states)
     }
+
+    private suspend fun canaryOf(resource: Long, now: Instant): ProviderResult<Long?> {
+        proofs[resource]?.let { if (it.at.plus(PROOF_TTL).isAfter(now)) return ProviderResult.Ok(it.canary) }
+        val result = client.probe(resource)
+        if (result is ProviderResult.Ok) proofs[resource] = Proof(result.value, now)
+        return result
+    }
+
+    private class Proof(val canary: Long?, val at: Instant)
 
     // A buyer holding several records of one resource counts as active while any of them is; the longest one wins.
     private fun stateOf(licenses: List<BuiltByBitLicense>): PurchaseState {
@@ -100,11 +172,14 @@ class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProv
     }
 
     private companion object {
-        const val MAX_BATCH = 50
-        const val BUYER_MAX = 10
-        const val TRANSACTION_MAX = 64
-        val BUYER = Regex("^[1-9][0-9]{0,9}$")
-        val TRANSACTION = Regex("^[A-Za-z0-9_-]{1,64}$")
-        val REFERENCE = Regex("^([1-9][0-9]{0,9})-([1-9][0-9]{0,9})$")
+        /** Below the shortest poll interval (5 minutes), so a proof is reused within one run only, and far below the 30 minutes between two misses. */
+        private val PROOF_TTL: Duration = Duration.ofMinutes(4)
+
+        private const val MAX_BATCH = 50
+        private const val BUYER_MAX = 10
+        private const val TRANSACTION_MAX = 64
+        private val BUYER = Regex("^[1-9][0-9]{0,9}$")
+        private val TRANSACTION = Regex("^[A-Za-z0-9_-]{1,64}$")
+        private val REFERENCE = Regex("^([1-9][0-9]{0,9})-([1-9][0-9]{0,9})$")
     }
 }
