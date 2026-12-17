@@ -53,7 +53,7 @@ class MarketplaceModule(
     }
 
     val providers = MarketplaceProviders(listOfNotNull(
-        token?.let { BuiltByBitProvider(BuiltByBitClient(fetcher, it, config.authScheme), clock) },
+        token?.let { BuiltByBitProvider(BuiltByBitClient(fetcher, it, config.authScheme)) },
         voxel?.let(::VoxelProvider),
     ))
     val links = PurchaseLinks(database)

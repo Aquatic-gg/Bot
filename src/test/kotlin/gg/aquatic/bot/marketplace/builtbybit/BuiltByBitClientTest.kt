@@ -100,6 +100,16 @@ class BuiltByBitClientTest {
     }
 
     @Test
+    fun `the rate limit error code of the 429 body is recognised in the reason`() {
+        val body = """{"result":"error","error":{"code":"RateLimitExceededError","message":"<secret body>"}}"""
+        assertEquals(ProviderResult.Failed("api error rate_limited"), licenses(FakeFetcher().answerJson(url(1), body)))
+        assertEquals(
+            ProviderResult.Failed("api error"),
+            licenses(FakeFetcher().answerJson(url(1), """{"result":"error","error":{"code":"OtherError"}}""")),
+        )
+    }
+
+    @Test
     fun `an upstream transaction identifier in the error code stays out of the failure reason`() {
         val body = """{"result":"error","error":{"code":"TX-789654"}}"""
         assertEquals(ProviderResult.Failed("api error"), licenses(FakeFetcher().answerJson(url(1), body)))

@@ -192,7 +192,7 @@ class PurchasePoller(
             }
         }
         if (withheld.isNotEmpty()) {
-            logger.error("{} could not prove the token sees the listing of purchases {}, no miss is counted; check the token and the account it belongs to", marketplace, withheld)
+            logger.error("{} answer did not prove the listing visible for purchases {}, no miss is counted; wrong token or account, or a failed probe (the provider logs why)", marketplace, withheld)
         }
         links.setCursor(scope, marketplace, batch.last().id)
         refunds

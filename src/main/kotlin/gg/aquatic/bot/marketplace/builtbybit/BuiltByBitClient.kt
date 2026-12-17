@@ -162,7 +162,8 @@ class BuiltByBitClient(
     ): ProviderResult<Page<T>> {
         val root = JsonFields.parse(body) as? JsonObject ?: return ProviderResult.Failed("malformed body")
         if (root["result"] == JsonPrimitive("error")) {
-            val limited = JsonFields.member(root, "error", "code") == JsonPrimitive("rate_limited")
+            val code = JsonFields.member(root, "error", "code")
+            val limited = RATE_LIMIT_CODES.any { code == JsonPrimitive(it) }
             return ProviderResult.Failed(if (limited) "api error rate_limited" else "api error")
         }
         if (root["result"] != JsonPrimitive("success")) return ProviderResult.Failed("malformed body")
@@ -199,6 +200,7 @@ class BuiltByBitClient(
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403
         private const val MILLISECOND_THRESHOLD_SECONDS = 3_600L
+        private val RATE_LIMIT_CODES = setOf("rate_limited", "RateLimitExceededError")
         private val HOSTS = setOf(HOST)
         private val TRANSACTION = Regex("^[A-Za-z0-9_-]{1,64}$")
         private val COUNT = Regex("0|[1-9][0-9]{0,9}")
