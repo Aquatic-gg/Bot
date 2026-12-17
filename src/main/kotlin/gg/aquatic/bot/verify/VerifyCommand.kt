@@ -10,6 +10,9 @@ import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import net.dv8tion.jda.api.components.actionrow.ActionRow
+import net.dv8tion.jda.api.components.buttons.Button
+import net.dv8tion.jda.api.components.textdisplay.TextDisplay
 import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent
 import net.dv8tion.jda.api.interactions.InteractionContextType
@@ -35,6 +38,7 @@ class VerifyCommand(
     private val operations: MemberOperations,
     private val available: suspend () -> Boolean,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val connect: ((Long, Long) -> String?)? = null,
 ) : SlashCommand {
     private val logger = LoggerFactory.getLogger(VerifyCommand::class.java)
 
@@ -76,7 +80,7 @@ class VerifyCommand(
             event.reply(VerifyText.NOT_IN_SERVER).setEphemeral(true).await()
             return
         }
-        if (event.subcommandName != "manual") return dispatch(event)
+        if (event.subcommandName != "manual" && connect == null) return dispatch(event)
         val operation = operations.enter(event.user.idLong)
         if (operation == null) event.reply(VerifyText.TABLE_FULL).setEphemeral(true).await()
         else operation.use { dispatch(event) }
@@ -99,6 +103,21 @@ class VerifyCommand(
         val provider = providers[marketplace]
         if (provider == null) {
             event.reply(VerifyText.NOT_AVAILABLE).setEphemeral(true).await()
+            return
+        }
+        if (marketplace == Marketplace.BUILTBYBIT && connect != null) {
+            val url = connect.invoke(checkNotNull(event.guild).idLong, event.user.idLong)
+            if (url == null) {
+                event.reply(VerifyText.TABLE_FULL).setEphemeral(true).await()
+                return
+            }
+            event.replyComponents(
+                TextDisplay.of(
+                    "Link this Discord account on BuiltByBit first, then connect within 5 minutes. " +
+                        "Keep this link private. Run /verify purchase again for a new link or /verify manual for staff help.",
+                ),
+                ActionRow.of(Button.link(url, "Connect BuiltByBit")),
+            ).useComponentsV2().setEphemeral(true).await()
             return
         }
         event.replyModal(ClaimModal.build(marketplace, provider.prompt)).await()

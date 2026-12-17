@@ -42,6 +42,19 @@ class BuiltByBitProvider(private val client: BuiltByBitClient) : MarketplaceProv
             ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
         }
         if (bought.none { it.buyerId == buyer && it.externalTid == transaction && it.contentId in products }) return ProviderResult.InvalidClaim
+        return licenses(buyer, products)
+    }
+
+    internal suspend fun authenticated(
+        identity: BuiltByBitOAuthClient.Identity,
+        listings: List<ListingRef>,
+    ): ProviderResult<List<MarketplacePurchase>> {
+        val products = listings.mapNotNull { listing -> resourceOf(listing)?.let { it to listing.productId } }.toMap()
+        if (products.isEmpty()) return ProviderResult.Failed("no listing to verify against")
+        return licenses(identity.buyer, products)
+    }
+
+    private suspend fun licenses(buyer: Long, products: Map<Long, Long>): ProviderResult<List<MarketplacePurchase>> {
         return when (val answer = client.licenses(products.keys, listOf(buyer))) {
             is ProviderResult.Ok -> ProviderResult.Ok(
                 answer.value.filter { it.buyerId == buyer }.groupBy { it.payment }.values.mapNotNull { licenses ->

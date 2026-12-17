@@ -20,6 +20,25 @@ class EnvConfigTest {
         assertFailsWith<ConfigException> { EnvConfig.load(env) }.problems
 
     @Test
+    fun `oauth requires both verification and creator credentials and an exact redirect`() {
+        val path = "/oauth/builtbybit/callback"
+        val oauth = valid + mapOf(
+            "BUILTBYBIT_CLIENT_ID" to "example",
+            "BUILTBYBIT_CLIENT_SECRET" to "hidden-sentinel",
+            "BUILTBYBIT_REDIRECT_URI" to "https://example.org$path",
+            "BUILTBYBIT_API_TOKEN" to "creator",
+            "VERIFY_REVIEW_CHANNEL_ID" to "777",
+        )
+        assertNull(EnvConfig.load(valid).marketplace.oauth)
+        assertFalse("hidden-sentinel" in EnvConfig.load(oauth).marketplace.toString())
+        for (key in oauth.keys - valid.keys) assertTrue(problems(oauth - key).isNotEmpty())
+        for (uri in listOf("http://example.org$path", "https://a@b$path", "https://b$path?", "https://b$path#", "https://b/")) {
+            assertFalse(problems(oauth + ("BUILTBYBIT_REDIRECT_URI" to uri)).joinToString().contains("hidden-sentinel"))
+        }
+        assertTrue(BuiltByBitOAuth.validRedirect("http://127.0.0.1:8080$path"))
+    }
+
+    @Test
     fun `load reads required values and applies defaults`() {
         val config = EnvConfig.load(valid)
 
