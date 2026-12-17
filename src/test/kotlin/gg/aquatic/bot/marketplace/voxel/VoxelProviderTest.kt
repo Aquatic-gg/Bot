@@ -11,6 +11,7 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.Validation
 import gg.aquatic.bot.punishment.PaymentRef
+import gg.aquatic.bot.testkit.MutableClock
 import gg.aquatic.bot.verify.VerifyCustomId
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -18,7 +19,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.forms.FormDataContent
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -152,6 +155,37 @@ class VoxelProviderTest {
             status = HttpStatusCode.TooManyRequests
             assertIs<ProviderResult.RateLimited>(provider.verified(nonce, "proof", listings))
             assertIs<ProviderResult.RateLimited>(provider.refresh(tracked))
+        }
+    }
+
+    @Test
+    fun `throttling blocks other members and polling until the longest bounded deadline`() = runTest {
+        val clock = MutableClock()
+        var wait = "90"
+        val engine = MockEngine {
+            if (wait.isNotEmpty()) respond("", HttpStatusCode.TooManyRequests, headersOf("Retry-After", wait))
+            else respond("""{"response":{"success":true,"result":{"url":"$url"}}}""")
+        }
+        VoxelClient("sample", HttpClient(engine), clock).use { client ->
+            val provider = VoxelProvider(client)
+            val payment = PaymentRef(market, "38-7")
+            val tracked = listOf(TrackedPurchase(1, payment, "7", 3, 4, null))
+            assertNull(provider.authorize(nonce))
+            clock.advance(Duration.ofSeconds(30))
+            assertNull(provider.authorize("b".repeat(32)))
+            val remaining = ProviderResult.RateLimited(Duration.ofSeconds(60))
+            assertEquals(remaining, provider.verified("c".repeat(32), "proof", listOf(listing)))
+            assertEquals(remaining, provider.refresh(tracked))
+            assertEquals(1, engine.requestHistory.size)
+            clock.advance(Duration.ofSeconds(60))
+            wait = "9999999"
+            assertEquals(ProviderResult.RateLimited(Duration.ofDays(1)), provider.refresh(tracked))
+            assertNull(provider.authorize(nonce))
+            assertEquals(2, engine.requestHistory.size)
+            clock.advance(Duration.ofDays(1))
+            wait = ""
+            assertEquals(url, provider.authorize(nonce))
+            assertEquals(3, engine.requestHistory.size)
         }
     }
 

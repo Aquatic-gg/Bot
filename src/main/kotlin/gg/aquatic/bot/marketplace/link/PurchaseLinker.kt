@@ -16,7 +16,9 @@ import gg.aquatic.bot.marketplace.store.PurchaseInsert
 import gg.aquatic.bot.marketplace.store.PurchaseLinkStatus
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.marketplace.store.PurchaseRecord
+import gg.aquatic.bot.marketplace.voxel.VoxelListing
 import gg.aquatic.bot.privacy.ErasedPaymentTable
+import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict
 import java.time.Clock
@@ -58,6 +60,12 @@ class PurchaseLinker(
             // The poller's commit locks the poll state, then the row, then the license; a claim of a stored purchase takes them in that order too.
             if (links.peekStatus(scope, purchase.payment) != null) links.lockPollState(scope, purchase.payment.marketplace)
             val existing = links.lockByPayment(scope, purchase.payment)
+            if (purchase.payment.marketplace == Marketplace.POLYMART) {
+                if ((existing != null && existing.productId != purchase.productId) || !VoxelListing.lockCurrent(scope.tx, purchase)) {
+                    scope.noChange()
+                    return@write LinkResult.ListingChanged
+                }
+            }
             if (existing != null) {
                 scope.noChange()
                 val license = licenses.read(scope.tx, listOf(existing.licenseId)).single()

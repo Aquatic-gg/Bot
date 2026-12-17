@@ -30,6 +30,8 @@ import gg.aquatic.bot.marketplace.voxel.VoxelClient
 import gg.aquatic.bot.marketplace.voxel.VoxelProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.forms.FormDataContent
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.privacy.ErasureResult
 import gg.aquatic.bot.privacy.ErasureService
@@ -199,7 +201,43 @@ class VerifyFlowIT {
     }
 
     @Test
+    fun `Voxel relisting while the purchase request is in flight cannot grant access`() = runBlocking {
+        fixture.voxelListing(RESOURCE)
+        val barrier = OperationBarrier()
+        val engine = MockEngine { request ->
+            val form = (request.body as FormDataContent).formData
+            val data = when {
+                form["api_key"] != null -> {
+                    barrier.pause()
+                    """"resource":{"id":"42","purchaseValid":true,"purchaseStatus":"Confirmed"},"user":{"id":7}"""
+                }
+                form["token"] != null -> """"result":{"user":{"id":7}}"""
+                else -> {
+                    val url = "https://voxel.shop/account/verify-token?service=gg.aquatic.Discord&nonce=${form["nonce"]}&redirect=&tok=sample"
+                    """"result":{"url":"$url"}"""
+                }
+            }
+            respond("""{"response":{"success":true,$data}}""")
+        }
+        VoxelClient("sample", HttpClient(engine)).use { client ->
+            val voxel = verification(MarketplaceProviders(listOf(VoxelProvider(client))))
+            val nonce = assertNotNull(voxel.startVoxel(1, 2, ListingRef(product, "42"))).first
+            val pending = async { voxel.finishVoxel(1, 2, nonce, "proof") }
+            barrier.awaitEntry()
+            try {
+                fixture.voxelListing(43)
+            } finally {
+                barrier.release()
+            }
+            assertEquals(VerifyText.VOXEL_PRODUCT, pending.await())
+            assertTrue(fixture.licenses.licensesOf(2).isEmpty())
+            assertNull(links.find(PaymentRef(Marketplace.POLYMART, "42-7")))
+        }
+    }
+
+    @Test
     fun `Voxel manual timed approval and automatic links exclude each other for either claimant`() = runBlocking {
+        fixture.voxelListing(RESOURCE)
         val market = Marketplace.POLYMART
         VoxelClient("sample", HttpClient(MockEngine { error("unexpected request") })).use { client ->
             val voxel = verification(MarketplaceProviders(listOf(VoxelProvider(client))))

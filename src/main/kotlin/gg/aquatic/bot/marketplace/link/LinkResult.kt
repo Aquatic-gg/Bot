@@ -17,6 +17,8 @@ sealed interface LinkResult {
     /** Staff already handled this payment for the same member, possibly with a time limit. */
     data object ManuallyClaimed : LinkResult
 
+    data object ListingChanged : LinkResult
+
     /** A temporary purchase whose end is already past. */
     data object Expired : LinkResult
 

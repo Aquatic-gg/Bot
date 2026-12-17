@@ -16,7 +16,10 @@ import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicReference
 
 internal class VoxelClient(
     private val key: String,
@@ -28,7 +31,10 @@ internal class VoxelClient(
             socketTimeoutMillis = 5000
         }
     },
+    private val clock: Clock = Clock.systemUTC(),
 ) : AutoCloseable {
+    private val pausedUntil = AtomicReference(Instant.MIN)
+
     suspend fun authorize(nonce: String): String? {
         if (!NONCE.matches(nonce)) return null
         val response = post("generateUserVerifyURL", "service" to SERVICE, "nonce" to nonce)
@@ -65,7 +71,14 @@ internal class VoxelClient(
         return id.content.takeIf { !id.isString && ID.matches(it) }
     }
 
-    private suspend fun post(endpoint: String, vararg fields: Pair<String, String>): ProviderResult<JsonObject> = try {
+    private suspend fun post(endpoint: String, vararg fields: Pair<String, String>): ProviderResult<JsonObject> {
+        val now = clock.instant()
+        val until = pausedUntil.get()
+        if (until > now) return ProviderResult.RateLimited(Duration.between(now, until))
+        return request(endpoint, fields)
+    }
+
+    private suspend fun request(endpoint: String, fields: Array<out Pair<String, String>>): ProviderResult<JsonObject> = try {
         http.preparePost("https://api.voxel.shop/v1/$endpoint/") {
             setBody(FormDataContent(Parameters.build {
                 append("stringify", "0")
@@ -74,7 +87,9 @@ internal class VoxelClient(
         }.execute { response ->
             if (response.status == HttpStatusCode.TooManyRequests) {
                 val wait = response.headers["Retry-After"]?.toLongOrNull()?.takeIf { it > 0 }?.coerceAtMost(86400) ?: 60L
-                return@execute ProviderResult.RateLimited(Duration.ofSeconds(wait))
+                val now = clock.instant()
+                val until = pausedUntil.updateAndGet { previous -> maxOf(previous, now.plusSeconds(wait)) }
+                return@execute ProviderResult.RateLimited(Duration.between(now, until))
             }
             if (response.status != HttpStatusCode.OK) return@execute unavailable()
             val bytes = response.bodyAsChannel().readBuffer(65537L).readByteArray()

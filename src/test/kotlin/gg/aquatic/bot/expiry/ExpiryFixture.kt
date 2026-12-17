@@ -11,6 +11,8 @@ import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.ReconcileTrigger
 import gg.aquatic.bot.persistence.PostgresTestDatabase
+import gg.aquatic.bot.product.ListingInput
+import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductInput
 import gg.aquatic.bot.product.ProductResult
@@ -89,6 +91,12 @@ internal class ExpiryFixture {
         val id = assertIs<ProductResult.Ok<Product>>(ProductService(audited).create(staff, reason, input)).value.id
         if (grace > 0) audited.write(staff, reason) { policies.set(it, id, AccessPolicy(graceHours = grace)) }
         id
+    }
+
+    fun voxelListing(resource: Long, slug: String = "crates") = runBlocking {
+        val listing = ProductRules.listing(Marketplace.POLYMART, "https://voxel.shop/product/$resource", "10", "USD")
+        val input = assertIs<Validation.Valid<ListingInput>>(listing).value
+        assertIs<ProductResult.Ok<Product>>(ProductService(audited).setListing(staff, reason, slug, input))
     }
 
     fun license(productId: Long, holder: Long, expiresAt: Instant?): License = runBlocking {

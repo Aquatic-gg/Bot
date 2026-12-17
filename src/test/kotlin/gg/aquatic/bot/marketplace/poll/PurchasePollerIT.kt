@@ -192,6 +192,7 @@ class PurchasePollerIT {
 
     @Test
     fun `Voxel outage retains the cursor and throttling pauses the provider across runs`() {
+        fixture.voxelListing(42)
         val payment = PaymentRef(Marketplace.POLYMART, "42-7")
         link(holder, payment)
         link(holder + 1, PaymentRef(Marketplace.POLYMART, "42-8"))

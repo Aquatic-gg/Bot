@@ -166,6 +166,7 @@ class VerifyService(
             val fresh = outcomes.any { it is LinkResult.Linked && it.license.grants(now) }
             return Verification(if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED, ConnectionResult.VERIFIED)
         }
+        if (LinkResult.ListingChanged in outcomes) return Verification(VerifyText.VOXEL_PRODUCT)
         if (LinkResult.ManuallyClaimed in outcomes) return Verification(VerifyText.ALREADY_LINKED)
         val (text, status) = when {
             LinkResult.AlreadyClaimed in outcomes -> VerifyText.CLAIMED to ConnectionResult.FAILED
