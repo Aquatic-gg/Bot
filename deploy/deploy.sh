@@ -22,6 +22,14 @@ read_state() { if [ -f "$state/$1" ]; then cat "$state/$1"; fi; }
 
 [ -f .env ] || die ".env is missing next to deploy.sh (see README, Deployment)"
 
+# Compose names the project after this directory, which is "deploy" in every checkout: two instances would share one
+# stack. Each instance names its own.
+project=${COMPOSE_PROJECT_NAME:-}
+if [ -z "$project" ]; then
+    project=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env | tail -n 1 | tr -d '"'"'"' \r')
+fi
+[ -n "$project" ] || die "set COMPOSE_PROJECT_NAME (in .env or the environment) to a name of its own for this instance, e.g. bot-production"
+
 # compose.yaml insists on BOT_IMAGE even for commands that do not start the bot.
 export BOT_IMAGE
 BOT_IMAGE=$(read_state current)
@@ -40,7 +48,8 @@ bring_up() {
 # dump; a stopped database of an installed stack is started for it.
 backup_now() {
     rm -f "$state/predeploy"
-    if [ -z "$(read_state current)" ]; then
+    # A first install has neither a recorded image nor a database volume; a lost .state over an existing volume still gets a dump.
+    if [ -z "$(read_state current)" ] && [ -z "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=postgres-data)" ]; then
         say "first install, nothing to back up"
         return 0
     fi

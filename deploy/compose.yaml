@@ -2,7 +2,8 @@
 # pins the image, takes a backup first, waits for the bot's health check and puts the previous version back when it fails.
 # Values come from the .env next to this file (git-ignored; see README, "Deployment"), the image from BOT_IMAGE.
 # A second instance (staging) is a second checkout of the repository: its own deploy/.env, .state and Discord token,
-# another HTTP_PORT, and another directory name or COMPOSE_PROJECT_NAME so the two stacks do not share containers.
+# another HTTP_PORT, and its own COMPOSE_PROJECT_NAME in .env (the directory is "deploy" in both, so the default name
+# would be shared); deploy.sh refuses to run without it.
 x-logging: &logging
   driver: json-file
   options:

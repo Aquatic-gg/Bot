@@ -34,7 +34,7 @@ jobs:
         run: docker build -t bot:ci .
 
   # Only a merge to master gets here: a pull request builds the image above and never pushes it. GITHUB_TOKEN is the
-  # only credential; the package takes the visibility of this repository through the source label.
+  # only credential. The package starts private or public as GitHub decides; the README says how the host pulls it.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: build
