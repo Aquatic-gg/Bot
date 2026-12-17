@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
-FROM eclipse-temurin:25-jdk AS build
+# The build runs on the builder's own platform: the install tree is plain JVM files, so a foreign target needs no emulated Gradle run.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk AS build
 WORKDIR /src
 COPY --chmod=755 gradlew ./
 COPY gradlew.bat settings.gradle.kts build.gradle.kts gradle.properties ./
