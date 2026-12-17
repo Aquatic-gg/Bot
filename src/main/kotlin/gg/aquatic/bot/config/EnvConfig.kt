@@ -104,6 +104,9 @@ object EnvConfig {
         val showcase = ShowcaseEnvConfig.load(env, problems, tickets?.channelId)
         val release = ReleaseEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId)
         val verify = VerifyEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId, release?.channelId)
+        if (marketplace.oauth != null && (stats.builtByBitToken == null || verify == null)) {
+            problems += "BuiltByBit OAuth requires BUILTBYBIT_API_TOKEN and VERIFY_REVIEW_CHANNEL_ID"
+        }
         val reviewFeed = ReviewFeedEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId, release?.channelId, verify?.reviewChannelId)
 
         if (problems.isNotEmpty()) throw ConfigException(problems)

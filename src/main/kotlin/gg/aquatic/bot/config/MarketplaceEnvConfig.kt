@@ -6,7 +6,7 @@ object MarketplaceEnvConfig {
 
     private val POLL_MINUTES = 5..1440
 
-    /** Both variables are optional; a bad value adds a problem that names the variable and never quotes it. */
+    /** A bad value adds a problem that names the variable and never quotes it. */
     fun load(env: Map<String, String>, problems: MutableList<String>): MarketplaceConfig {
         fun value(name: String): String? = env[name]?.trim().takeUnless { it.isNullOrEmpty() }
 
@@ -20,6 +20,19 @@ object MarketplaceEnvConfig {
                 if (it == null) problems += "$BUILTBYBIT_AUTH_SCHEME must be 1 to 20 letters"
             }
         }
-        return MarketplaceConfig(minutes ?: MarketplaceConfig.DEFAULT_POLL_MINUTES, scheme ?: MarketplaceConfig.DEFAULT_AUTH_SCHEME)
+        val id = value("BUILTBYBIT_CLIENT_ID")
+        val secret = value("BUILTBYBIT_CLIENT_SECRET")
+        val redirect = value("BUILTBYBIT_REDIRECT_URI")
+        val oauth = when {
+            id == null && secret == null && redirect == null -> null
+            id != null && id.matches(Regex("[A-Za-z0-9._~-]{1,128}")) &&
+                secret != null && secret.matches(Regex("[!-~]{1,512}")) &&
+                redirect != null && BuiltByBitOAuth.validRedirect(redirect) -> BuiltByBitOAuth(id, secret, redirect)
+            else -> {
+                problems += "Check BUILTBYBIT_CLIENT_ID, BUILTBYBIT_CLIENT_SECRET and BUILTBYBIT_REDIRECT_URI together"
+                null
+            }
+        }
+        return MarketplaceConfig(minutes ?: MarketplaceConfig.DEFAULT_POLL_MINUTES, scheme ?: MarketplaceConfig.DEFAULT_AUTH_SCHEME, oauth)
     }
 }

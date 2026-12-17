@@ -245,6 +245,8 @@ class BotApplication(private val config: BotConfig) {
             { productCatalog.adminList() },
             erasure.operations,
             clock,
+            config.marketplace.oauth,
+            config.api.trustProxy,
         )
     }
 
@@ -340,6 +342,7 @@ class BotApplication(private val config: BotConfig) {
     private val apiGuard = ApiRateGuard(Clock.systemUTC(), config.api.trustProxy, ApiRateGuard.READ_PER_CLIENT, ApiRateGuard.READ_TOTAL)
     private val routes: List<HttpRoutes> = listOfNotNull(
         HealthRoutes(healthCheck),
+        verify?.routes,
         PublicProductRoutes(catalogCache, apiGuard),
         OpenApiRoutes(apiGuard),
         releaseAnnouncer?.let { announcer ->
