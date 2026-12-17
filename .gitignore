@@ -7,3 +7,5 @@ out/
 .env
 .env.*
 !.env.example
+deploy/.state/
+deploy/schemas/

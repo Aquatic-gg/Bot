@@ -57,6 +57,16 @@ class RequestSignatureTest {
         assertEquals(refused, verify(timestamp = "1700000001"))
     }
 
+    // The same request signed with the second key's secret, computed with openssl as for the first one above.
+    private val goldenNext = "9bb2d67a75210a0bb7778cdc4ff26869f25edc2976ee0a4d8d08c6f91fcc8b4f"
+
+    @Test
+    fun `during a rotation the old and the new key both verify their own signatures`() {
+        assertEquals(RequestSignature.Verdict.Valid(golden), verify(keyId = "site", sent = golden))
+        assertEquals(RequestSignature.Verdict.Valid(goldenNext), verify(keyId = "next", sent = goldenNext))
+        assertEquals(RequestSignature.Verdict.Rejected("bad_signature"), verify(keyId = "site", sent = goldenNext))
+    }
+
     @Test
     fun `a key id that is unknown or whose secret differs does not verify`() {
         assertEquals(RequestSignature.Verdict.Rejected("unknown_key"), verify(keyId = "other"))
