@@ -417,7 +417,7 @@ Automatic advice includes up to four fixes or requests, without quoting log line
 
 - `/commands` lists available commands for the member. `/status` reports overall availability privately. Staff use `/health` for details.
 - `/profile` privately shows your latest 10 licenses, up to 5 outgoing shares on those licenses, 5 incoming shares and 5 recent tickets. There is no profile channel. Staff retain `/lookup`.
-- `/paste` accepts a complete UTF-8 `.txt` or `.log` attachment up to 128 KiB, 50,000 lines and 2,000 characters per line. Remove sensitive information yourself before submitting. Ambiguous or multiline credentials can cause rejection. Automatic redaction cannot detect every secret. The redacted draft stays in memory for two minutes, one per member and up to 32 total. Cancel, replacement or erasure clears the draft. Only explicit confirmation uploads it to **pastes.dev**, where it is **public for 90 days**. Only you receive the link. Bot data erasure cannot remove a public copy.
+- `/paste` accepts a complete UTF-8 `.txt` or `.log` attachment up to 128 KiB, 50,000 lines and 2,000 characters per line. Remove sensitive information yourself before submitting. Ambiguous or multiline credentials can cause rejection. Automatic redaction cannot detect every secret. The redacted draft stays in memory for two minutes, one per member and up to 32 total. Cancel, replacement or erasure clears the draft. Only explicit confirmation uploads it to **pastes.dev**, where it is **public for 90 days**. Only you receive the link. Bot data erasure cannot remove a public copy. If pastes.dev rejects the request or rate limits it, the bot tells you privately. An unconfirmed upload may already be public. The bot never retries automatically.
 
 ## YAML validation
 

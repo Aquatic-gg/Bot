@@ -22,7 +22,7 @@ internal class PasteCommand(
     private val operations: MemberOperations,
     private val drafts: PasteDrafts,
     private val fetch: suspend (TextSource.Attachment) -> AnalysisInput?,
-    private val publish: suspend (String) -> String?,
+    private val publish: suspend (String) -> PasteResult,
 ) : SlashCommand, ButtonHandler {
     private val downloads = Semaphore(2)
     override val prefix = "paste"
@@ -81,8 +81,12 @@ internal class PasteCommand(
         return permit.use {
             val text = drafts.consume(user, payload.substringAfter(':')) ?: return INVALID
             if (action == "cancel") return "Cancelled. Nothing was published."
-            val link = publish(text) ?: return "Publication could not be confirmed. The paste may already be public."
-            "Public paste (90 days) · <$link>"
+            when (val result = publish(text)) {
+                is PasteResult.Published -> "Public paste (90 days) · <https://pastes.dev/${result.key}>"
+                PasteResult.RateLimited -> "Pastes.dev declined the upload due to rate limits. Please try /paste again later."
+                PasteResult.Rejected -> "Pastes.dev rejected the upload. Check the file before starting a new /paste."
+                PasteResult.Unconfirmed -> "Publication could not be confirmed. The paste may already be public."
+            }
         }
     }
 

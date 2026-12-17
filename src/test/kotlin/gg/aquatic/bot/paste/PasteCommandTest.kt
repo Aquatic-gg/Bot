@@ -27,7 +27,7 @@ class PasteCommandTest {
     private val file = TextSource.Attachment("test.log", 4, "https://cdn.discordapp.com/test.log")
     private val command = PasteCommand(1, operations, drafts, { AnalysisInput.of(it.name, "test".toByteArray()) }) {
         uploads.add(it)
-        "https://pastes.dev/example"
+        PasteResult.Published("example")
     }
 
     @Test
@@ -41,6 +41,25 @@ class PasteCommandTest {
         val replies = List(50) { async(Dispatchers.Default) { command.decide(1, 2, "publish:$token") } }.awaitAll()
         assertEquals(1, replies.count { "https://pastes.dev/example" in it })
         assertEquals(listOf("test"), uploads.toList())
+    }
+
+    @Test
+    fun `a rejected upload is distinguished from uncertain delivery and cannot be replayed`() = runBlocking {
+        for ((result, expected) in listOf(
+            PasteResult.RateLimited to "rate limits",
+            PasteResult.Rejected to "rejected",
+            PasteResult.Unconfirmed to "may already be public",
+        )) {
+            var attempts = 0
+            val handler = PasteCommand(1, operations, drafts, { AnalysisInput.of(it.name, "test".toByteArray()) }) {
+                attempts++
+                result
+            }
+            val token = assertNotNull(handler.prepare(2, file))
+            assertTrue(expected in handler.decide(1, 2, "publish:$token"))
+            handler.decide(1, 2, "publish:$token")
+            assertEquals(1, attempts)
+        }
     }
 
     @Test
