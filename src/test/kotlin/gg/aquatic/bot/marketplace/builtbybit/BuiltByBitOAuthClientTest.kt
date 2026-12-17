@@ -20,17 +20,19 @@ class BuiltByBitOAuthClientTest {
     private val config = BuiltByBitOAuth("id", "secret", "https://example.org/oauth/builtbybit/callback")
 
     @Test
-    fun `exchange uses a bare form media type and escapes reserved characters once`() = runTest {
+    fun `exchange repeats the authorization redirect and escapes the form once without a charset`() = runTest {
         val engine = MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)
             assertEquals("application/x-www-form-urlencoded", request.body.contentType.toString())
             assertContentEquals(
-                "grant_type=authorization_code&code=a%2Bb%2Fc%3D%26%25".encodeToByteArray(),
+                ("grant_type=authorization_code&code=a%2Bb%2Fc%3D%26%25" +
+                    "&redirect_uri=https%3A%2F%2Fexample.org%2Foauth%2Fbuiltbybit%2Fcallback").encodeToByteArray(),
                 request.body.toByteArray(),
             )
             respond("{}", HttpStatusCode.BadRequest)
         }
         BuiltByBitOAuthClient(config, HttpClient(engine)).use { api ->
+            assertEquals(config.redirect, Url(api.authorize("sample")).parameters["redirect_uri"])
             assertIs<ProviderResult.Failed>(api.identify("a+b/c=&%", 123))
         }
     }

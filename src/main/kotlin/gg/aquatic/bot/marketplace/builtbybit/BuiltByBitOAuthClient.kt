@@ -55,6 +55,7 @@ internal class BuiltByBitOAuthClient(
             val form = Parameters.build {
                 append("grant_type", "authorization_code")
                 append("code", code)
+                append("redirect_uri", config.redirect)
             }
             // BuiltByBit rejects the charset parameter added by Ktor's FormDataContent.
             setBody(ByteArrayContent(form.formUrlEncode().encodeToByteArray(), ContentType.Application.FormUrlEncoded))
