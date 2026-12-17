@@ -28,7 +28,11 @@ take() {
         echo "backup: the dump is unreadable" >&2
         return 1
     fi
-    mv "$tmp" "$final"
+    if ! mv "$tmp" "$final"; then
+        rm -f "$tmp"
+        echo "backup: cannot move the dump into place" >&2
+        return 1
+    fi
     echo "backup: $final"
 }
 

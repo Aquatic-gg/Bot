@@ -28,16 +28,23 @@ BOT_IMAGE=$(read_state current)
 BOT_IMAGE=${BOT_IMAGE:-bot:none}
 
 # Starts the database and the bot on an image and waits until both are healthy; non-zero when they are not.
+# An image that was pruned from this machine is pulled again, so a rollback does not depend on what is still cached.
 bring_up() {
+    if ! docker image inspect "$1" > /dev/null 2>&1 && [ "${DEPLOY_PULL:-1}" = 1 ]; then
+        docker pull --quiet "$1" > /dev/null || return 1
+    fi
     BOT_IMAGE=$1 docker compose up -d --wait --wait-timeout "$wait_seconds" postgres bot
 }
 
-# Dumps the database before anything changes; prints the dump's file name. Nothing to dump on a first install.
+# Dumps the database before anything changes and notes the dump's file name. Only a first install has nothing to
+# dump; a stopped database of an installed stack is started for it.
 backup_now() {
-    if [ -z "$(docker compose ps --status running --quiet postgres)" ]; then
-        say "no database running yet, nothing to back up"
+    rm -f "$state/predeploy"
+    if [ -z "$(read_state current)" ]; then
+        say "first install, nothing to back up"
         return 0
     fi
+    docker compose up -d --wait postgres || die "the database does not start; nothing was changed"
     local out file
     out=$(docker compose run --rm -T --no-deps backup once) || die "the backup failed; nothing was changed"
     file=$(printf '%s\n' "$out" | sed -n 's|^backup: /backups/||p' | tail -n 1)
@@ -80,7 +87,9 @@ deploy() {
     if bring_up "$previous"; then
         die "rolled back to $previous; the deploy of $pinned failed"
     fi
-    die "the previous version does not start either. A release that migrated the database leaves it newer than the previous build accepts: restore the backup taken before this deploy ($(read_state predeploy)) with: ./deploy.sh restore $(read_state predeploy) --yes"
+    local dump
+    dump=$(read_state predeploy)
+    die "the previous version does not start either; docker compose logs bot says why. If the log names a newer migration, the failed release migrated the database and the previous build refuses it: restore the backup taken before this deploy with ./deploy.sh restore ${dump:-<dump>} --yes"
 }
 
 rollback() {
@@ -88,7 +97,7 @@ rollback() {
     previous=$(read_state previous)
     [ -n "$previous" ] || die "no previous version is recorded"
     say "rolling back to $previous"
-    bring_up "$previous" || die "$previous is not healthy; if a migration of the newer release is the cause, restore the pre-deploy backup (deploy.sh restore <dump> --yes)"
+    bring_up "$previous" || die "$previous is not healthy; docker compose logs bot says why. If the log names a newer migration, restore the pre-deploy backup (deploy.sh restore <dump> --yes)"
     read_state current > "$state/previous"
     echo "$previous" > "$state/current"
     say "healthy; running $previous"

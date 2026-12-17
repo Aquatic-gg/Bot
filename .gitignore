@@ -8,3 +8,4 @@ out/
 .env.*
 !.env.example
 deploy/.state/
+deploy/schemas/
