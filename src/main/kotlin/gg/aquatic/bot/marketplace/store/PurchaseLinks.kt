@@ -102,7 +102,6 @@ class PurchaseLinks(private val database: Database) {
             .map { it.toRecord() }
     }
 
-
     /** The status of the purchase of [payment] read without locking, or null when none is stored. */
     fun peekStatus(scope: AuditScope, payment: PaymentRef): PurchaseLinkStatus? = scope.tx.run {
         MarketplacePurchaseTable.selectAll().where { ofPayment(payment) }.singleOrNull()

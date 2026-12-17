@@ -142,10 +142,10 @@ class BuiltByBitClientTest {
     @Test
     fun `a probe proves a resource only by a license of that resource`() {
         val live = FakeFetcher().answerJson(probeUrl, probeBody(42, 526))
-        assertEquals(ProviderResult.Ok(true), probe(live))
+        assertEquals(ProviderResult.Ok(7L), probe(live))
         assertEquals(listOf(probeUrl), live.requests.map { it.url })
-        assertEquals(ProviderResult.Ok(false), probe(FakeFetcher().answerJson(probeUrl, probeBody(null, 0))))
-        assertEquals(ProviderResult.Ok(false), probe(FakeFetcher().answerJson(probeUrl, probeBody(43, 526))))
+        assertEquals(ProviderResult.Ok(null), probe(FakeFetcher().answerJson(probeUrl, probeBody(null, 0))))
+        assertEquals(ProviderResult.Ok(null), probe(FakeFetcher().answerJson(probeUrl, probeBody(43, 526))))
     }
 
     @Test

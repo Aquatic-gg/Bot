@@ -33,8 +33,8 @@ import java.time.Instant
  * complete answers at least [CONFIRM_AFTER] apart that did not list it, while the end the marketplace last reported has not
  * passed; a temporary purchase that went missing after that end simply expired, whatever staff extended the license to.
  * A renewal never shortens a license. A purchase counts a miss only when the provider proved in that pass that it sees the
- * purchase's listing (a wrong token proves nothing); otherwise the provider answers [PurchaseState.Unknown], which changes
- * nothing and neither resets nor adds a miss. A lone tracked purchase counts misses like any other.
+ * purchase's listing (a wrong token proves nothing); otherwise the provider answers [PurchaseState.Unknown], which counts no
+ * miss (it neither resets nor adds one) and changes nothing but the expiry of a purchase already past its reported end. A lone tracked purchase counts misses like any other.
  * A batch the provider cannot read is halved until the unreadable purchase stands alone and is skipped.
  */
 class PurchasePoller(
@@ -174,7 +174,7 @@ class PurchasePoller(
         scope.noChange()
         if (links.lockPollState(scope, marketplace).cursorId != cursor) return@write null
         val refunds = ArrayList<Refund>()
-        var withheld = 0
+        val withheld = ArrayList<Long>()
         for (listed in batch) {
             val row = links.lockRow(scope, listed.id)?.takeIf { it.status == PurchaseLinkStatus.ACTIVE } ?: continue
             when (val state = states[row.payment] ?: PurchaseState.Absent) {
@@ -186,12 +186,13 @@ class PurchasePoller(
                     EndedKind.REFUNDED, EndedKind.DISPUTED -> refund(scope, row)?.let(refunds::add)
                 }
                 PurchaseState.Absent -> miss(scope, row, now)?.let(refunds::add)
-                // A purchase past its reported end expires whatever the answer, as before; otherwise nothing changes.
-                PurchaseState.Unknown -> if (endedBy(row, now)) miss(scope, row, now) else withheld++
+                // A purchase past its reported end expires whatever the answer, as before; otherwise only the miss is withheld.
+                PurchaseState.Unknown ->
+                    if (endedBy(row, now)) links.setStatus(scope, row.id, PurchaseLinkStatus.EXPIRED) else withheld.add(row.id)
             }
         }
-        if (withheld > 0) {
-            logger.error("{} could not prove the token sees the listing of {} purchases, no miss is counted; check the token and the account it belongs to", marketplace, withheld)
+        if (withheld.isNotEmpty()) {
+            logger.error("{} could not prove the token sees the listing of purchases {}, no miss is counted; check the token and the account it belongs to", marketplace, withheld)
         }
         links.setCursor(scope, marketplace, batch.last().id)
         refunds
