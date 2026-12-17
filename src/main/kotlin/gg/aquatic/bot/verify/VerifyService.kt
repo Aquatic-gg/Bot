@@ -13,6 +13,8 @@ import gg.aquatic.bot.marketplace.MarketplaceProviders
 import gg.aquatic.bot.marketplace.MarketplacePurchase
 import gg.aquatic.bot.marketplace.ProviderResult
 import gg.aquatic.bot.marketplace.PurchaseClaim
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitOAuthClient
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
 import gg.aquatic.bot.marketplace.link.LinkResult
 import gg.aquatic.bot.marketplace.link.PurchaseLinker
 import gg.aquatic.bot.privacy.MemberOperations
@@ -57,33 +59,53 @@ class VerifyService(
     /** Looks [claim] up at [marketplace] for [userId] and links what it proves. */
     suspend fun claim(userId: Long, marketplace: Marketplace, claim: PurchaseClaim): String {
         val operation = operations.enter(userId) ?: return VerifyText.TABLE_FULL
-        return operation.use { verify(userId, marketplace, claim) }
+        return operation.use {
+            val provider = providers[marketplace] ?: return VerifyText.NOT_AVAILABLE
+            verify(userId, marketplace) { provider.lookup(claim, it) }.message
+        }
     }
 
-    private suspend fun verify(userId: Long, marketplace: Marketplace, claim: PurchaseClaim): String {
-        val provider = providers[marketplace]
-        val linker = linker
-        if (provider == null || linker == null) return VerifyText.NOT_AVAILABLE
+    internal suspend fun connect(
+        userId: Long,
+        identify: suspend () -> BuiltByBitOAuthClient.Identity?,
+    ): ConnectionResult {
+        val market = Marketplace.BUILTBYBIT
+        val provider = providers[market] as? BuiltByBitProvider ?: return ConnectionResult.FAILED
+        val result = verify(userId, market) { listings ->
+            val identity = identify() ?: return@verify ProviderResult.InvalidClaim
+            provider.authenticated(identity, listings)
+        }
+        return result.status
+    }
+
+    private class Verification(val message: String, val status: ConnectionResult = ConnectionResult.FAILED)
+
+    private suspend fun verify(
+        userId: Long,
+        marketplace: Marketplace,
+        lookup: suspend (List<ListingRef>) -> ProviderResult<List<MarketplacePurchase>>,
+    ): Verification {
+        val linker = linker ?: return Verification(VerifyText.NOT_AVAILABLE)
         when (val admission = limiter.admit(userId)) {
             Admission.Admitted -> Unit
-            is Admission.LockedOut -> return VerifyText.lockedOut(admission.wait)
-            is Admission.Cooling -> return VerifyText.cooling(admission.wait)
-            Admission.Busy -> return VerifyText.BUSY
-            Admission.Full -> return VerifyText.TABLE_FULL
+            is Admission.LockedOut -> return Verification(VerifyText.lockedOut(admission.wait))
+            is Admission.Cooling -> return Verification(VerifyText.cooling(admission.wait))
+            Admission.Busy -> return Verification(VerifyText.BUSY)
+            Admission.Full -> return Verification(VerifyText.TABLE_FULL)
         }
         try {
             val listings = listingRefs(marketplace)
-            val result = withTimeoutOrNull(lookupBudget) { provider.lookup(claim, listings) }
+            val result = withTimeoutOrNull(lookupBudget) { lookup(listings) }
             return when (result) {
                 null -> {
                     logger.warn("The {} lookup took longer than {}", marketplace, lookupBudget)
-                    VerifyText.PROVIDER_DOWN
+                    Verification(VerifyText.PROVIDER_DOWN)
                 }
-                ProviderResult.InvalidClaim -> failed(userId, marketplace, VerifyText.NO_MATCH)
-                is ProviderResult.RateLimited -> VerifyText.PROVIDER_DOWN
+                ProviderResult.InvalidClaim -> Verification(failed(userId, marketplace, VerifyText.NO_MATCH))
+                is ProviderResult.RateLimited -> Verification(VerifyText.PROVIDER_DOWN)
                 is ProviderResult.Failed -> {
                     logger.warn("The {} lookup failed: {}", marketplace, result.reason)
-                    VerifyText.PROVIDER_DOWN
+                    Verification(VerifyText.PROVIDER_DOWN)
                 }
                 is ProviderResult.Ok -> link(userId, marketplace, linker, result.value)
             }
@@ -92,7 +114,12 @@ class VerifyService(
         }
     }
 
-    private suspend fun link(userId: Long, marketplace: Marketplace, linker: PurchaseLinker, purchases: List<MarketplacePurchase>): String {
+    private suspend fun link(
+        userId: Long,
+        marketplace: Marketplace,
+        linker: PurchaseLinker,
+        purchases: List<MarketplacePurchase>,
+    ): Verification {
         val outcomes = purchases.map { purchase ->
             linker.link(userId, purchase) { subject -> flagConflict(purchase, userId, subject) }
         }
@@ -107,14 +134,14 @@ class VerifyService(
             val owned = licenses.map { it.productId }.toSet()
             val names = products().filter { it.id in owned }.map { it.name }
             val fresh = outcomes.any { it is LinkResult.Linked }
-            return if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED
+            return Verification(if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED, ConnectionResult.VERIFIED)
         }
-        val text = when {
-            LinkResult.AlreadyClaimed in outcomes -> VerifyText.CLAIMED
-            outcomes.any { it is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED
-            else -> VerifyText.NO_MATCH
+        val (text, status) = when {
+            LinkResult.AlreadyClaimed in outcomes -> VerifyText.CLAIMED to ConnectionResult.FAILED
+            outcomes.any { it is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED to ConnectionResult.FAILED
+            else -> VerifyText.NO_MATCH to ConnectionResult.NO_LICENSE
         }
-        return failed(userId, marketplace, text)
+        return Verification(failed(userId, marketplace, text), status)
     }
 
     /** Best effort: a failing holder lookup must not turn the purchases linked in the same claim into a failure. */

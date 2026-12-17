@@ -1,13 +1,18 @@
 package gg.aquatic.bot.verify
 
+import dev.minn.jda.ktx.coroutines.await
+import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.app.Service
 import gg.aquatic.bot.audit.AuditedTransactions
+import gg.aquatic.bot.config.BuiltByBitOAuth
 import gg.aquatic.bot.config.VerifyConfig
+import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.discord.DirectMessages
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.marketplace.MarketplaceProviders
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitOAuthClient
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Product
@@ -40,6 +45,8 @@ class VerifyModule(
     products: suspend () -> List<Product>,
     operations: MemberOperations,
     clock: Clock = Clock.systemUTC(),
+    oauth: BuiltByBitOAuth? = null,
+    trustProxy: Boolean = false,
 ) : Service {
     override val name: String = "verify"
 
@@ -65,7 +72,22 @@ class VerifyModule(
     )
 
     val maintenance = ReviewMaintenanceJob(config, audited, reviewStore, channel, directMessages, clock)
-    val command = VerifyCommand(providers, service, products, operations, ::isReady)
+    private val client = oauth?.let { BuiltByBitOAuthClient(it) }
+    val routes: HttpRoutes? = client?.let { api ->
+        val guard = ApiRateGuard(clock, trustProxy, ApiRateGuard.WRITE_PER_CLIENT, ApiRateGuard.WRITE_TOTAL)
+        ConnectRoutes(operations, clock, guard) { guildId, member, code ->
+            service.connect(member) {
+                val server = guild()?.takeIf { it.idLong == guildId } ?: return@connect null
+                if (!isReady()) return@connect null
+                val identity = api.identify(code, member) ?: return@connect null
+                server.retrieveMemberById(member).useCache(false).await()
+                identity
+            }
+        }
+    }
+    val command = VerifyCommand(providers, service, products, operations, ::isReady, connect = client?.let { api ->
+        { server, member -> operations.connections.issue(server, member, clock.instant())?.let(api::authorize) }
+    })
     val buttons = VerifyButtons()
     val modals = VerifyModals(providers, service, reviews, operations, ::isReady)
 
@@ -75,5 +97,7 @@ class VerifyModule(
         channel.problems()
     }
 
-    override suspend fun stop() = Unit
+    override suspend fun stop() {
+        client?.close()
+    }
 }

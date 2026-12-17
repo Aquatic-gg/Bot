@@ -1,6 +1,8 @@
 package gg.aquatic.bot.verify
 
 import gg.aquatic.bot.marketplace.MarketplaceProviders
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
 import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.testkit.OperationBarrier
@@ -35,6 +37,17 @@ class VerifyCommandTest {
         every { user } returns mockk<User> { every { idLong } returns 7L }
         every { subcommandName } returns subcommand
         every { getOption(any<String>()) } returns mockk<OptionMapping> { every { asString } returns Marketplace.BUILTBYBIT.name }
+    }
+
+    @Test
+    fun `without oauth purchase still opens the transaction modal`() = runTest {
+        val provider = BuiltByBitProvider(BuiltByBitClient(mockk(), "test"))
+        val registry = MarketplaceProviders(listOf(provider))
+        val disabled = VerifyCommand(registry, mockk(), { emptyList() }, operations, { true })
+        val event = event("purchase")
+        every { event.replyModal(any()).submit() } returns CompletableFuture.completedFuture(null)
+        disabled.execute(event)
+        verify { event.replyModal(match { it.components.size == 2 }) }
     }
 
     @Test

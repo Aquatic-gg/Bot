@@ -7,6 +7,7 @@ package gg.aquatic.bot.config
 data class MarketplaceConfig(
     val pollMinutes: Int = DEFAULT_POLL_MINUTES,
     val authScheme: String = DEFAULT_AUTH_SCHEME,
+    val oauth: BuiltByBitOAuth? = null,
 ) {
     companion object {
         const val DEFAULT_POLL_MINUTES = 15

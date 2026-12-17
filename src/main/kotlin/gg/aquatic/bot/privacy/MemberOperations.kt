@@ -7,6 +7,7 @@ package gg.aquatic.bot.privacy
 class MemberOperations {
     private val active = mutableMapOf<Long, Int>()
     private val erasing = mutableSetOf<Long>()
+    internal val connections = PendingConnections()
 
     @Synchronized
     internal fun enter(vararg users: Long): AutoCloseable? {
@@ -26,6 +27,7 @@ class MemberOperations {
     @Synchronized
     internal fun beginErasure(user: Long): AutoCloseable? {
         if (user in active || !erasing.add(user)) return null
+        connections.forget(user)
         return AutoCloseable { synchronized(this) { erasing.remove(user) } }
     }
 }

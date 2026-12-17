@@ -21,6 +21,7 @@ import gg.aquatic.bot.marketplace.PurchaseState
 import gg.aquatic.bot.marketplace.TrackedPurchase
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitLicense
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitOAuthClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
 import gg.aquatic.bot.marketplace.link.PurchaseLinker
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
@@ -33,6 +34,7 @@ import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.punishment.PunishmentCascade
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.VerificationGuard
+import gg.aquatic.bot.stats.source.FakeFetcher
 import gg.aquatic.bot.testkit.OperationBarrier
 import gg.aquatic.bot.verify.review.ClaimFlag
 import gg.aquatic.bot.verify.review.DecideResult
@@ -148,8 +150,10 @@ class VerifyFlowIT {
         fixture.clock, privacy.operations,
     )
     private var holderLookupFails = false
-    private val service = VerifyService(
-        providers,
+    private val service = verification(providers)
+
+    private fun verification(registry: MarketplaceProviders) = VerifyService(
+        registry,
         { listOf(ListingRef(product, RESOURCE.toString())) },
         linker,
         AttemptLimiter(fixture.clock),
@@ -209,6 +213,28 @@ class VerifyFlowIT {
         assertEquals(expected, service.claim(13L, Marketplace.BUILTBYBIT, claim))
         assertEquals(expected, manual(14L, "7"))
         assertTrue(channel.flags.isEmpty())
+    }
+
+    @Test
+    fun `verified identity links once and another member cannot take the license`() = runBlocking {
+        val url = "https://api.builtbybit.com/v2/resources/creator/licenses?resource_ids=42&buyer_ids=7&page=1&per_page=100"
+        val body = """{"result":"success","data":{"licenses":[{"content_type":"resource","content_id":42,"buyer_id":7,"permanent":true,"active":true}],"stats":{"page":1,"per_page":100,"total":1,"max_page":1}}}"""
+        val fetcher = FakeFetcher()
+        val provider = BuiltByBitProvider(BuiltByBitClient(fetcher, "test"))
+        val oauth = verification(MarketplaceProviders(listOf(provider)))
+        suspend fun connect(member: Long): ConnectionResult {
+            fetcher.answerJson(url, body)
+            return oauth.connect(member) { BuiltByBitOAuthClient.Identity(7) }
+        }
+        assertEquals(ConnectionResult.VERIFIED, connect(1))
+        fixture.clock.advance(Duration.ofSeconds(16))
+        assertEquals(ConnectionResult.VERIFIED, connect(1))
+        assertEquals(ConnectionResult.FAILED, connect(2))
+        fetcher.answerJson(url, body.replace("\"active\":true", "\"active\":false"))
+        assertEquals(ConnectionResult.NO_LICENSE, oauth.connect(3) { BuiltByBitOAuthClient.Identity(7) })
+        assertTrue(fixture.licenses.licensesOf(3).isEmpty())
+        assertEquals(1, fixture.licenses.licensesOf(1).size)
+        assertTrue(fixture.licenses.licensesOf(2).isEmpty())
     }
 
     @Test
