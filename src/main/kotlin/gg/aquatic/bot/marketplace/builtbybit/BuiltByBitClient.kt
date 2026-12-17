@@ -162,8 +162,9 @@ class BuiltByBitClient(
     ): ProviderResult<Page<T>> {
         val root = JsonFields.parse(body) as? JsonObject ?: return ProviderResult.Failed("malformed body")
         if (root["result"] == JsonPrimitive("error")) {
-            val limited = JsonFields.member(root, "error", "code") == JsonPrimitive("rate_limited")
-            return ProviderResult.Failed(if (limited) "api error rate_limited" else "api error")
+            val code = JsonFields.member(root, "error", "code")
+            val limited = RATE_LIMIT_CODES.any { code == JsonPrimitive(it) }
+            return if (limited) ProviderResult.RateLimited(clampRetry(null)) else ProviderResult.Failed("api error")
         }
         if (root["result"] != JsonPrimitive("success")) return ProviderResult.Failed("malformed body")
         val rows = JsonFields.array(JsonFields.member(root, "data", endpoint)) ?: return ProviderResult.Failed("malformed body")
@@ -199,6 +200,7 @@ class BuiltByBitClient(
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403
         private const val MILLISECOND_THRESHOLD_SECONDS = 3_600L
+        private val RATE_LIMIT_CODES = setOf("rate_limited", "RateLimitExceededError")
         private val HOSTS = setOf(HOST)
         private val TRANSACTION = Regex("^[A-Za-z0-9_-]{1,64}$")
         private val COUNT = Regex("0|[1-9][0-9]{0,9}")
@@ -218,7 +220,7 @@ class BuiltByBitClient(
             return read.coerceIn(MIN_WAIT, MAX_WAIT)
         }
 
-        /** How long to pause after a 429: what the fetcher measured, or a minute when it measured nothing, within 1 second and 15 minutes. */
+        /** How long to pause after a 429 or an error body with a rate limit code: what the fetcher measured, or a minute when it measured nothing, within 1 second and 15 minutes. */
         fun clampRetry(asked: KotlinDuration?): Duration =
             Duration.ofSeconds((asked ?: DEFAULT_WAIT).coerceIn(MIN_WAIT, MAX_WAIT).inWholeSeconds)
     }

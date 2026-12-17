@@ -1,5 +1,8 @@
 package gg.aquatic.bot.marketplace.builtbybit
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.marketplace.ListingRef
 import gg.aquatic.bot.marketplace.MarketplacePurchase
 import gg.aquatic.bot.marketplace.ProviderResult
@@ -10,14 +13,17 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.stats.fetch.FetchResult
 import gg.aquatic.bot.stats.source.FakeFetcher
-import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.runBlocking
+import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class BuiltByBitProviderTest {
     private val base = "https://api.builtbybit.com/v2/resources/creator"
@@ -200,6 +206,32 @@ class BuiltByBitProviderTest {
     }
 
     @Test
+    fun `a canary row missing while another buyer of the resource is listed leaves the purchase unknown`() {
+        val other = canaryAnswer.replace("\"buyer_id\":9", "\"buyer_id\":11")
+        val fetcher = FakeFetcher().answerJson(licensesUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
+            .answerJson(canaryUrl, other)
+
+        assertEquals(ProviderResult.Ok(mapOf(lone[0].payment to PurchaseState.Unknown)), refresh(provider(fetcher)))
+    }
+
+    @Test
+    fun `a buyer of the first answer missing from the second leaves the purchase unknown even when the canary is listed`() {
+        val tracked = listOf(
+            TrackedPurchase(1, PaymentRef(Marketplace.BUILTBYBIT, "42-7"), "7", 5L, 10L, null),
+            TrackedPurchase(2, PaymentRef(Marketplace.BUILTBYBIT, "43-8"), "8", 6L, 11L, null),
+        )
+        val firstUrl = "$base/licenses?resource_ids=42,43&buyer_ids=7,8$tail"
+        val secondUrl = "$base/licenses?resource_ids=42,43&buyer_ids=7,8,9$tail"
+        val fetcher = FakeFetcher().answerJson(firstUrl, oneLicense).answerJson(probeUrl(43), probeOf(43))
+            .answerJson(secondUrl, canaryAnswer.replace("\"content_id\":42", "\"content_id\":43"))
+
+        assertEquals(
+            ProviderResult.Ok(mapOf(tracked[0].payment to PurchaseState.Active(null), tracked[1].payment to PurchaseState.Unknown)),
+            refresh(provider(fetcher), tracked),
+        )
+    }
+
+    @Test
     fun `a second answer that lists the purchase itself gives its state`() {
         val fetcher = FakeFetcher().answerJson(licensesUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
             .answerJson(canaryUrl, oneLicense)
@@ -224,15 +256,15 @@ class BuiltByBitProviderTest {
         assertEquals(ProviderResult.Ok(mapOf(lone[0].payment to PurchaseState.Active(null))), refresh(provider(listed)))
         assertEquals(listOf(licensesUrl), listed.requests.map { it.url })
 
-        val clock = MutableClock()
+        val time = TestTimeSource()
         val fetcher = FakeFetcher().answerJson(licensesUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
             .answerJson(canaryUrl, canaryAnswer)
-        val provider = BuiltByBitProvider(BuiltByBitClient(fetcher, "test-token-not-real"), clock)
+        val provider = BuiltByBitProvider(BuiltByBitClient(fetcher, "test-token-not-real"), time)
         refresh(provider)
-        clock.advance(Duration.ofMinutes(3))
+        time += 3.minutes
         refresh(provider)
         assertEquals(listOf(licensesUrl, probeUrl(42), canaryUrl, licensesUrl, canaryUrl), fetcher.requests.map { it.url })
-        clock.advance(Duration.ofMinutes(1))
+        time += 1.minutes
         refresh(provider)
         assertEquals(
             listOf(licensesUrl, probeUrl(42), canaryUrl, licensesUrl, canaryUrl, licensesUrl, probeUrl(42), canaryUrl),
@@ -247,6 +279,60 @@ class BuiltByBitProviderTest {
 
         val limited = FakeFetcher().answerJson(licensesUrl, emptyList).answer(probeUrl(42), FetchResult.Status(429, 5.seconds))
         assertEquals(ProviderResult.RateLimited(Duration.ofSeconds(5)), refresh(provider(limited)))
+    }
+
+    private fun logged(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger("gg.aquatic.bot.marketplace.BuiltByBitProvider") as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.map { it.formattedMessage }
+    }
+
+    @Test
+    fun `a failed probe is logged with its resource and reason and never with the token`() {
+        val failing = FakeFetcher().answerJson(licensesUrl, emptyList).answer(probeUrl(42), FetchResult.Timeout)
+
+        val lines = logged { refresh(provider(failing)) }
+
+        assertEquals(listOf("probe of resource 42 failed, its purchases stay unknown: timeout"), lines)
+        assertTrue(lines.none { "test-token-not-real" in it })
+    }
+
+    @Test
+    fun `a failed second query is logged with the count and reason, and no guard warning follows`() {
+        val failing = FakeFetcher().answerJson(licensesUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
+            .answer(canaryUrl, FetchResult.Timeout)
+
+        val lines = logged { refresh(provider(failing)) }
+
+        assertEquals(listOf("second query failed, 1 purchases stay unknown: timeout"), lines)
+        assertTrue(lines.none { "test-token-not-real" in it })
+    }
+
+    @Test
+    fun `the guard warning names every affected resource and appears only for a non-empty second answer`() {
+        val tracked = listOf(
+            TrackedPurchase(1, PaymentRef(Marketplace.BUILTBYBIT, "42-7"), "7", 5L, 10L, null),
+            TrackedPurchase(2, PaymentRef(Marketplace.BUILTBYBIT, "43-8"), "8", 6L, 11L, null),
+        )
+        val firstUrl = "$base/licenses?resource_ids=42,43&buyer_ids=7,8$tail"
+        val secondUrl = "$base/licenses?resource_ids=42,43&buyer_ids=7,8,9$tail"
+        val partial = FakeFetcher().answerJson(firstUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
+            .answerJson(probeUrl(43), probeOf(43)).answerJson(secondUrl, canaryAnswer.replace("\"buyer_id\":9", "\"buyer_id\":8"))
+
+        val warned = logged { refresh(provider(partial), tracked) }
+
+        assertEquals(listOf("second answer lacked the canary or a buyer of the first answer, purchases of resources [42, 43] stay unknown"), warned)
+
+        val empty = FakeFetcher().answerJson(firstUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
+            .answerJson(probeUrl(43), probeOf(43)).answerJson(secondUrl, emptyList)
+
+        assertEquals(emptyList(), logged { refresh(provider(empty), tracked) })
     }
 
     @Test

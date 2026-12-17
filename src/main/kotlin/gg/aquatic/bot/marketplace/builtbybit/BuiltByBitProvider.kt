@@ -10,10 +10,11 @@ import gg.aquatic.bot.marketplace.PurchaseState
 import gg.aquatic.bot.marketplace.TrackedPurchase
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
-import java.time.Clock
-import java.time.Duration
-import java.time.Instant
+import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * BuiltByBit's side of verification. The buyer id is public on BuiltByBit, so a claim needs a second factor: the id of a
@@ -22,8 +23,13 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * [refresh] reports a purchase as [PurchaseState.Absent] only when this pass proved the token sees its resource: the answer
  * lists a license of it, or [BuiltByBitClient.probe] (one license of the resource, no buyer filter) returns one, remembered
- * for [PROOF_TTL], and the buyer of that license (the canary) is then asked together with the batch in a second query, which
- * must list a license of the resource. An empty list is what BuiltByBit answers for a resource the token cannot see, for one
+ * for [PROOF_TTL] on a monotonic clock (the wall clock is not used, a step of it cannot extend a proof), and the buyer of that
+ * license (the canary) is then asked together with the batch in a second query, which must list a license of the resource
+ * held by the canary and every buyer the first answer listed. Live (2026-12-17) `buyer_ids=a,b,c` lists all three buyers, so
+ * the comma list is honoured; the second condition guards against a filter that stops doing so. The guard has a limit: when
+ * the first answer lists no row at all (a single-resource batch whose purchases are all absent, or every row absent) there
+ * is no buyer to check and `answer.all {...}` is vacuously true, so a filter honouring only the canary is not caught; that
+ * case rests on the live check above. An empty list is what BuiltByBit answers for a resource the token cannot see, for one
  * nobody bought (live, 2026-12-17) and for a query whose filter it misread, so such a purchase is [PurchaseState.Unknown] and
  * never counts a miss. A resource whose license list is empty (no sale, or every license deleted) therefore cannot be proven.
  *
@@ -34,8 +40,10 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class BuiltByBitProvider(
     private val client: BuiltByBitClient,
-    private val clock: Clock = Clock.systemUTC(),
+    private val time: TimeSource = TimeSource.Monotonic,
 ) : MarketplaceProvider {
+    private val logger = LoggerFactory.getLogger("gg.aquatic.bot.marketplace.BuiltByBitProvider")
+
     // Bounded by the resources of the listings; read and written only by the poll job.
     private val proofs = ConcurrentHashMap<Long, Proof>()
 
@@ -99,8 +107,7 @@ class BuiltByBitProvider(
         }
         val byPayment = answer.groupBy { it.payment }
         val listed = answer.mapTo(HashSet()) { it.contentId }
-        val now = clock.instant()
-        proofs.values.removeIf { !it.at.plus(PROOF_TTL).isAfter(now) }
+        proofs.values.removeIf { !it.fresh() }
         val states = HashMap<PaymentRef, PurchaseState>()
         val canaries = HashMap<Long, Long?>()
         val unproven = ArrayList<Pair<TrackedPurchase, Pair<Long, Long>>>()
@@ -111,7 +118,7 @@ class BuiltByBitProvider(
                 continue
             }
             if (!canaries.containsKey(key.first)) {
-                canaries[key.first] = when (val proof = canaryOf(key.first, now)) {
+                canaries[key.first] = when (val proof = canaryOf(key.first)) {
                     is ProviderResult.Ok -> proof.value
                     is ProviderResult.RateLimited -> return ProviderResult.RateLimited(proof.wait)
                     // A probe that cannot be read proves nothing; it delays a refund and never wedges the batch.
@@ -128,31 +135,58 @@ class BuiltByBitProvider(
             val again = when (val result = client.licenses(keys.map { it.first }, asked)) {
                 is ProviderResult.Ok -> result.value
                 is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
-                is ProviderResult.Failed -> emptyList()
-                ProviderResult.InvalidClaim -> emptyList()
+                is ProviderResult.Failed -> {
+                    logger.warn("second query failed, {} purchases stay unknown: {}", unproven.size, result.reason)
+                    emptyList()
+                }
+                ProviderResult.InvalidClaim -> {
+                    logger.warn("second query was refused as an invalid claim, {} purchases stay unknown", unproven.size)
+                    emptyList()
+                }
             }
             val againBy = again.groupBy { it.payment }
-            val againListed = again.mapTo(HashSet()) { it.contentId }
+            val againHeld = again.mapTo(HashSet()) { it.contentId to it.buyerId }
+            // Buyers the first answer proved present must reappear, or the filter dropped part of the asked list. With no
+            // row in the first answer there is nothing to check and this holds vacuously.
+            val witnessed = answer.all { (it.contentId to it.buyerId) in againHeld }
+            val doubted = sortedSetOf<Long>()
             for ((purchase, key) in unproven) {
                 val state = stateOf(againBy[purchase.payment].orEmpty())
+                val canaryListed = canaries[key.first]?.let { key.first to it in againHeld } == true
                 states[purchase.payment] = when {
                     state != PurchaseState.Absent -> state
-                    key.first in againListed -> PurchaseState.Absent
-                    else -> PurchaseState.Unknown
+                    canaryListed && witnessed -> PurchaseState.Absent
+                    else -> {
+                        doubted += key.first
+                        PurchaseState.Unknown
+                    }
                 }
+            }
+            if (again.isNotEmpty() && doubted.isNotEmpty()) {
+                logger.warn(
+                    "second answer lacked the canary or a buyer of the first answer, purchases of resources {} stay unknown",
+                    doubted,
+                )
             }
         }
         return ProviderResult.Ok(states)
     }
 
-    private suspend fun canaryOf(resource: Long, now: Instant): ProviderResult<Long?> {
-        proofs[resource]?.let { if (it.at.plus(PROOF_TTL).isAfter(now)) return ProviderResult.Ok(it.canary) }
+    private suspend fun canaryOf(resource: Long): ProviderResult<Long?> {
+        proofs[resource]?.let { if (it.fresh()) return ProviderResult.Ok(it.canary) }
         val result = client.probe(resource)
-        if (result is ProviderResult.Ok) proofs[resource] = Proof(result.value, now)
+        when (result) {
+            is ProviderResult.Ok -> proofs[resource] = Proof(result.value, time.markNow())
+            is ProviderResult.Failed -> logger.warn("probe of resource {} failed, its purchases stay unknown: {}", resource, result.reason)
+            ProviderResult.InvalidClaim -> logger.warn("probe of resource {} was refused as an invalid claim, its purchases stay unknown", resource)
+            is ProviderResult.RateLimited -> Unit
+        }
         return result
     }
 
-    private class Proof(val canary: Long?, val at: Instant)
+    private class Proof(val canary: Long?, val at: TimeMark) {
+        fun fresh() = at.elapsedNow() < PROOF_TTL
+    }
 
     // A buyer holding several records of one resource counts as active while any of them is; the longest one wins.
     private fun stateOf(licenses: List<BuiltByBitLicense>): PurchaseState {
@@ -173,7 +207,7 @@ class BuiltByBitProvider(
 
     private companion object {
         /** Below the shortest poll interval (5 minutes), so a proof is reused within one run only, and far below the 30 minutes between two misses. */
-        private val PROOF_TTL: Duration = Duration.ofMinutes(4)
+        private val PROOF_TTL = 4.minutes
 
         private const val MAX_BATCH = 50
         private const val BUYER_MAX = 10

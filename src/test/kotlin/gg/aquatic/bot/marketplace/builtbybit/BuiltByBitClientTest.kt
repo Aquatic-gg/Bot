@@ -100,6 +100,16 @@ class BuiltByBitClientTest {
     }
 
     @Test
+    fun `an error body with a rate limit code pauses like a 429 and any other code fails`() {
+        val body = """{"result":"error","error":{"code":"RateLimitExceededError","message":"<secret body>"}}"""
+        assertEquals(ProviderResult.RateLimited(java.time.Duration.ofSeconds(60)), licenses(FakeFetcher().answerJson(url(1), body)))
+        assertEquals(
+            ProviderResult.Failed("api error"),
+            licenses(FakeFetcher().answerJson(url(1), """{"result":"error","error":{"code":"OtherError"}}""")),
+        )
+    }
+
+    @Test
     fun `an upstream transaction identifier in the error code stays out of the failure reason`() {
         val body = """{"result":"error","error":{"code":"TX-789654"}}"""
         assertEquals(ProviderResult.Failed("api error"), licenses(FakeFetcher().answerJson(url(1), body)))
@@ -121,8 +131,13 @@ class BuiltByBitClientTest {
     }
 
     @Test
+    fun `the rate_limited error code pauses and is never an empty list`() {
+        assertEquals(ProviderResult.RateLimited(java.time.Duration.ofSeconds(60)), licenses(FakeFetcher().answerJson(url(1), """{"result":"error","error":{"code":"rate_limited","message":"<secret body>"}}""")))
+    }
+
+    @Test
     fun `an api error, a server error and a broken body fail and are never an empty list`() {
-        assertEquals(ProviderResult.Failed("api error rate_limited"), licenses(FakeFetcher().answerJson(url(1), """{"result":"error","error":{"code":"rate_limited","message":"<secret body>"}}""")))
+        assertEquals(ProviderResult.Failed("api error"), licenses(FakeFetcher().answerJson(url(1), """{"result":"error","error":{"code":"unknown_code"}}""")))
         assertEquals(ProviderResult.Failed("http 500"), licenses(FakeFetcher().answer(url(1), FetchResult.Status(500, null))))
         assertEquals(ProviderResult.Failed("malformed body"), licenses(FakeFetcher().answerJson(url(1), "{broken")))
         assertEquals(ProviderResult.Failed("malformed body"), licenses(FakeFetcher().answerJson(url(1), """{"result":"success","data":{}}""")))
