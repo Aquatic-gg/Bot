@@ -371,7 +371,7 @@ class BotApplication(private val config: BotConfig) {
         register(analysis.command)
         register(paste.command)
         buttons.register(paste.buttons)
-        SelfService.register(this, database, accessPolicies, healthCheck, clock, config.guildId)
+        SelfService.register(this, database, accessPolicies, healthCheck, clock, config.guildId, punishments)
         buttons.register(PingButton(pingRoles))
         selects.register(PingSelect(pingRoles))
         tickets?.let { module ->

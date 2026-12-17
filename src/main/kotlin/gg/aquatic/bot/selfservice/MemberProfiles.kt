@@ -6,6 +6,8 @@ import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.ProductTable
+import gg.aquatic.bot.reconcile.AccessBlock
+import gg.aquatic.bot.reconcile.AccessBlocks
 import gg.aquatic.bot.subuser.SubuserGrantStore
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.subuser.SubuserStatus
@@ -22,6 +24,7 @@ internal class MemberProfiles(
     private val database: Database,
     private val policies: AccessPolicyStore,
     private val clock: Clock,
+    private val blocks: AccessBlocks,
 ) {
     private val licenses = LicenseStore(database)
     private val grants = SubuserGrantStore(clock)
@@ -35,6 +38,7 @@ internal class MemberProfiles(
         val shared = grants.sharedOn(this, own.map { it.id }, cutoff, SHARES + 1)
         val received = grants.receivedBy(this, memberId, cutoff, SHARES + 1)
         val sources = licenses.read(this, received.take(SHARES).map { it.licenseId }).associateBy { it.id }
+        val blocked = blocks.of(sources.values.mapTo(mutableSetOf(memberId)) { it.holderDiscordId }).toSet()
         val tickets = TicketStore.recentOf(this, memberId, TICKETS + 1)
         val products = (own + sources.values).map { it.productId }.toSet()
         val grace = products.associateWith { policies.of(this, it).grace }
@@ -43,7 +47,12 @@ internal class MemberProfiles(
             .associate { it[ProductTable.id] to it[ProductTable.slug] }
 
         fun product(id: Long) = names[id] ?: "Unknown product"
-        fun access(license: License) = accessLabel(license, now, grace.getValue(license.productId))
+        fun isBlocked(user: Long, product: Long) = AccessBlock(user, null) in blocked || AccessBlock(user, product) in blocked
+        fun access(license: License): String {
+            val id = license.productId
+            val restricted = isBlocked(memberId, id) || isBlocked(license.holderDiscordId, id)
+            return accessLabel(license, now, grace.getValue(id), restricted)
+        }
         buildString {
             append("## Your profile")
             append("\n### Your licenses")
@@ -53,7 +62,13 @@ internal class MemberProfiles(
             }
             if (ids.size > PRODUCTS) append("\nShowing the newest $PRODUCTS licenses.")
             append("\n### Sharing")
-            if (shared.isEmpty() && received.isEmpty()) append("\nNo current shares or invitations.")
+            if (shared.isEmpty() && received.isEmpty()) {
+                if (ids.size > PRODUCTS) {
+                    append("\nNo incoming shares or invitations, and none sent for the licenses above.")
+                } else {
+                    append("\nNo current shares or invitations.")
+                }
+            }
             for (grant in shared.take(SHARES)) {
                 val license = own.first { it.id == grant.licenseId }
                 val state = if (grant.status == SubuserStatus.PENDING) "Invitation sent" else "Shared by you"
@@ -81,8 +96,8 @@ internal class MemberProfiles(
         const val SHARES = 5
         const val TICKETS = 5
 
-        fun accessLabel(license: License, now: Instant, grace: Duration): String {
-            val active = license.grants(now, grace)
+        fun accessLabel(license: License, now: Instant, grace: Duration, restricted: Boolean): String {
+            val active = !restricted && license.grants(now, grace)
             val state = if (active) "Active" else "Inactive"
             val expiry = license.expiresAt ?: return state
             if (active && !expiry.isAfter(now)) return "Grace period until <t:${expiry.plus(grace).epochSecond}:d>"

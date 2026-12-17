@@ -7,6 +7,7 @@ import gg.aquatic.bot.health.HealthCheck
 import gg.aquatic.bot.health.HealthReport
 import gg.aquatic.bot.license.AccessPolicyStore
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.reconcile.AccessBlocks
 import net.dv8tion.jda.api.Permission
 import net.dv8tion.jda.api.components.container.Container
 import net.dv8tion.jda.api.components.textdisplay.TextDisplay
@@ -25,8 +26,9 @@ internal object SelfService {
         health: HealthCheck,
         clock: Clock,
         guildId: Long,
+        blocks: AccessBlocks,
     ) {
-        val profiles = MemberProfiles(database, policies, clock)
+        val profiles = MemberProfiles(database, policies, clock, blocks)
         registry.register(PrivateCommand(guildId, "profile", "View your products, sharing and recent tickets") {
             profiles.read(it.idLong)
         })
