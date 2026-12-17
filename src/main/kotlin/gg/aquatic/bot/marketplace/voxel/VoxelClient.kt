@@ -1,6 +1,7 @@
 package gg.aquatic.bot.marketplace.voxel
 
 import gg.aquatic.bot.marketplace.ProviderResult
+import gg.aquatic.bot.stats.fetch.RetryAfter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -86,8 +87,10 @@ internal class VoxelClient(
             }))
         }.execute { response ->
             if (response.status == HttpStatusCode.TooManyRequests) {
-                val wait = response.headers["Retry-After"]?.toLongOrNull()?.takeIf { it > 0 }?.coerceAtMost(86400) ?: 60L
                 val now = clock.instant()
+                val header = response.headers["Retry-After"]
+                val seconds = header?.toLongOrNull() ?: RetryAfter.parse(header, now)?.inWholeSeconds
+                val wait = seconds?.takeIf { it > 0 }?.coerceAtMost(86400) ?: 60L
                 val until = pausedUntil.updateAndGet { previous -> maxOf(previous, now.plusSeconds(wait)) }
                 return@execute ProviderResult.RateLimited(Duration.between(now, until))
             }

@@ -159,6 +159,28 @@ class VoxelProviderTest {
     }
 
     @Test
+    fun `HTTP date pauses verification and polling for the full ten minutes`() = runTest {
+        val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+        var retry = "Thu, 01 Jan 2026 00:10:00 GMT"
+        val engine = MockEngine { respond("", HttpStatusCode.TooManyRequests, headersOf("Retry-After", retry)) }
+        VoxelClient("sample", HttpClient(engine), clock).use { client ->
+            val provider = VoxelProvider(client)
+            val tracked = listOf(TrackedPurchase(1, PaymentRef(market, "38-7"), "7", 3, 4, null))
+            assertEquals(ProviderResult.RateLimited(Duration.ofMinutes(10)), provider.refresh(tracked))
+            clock.advance(Duration.ofMinutes(9))
+            assertNull(provider.authorize(nonce))
+            val remaining = ProviderResult.RateLimited(Duration.ofMinutes(1))
+            assertEquals(remaining, provider.verified(nonce, "proof", listOf(listing)))
+            assertEquals(remaining, provider.refresh(tracked))
+            assertEquals(1, engine.requestHistory.size)
+            clock.advance(Duration.ofMinutes(1))
+            retry = "Sat, 03 Jan 2026 00:00:00 GMT"
+            assertEquals(ProviderResult.RateLimited(Duration.ofDays(1)), provider.verified(nonce, "proof", listOf(listing)))
+            assertEquals(2, engine.requestHistory.size)
+        }
+    }
+
+    @Test
     fun `throttling blocks other members and polling until the longest bounded deadline`() = runTest {
         val clock = MutableClock()
         var wait = "90"
