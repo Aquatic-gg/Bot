@@ -15,6 +15,7 @@ object VerifyText {
     const val ALREADY_LINKED = "That purchase is already linked to your account."
     const val CLAIMED = "That purchase cannot be claimed again. Please contact staff if you need help."
     const val BLACKLISTED = "This purchase cannot be verified. Please contact staff."
+    const val VOXEL_PRODUCT = "Choose one listed Voxel.shop product in /verify purchase. If yours is missing, use /verify manual."
     const val VOXEL_RETRY = "Could not verify this request. Retry /verify purchase or use /verify manual for staff help."
     const val PROVIDER_DOWN = "The marketplace could not be reached. Please try again in a few minutes."
     const val UNKNOWN_PRODUCT = "That product is not available for verification. Pick one from the list."

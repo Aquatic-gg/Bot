@@ -24,16 +24,12 @@ internal class VoxelProvider(private val client: VoxelClient) : MarketplaceProvi
     override suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>) = ProviderResult.InvalidClaim
 
     suspend fun verified(nonce: String, code: String, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>> {
-        if (listings.distinctBy { it.externalId }.size != listings.size) return incomplete()
+        val listing = listings.singleOrNull() ?: return incomplete()
         if (!code.matches(Regex("[!-~]{1,512}"))) return ProviderResult.InvalidClaim
         val buyer = client.identify(nonce, code).valueOr { return it }
-        val purchases = mutableListOf<MarketplacePurchase>()
-        for (listing in listings) {
-            val payment = manualPayment(buyer, listing) ?: return incomplete()
-            client.purchased(buyer, listing.externalId).valueOr { return it }
-            purchases += MarketplacePurchase(payment, buyer, listing.productId, null, PurchaseState.Active(null))
-        }
-        return ProviderResult.Ok(purchases)
+        val payment = manualPayment(buyer, listing) ?: return incomplete()
+        client.purchased(buyer, listing.externalId).valueOr { return it }
+        return ProviderResult.Ok(listOf(MarketplacePurchase(payment, buyer, listing.productId, null, PurchaseState.Active(null))))
     }
 
     override suspend fun refresh(tracked: List<TrackedPurchase>): ProviderResult<Map<PaymentRef, PurchaseState>> {

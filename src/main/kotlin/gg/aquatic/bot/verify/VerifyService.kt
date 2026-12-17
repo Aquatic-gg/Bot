@@ -17,6 +17,7 @@ import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitOAuthClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
 import gg.aquatic.bot.marketplace.link.LinkResult
 import gg.aquatic.bot.marketplace.link.PurchaseLinker
+import gg.aquatic.bot.marketplace.voxel.VoxelListing
 import gg.aquatic.bot.marketplace.voxel.VoxelProvider
 import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
@@ -68,11 +69,11 @@ class VerifyService(
 
     private val voxelStarts = AttemptLimiter(clock)
 
-    internal suspend fun startVoxel(guild: Long, user: Long): Pair<String, String>? {
+    internal suspend fun startVoxel(guild: Long, user: Long, listing: ListingRef): Pair<String, String>? {
         val provider = providers[Marketplace.POLYMART] as? VoxelProvider ?: return null
         if (limiter.lockedOut(user) != null || voxelStarts.admit(user) != Admission.Admitted) return null
         try {
-            val nonce = operations.voxel.issue(guild, user, clock.instant()) ?: return null
+            val nonce = operations.voxel.issue(guild, user, clock.instant(), listing) ?: return null
             val url = provider.authorize(nonce) ?: return null
             return nonce to url
         } finally {
@@ -82,8 +83,11 @@ class VerifyService(
 
     internal suspend fun finishVoxel(guild: Long, user: Long, nonce: String, code: String): String {
         val provider = providers[Marketplace.POLYMART] as? VoxelProvider ?: return VerifyText.NOT_AVAILABLE
-        if (!operations.voxel.consume(nonce, guild, user, clock.instant())) return VerifyText.VOXEL_RETRY
-        return verify(user, Marketplace.POLYMART) { provider.verified(nonce, code, it) }.message
+        val selected = operations.voxel.consume(nonce, guild, user, clock.instant()) ?: return VerifyText.VOXEL_RETRY
+        if (VoxelListing.active(products()).none { it.ref == selected }) return VerifyText.VOXEL_PRODUCT
+        return verify(user, Marketplace.POLYMART) { listings ->
+            provider.verified(nonce, code, listings.filter { it == selected })
+        }.message
     }
 
     internal suspend fun connect(

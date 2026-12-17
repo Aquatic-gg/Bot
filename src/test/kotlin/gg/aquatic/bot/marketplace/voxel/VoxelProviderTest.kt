@@ -32,7 +32,7 @@ class VoxelProviderTest {
     private val market = Marketplace.POLYMART
     private val listing = ListingRef(3, "38")
     private val nonce = "a".repeat(32)
-    private val url = "https://voxel.shop/account/verify-token?service=gg.aquatic.Discord&nonce=$nonce&redirect="
+    private val url = "https://voxel.shop/account/verify-token?service=gg.aquatic.Discord&nonce=$nonce&redirect=&tok=Ab.9_~-x"
 
     @Test
     fun `only supported listing paths map to the same payment resource`() {
@@ -63,19 +63,19 @@ class VoxelProviderTest {
         val operations = MemberOperations()
         val pending = operations.voxel
         val now = Instant.EPOCH
-        fun issue() = assertNotNull(pending.issue(1, 2, now))
+        fun issue() = assertNotNull(pending.issue(1, 2, now, listing))
         val first = issue()
         assertEquals(VerifyCustomId.Action.Voxel(first), VerifyCustomId.parse(VerifyCustomId.voxel(first)))
-        assertFalse(pending.consume(first, 1, 3, now))
-        assertFalse(pending.consume(first, 3, 2, now))
-        assertTrue(pending.consume(first, 1, 2, now))
-        assertFalse(pending.consume(first, 1, 2, now))
-        assertFalse(pending.consume(issue(), 1, 2, now.plusSeconds(300)))
+        assertNull(pending.consume(first, 1, 3, now))
+        assertNull(pending.consume(first, 3, 2, now))
+        assertEquals(listing, pending.consume(first, 1, 2, now))
+        assertNull(pending.consume(first, 1, 2, now))
+        assertNull(pending.consume(issue(), 1, 2, now.plusSeconds(300)))
         val old = issue()
         val current = issue()
-        assertFalse(pending.consume(old, 1, 2, now))
+        assertNull(pending.consume(old, 1, 2, now))
         assertNotNull(operations.beginErasure(2)).use { assertNull(operations.enter(2)) }
-        assertFalse(pending.consume(current, 1, 2, now))
+        assertNull(pending.consume(current, 1, 2, now))
     }
 
     @Test
@@ -118,10 +118,16 @@ class VoxelProviderTest {
             assertEquals(ProviderResult.InvalidClaim, provider.lookup(PurchaseClaim("7"), listings))
             assertTrue(engine.requestHistory.isEmpty())
             assertEquals(url, provider.authorize(nonce))
-            link = url + "https://example.org"
-            assertNull(provider.authorize(nonce))
-            link = url.replace(nonce, "other")
-            assertNull(provider.authorize(nonce))
+            for (unexpected in listOf(
+                url.substringBefore("&tok="), url.substringBefore("tok=") + "tok=", url + "&tok=x", url + "&extra=x",
+                url + "#fragment", url + "%2f", url + "a".repeat(1024), url.replace(nonce, "other"),
+                url.replace("https:", "http:"), url.replace("voxel.shop", "a@voxel.shop"),
+                url.replace("voxel.shop", "voxel.shop.example"), url.replace("verify-token", "other"),
+                url.replace("Discord", "Unknown"), url.replace("redirect=", "redirect=https://example.org"),
+            )) {
+                link = unexpected
+                assertNull(provider.authorize(nonce))
+            }
             val payment = PaymentRef(market, "38-7")
             assertEquals(payment, provider.manualPayment("7", listing))
             assertNull(provider.manualPayment("07", listing))
@@ -150,7 +156,7 @@ class VoxelProviderTest {
     }
 
     @Test
-    fun `one ambiguous resource discards all confirmed products`() = runTest {
+    fun `ambiguous status or multiple resources never grant a license`() = runTest {
         var status = ""
         val engine = MockEngine { request ->
             val resource = (request.body as FormDataContent).formData["resource_id"]
@@ -163,9 +169,12 @@ class VoxelProviderTest {
         }
         VoxelClient("sample", HttpClient(engine)).use { client ->
             val provider = VoxelProvider(client)
+            assertIs<ProviderResult.Failed>(provider.verified(nonce, "proof", listOf(listing, ListingRef(4, "39"))))
+            assertIs<ProviderResult.Failed>(provider.verified(nonce, "proof", emptyList()))
+            assertTrue(engine.requestHistory.isEmpty())
             for (raw in listOf("", "null", "3", "{}", "\"Unknown\"")) {
                 status = if (raw.isEmpty()) "" else ""","purchaseStatus":$raw"""
-                val result = provider.verified(nonce, "proof", listOf(listing, ListingRef(4, "39")))
+                val result = provider.verified(nonce, "proof", listOf(ListingRef(4, "39")))
                 assertIs<ProviderResult.Failed>(result)
             }
         }

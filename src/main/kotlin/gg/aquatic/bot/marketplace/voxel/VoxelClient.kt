@@ -30,10 +30,12 @@ internal class VoxelClient(
     },
 ) : AutoCloseable {
     suspend fun authorize(nonce: String): String? {
+        if (!NONCE.matches(nonce)) return null
         val response = post("generateUserVerifyURL", "service" to SERVICE, "nonce" to nonce)
         val result = (response as? ProviderResult.Ok)?.value?.get("result") as? JsonObject ?: return null
-        val expected = "https://voxel.shop/account/verify-token?service=$SERVICE&nonce=$nonce&redirect="
-        return expected.takeIf { result["url"] == JsonPrimitive(expected) }
+        val url = (result["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        val prefix = "https://voxel.shop/account/verify-token?service=$SERVICE&nonce=$nonce&redirect=&tok="
+        return url.takeIf { it.startsWith(prefix) && TOKEN.matches(it.substring(prefix.length)) }
     }
 
     suspend fun identify(nonce: String, token: String): ProviderResult<String> =
@@ -94,6 +96,8 @@ internal class VoxelClient(
 
     companion object {
         private const val SERVICE = "gg.aquatic.Discord"
+        private val NONCE = Regex("[a-f0-9]{32}")
+        private val TOKEN = Regex("[A-Za-z0-9._~-]{1,1024}")
         val ID = Regex("[1-9][0-9]{0,9}")
     }
 }
