@@ -24,9 +24,8 @@ internal class ConnectRoutes(
         get(BuiltByBitOAuth.CALLBACK) {
             call.response.header("Cache-Control", "no-store")
             call.response.header("Referrer-Policy", "no-referrer")
-            if (!guard.admitClient(call)) return@get
             val result = try {
-                callback(call)
+                if (guard.allowClient(call)) callback(call) else ConnectionResult.RATE_LIMITED
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -34,7 +33,13 @@ internal class ConnectRoutes(
                 ConnectionResult.FAILED
             }
             when (result) {
-                null -> return@get
+                ConnectionResult.RATE_LIMITED -> {
+                    call.response.header("Retry-After", "60")
+                    call.respondText(
+                        "Too many requests. Wait one minute, then run /verify purchase in Discord for a new link.",
+                        status = HttpStatusCode.TooManyRequests,
+                    )
+                }
                 ConnectionResult.VERIFIED -> call.respondText("Verified. Return to Discord to use your access.")
                 ConnectionResult.NO_LICENSE -> call.respondText(
                     "Account verified, but no active license was found for this server. " +
@@ -49,7 +54,7 @@ internal class ConnectRoutes(
         }
     }
 
-    private suspend fun callback(call: ApplicationCall): ConnectionResult? {
+    private suspend fun callback(call: ApplicationCall): ConnectionResult {
         if (call.request.queryString().length > 4096) return ConnectionResult.FAILED
         val params = call.request.queryParameters
         val state = params.getAll("state")?.singleOrNull()?.takeIf(STATE::matches) ?: return ConnectionResult.FAILED
@@ -59,7 +64,7 @@ internal class ConnectRoutes(
             connection to (operations.enter(connection.member) ?: return ConnectionResult.FAILED)
         }
         return operation.use {
-            if (!guard.admitTotal(call)) return null
+            if (!guard.allowTotal()) return ConnectionResult.RATE_LIMITED
             val code = params.getAll("code")?.singleOrNull()?.takeIf(CODE::matches) ?: return ConnectionResult.FAILED
             if (params.names() != setOf("state", "code")) return ConnectionResult.FAILED
             complete(pending.guild, pending.member, code)

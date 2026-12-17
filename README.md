@@ -198,7 +198,11 @@ A marketplace purchase gives a license, and the license follows the purchase. Th
 
 **Payment reference.** A BuiltByBit payment is `<resource_id>-<buyer_id>`, for example `1234-56789`. Use it with `/punish blacklist` to block a payment before it is ever claimed.
 
-**Connect BuiltByBit.** Register an [OAuth application](https://builtbybit.com/help/developers/v2/oauth2/) with the exact HTTPS callback `https://bot.example.org/oauth/builtbybit/callback` on your domain. Configure its client ID, secret and identical redirect URI. Use the secret store. The callback accepts no configured query, fragment or credentials. Plain HTTP is allowed only on literal `127.0.0.1` for local tests. Forward only GET on this path to the bot HTTP port, preserving the query. Disable query and request body logging and tracing at every proxy. Keep other bot routes private. Use a single bot instance. Never share authorization links or callback URLs.
+**Connect BuiltByBit.** Register an [OAuth application](https://builtbybit.com/help/developers/v2/oauth2/) with the exact HTTPS callback `https://bot.example.org/oauth/builtbybit/callback` on your domain. Configure its client ID, secret and identical redirect URI. Use the secret store. The callback accepts no configured query, fragment or credentials.
+
+**Deployment.** Use a public HTTPS reverse proxy that allows only GET on the exact path `/oauth/builtbybit/callback` for this host. Forward the query unchanged to the single bot instance on its private HTTP port. Disable query and request body logging and tracing at every proxy. Deny every other path and method. Keep the bot port and all other Bot APIs off the public internet. Set `API_TRUST_PROXY=true` only with the trusted proxy controlling the last `X-Forwarded-For` entry. Never share authorization links or callback URLs.
+
+For same-device testing only, the browser and bot can use plain HTTP on literal `127.0.0.1`. A remote member's browser would connect to their own device.
 
 The private button requests only `members.self`. The user must link the same Discord account on BuiltByBit. Only the newest link works, once within five minutes. Denial, erasure or restart invalidates it. The bot checks guild membership, exchanges the code and checks the linked Discord ID before looking up active licenses for configured products. Codes, states and OAuth tokens are never saved to the database. A verified account without a qualifying license gets no access. Retry after activation or use `/verify manual`. Live third-party authorization has not been tested.
 

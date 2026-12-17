@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ConnectRoutesTest {
     private val now = Instant.EPOCH
@@ -61,6 +62,9 @@ class ConnectRoutesTest {
         assertFalse("private" in failure.bodyAsText())
         assertEquals(2, calls)
         repeat(2) { request("invalid") }
-        assertEquals(HttpStatusCode.TooManyRequests, request(issue()).status)
+        val limited = request(issue())
+        assertEquals(HttpStatusCode.TooManyRequests, limited.status)
+        assertEquals("60", limited.headers["Retry-After"])
+        assertTrue("/verify purchase" in limited.bodyAsText())
     }
 }

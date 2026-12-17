@@ -49,7 +49,7 @@ class VerifyService(
     private val reviews: ReviewService,
     private val products: suspend () -> List<Product>,
     private val audited: AuditedTransactions,
-    clock: Clock,
+    private val clock: Clock,
     private val operations: MemberOperations,
     private val lookupBudget: Duration = LOOKUP_BUDGET,
 ) {
@@ -67,13 +67,17 @@ class VerifyService(
 
     internal suspend fun connect(
         userId: Long,
-        identify: suspend () -> BuiltByBitOAuthClient.Identity?,
+        identify: suspend () -> ProviderResult<BuiltByBitOAuthClient.Identity>,
     ): ConnectionResult {
         val market = Marketplace.BUILTBYBIT
         val provider = providers[market] as? BuiltByBitProvider ?: return ConnectionResult.FAILED
         val result = verify(userId, market) { listings ->
-            val identity = identify() ?: return@verify ProviderResult.InvalidClaim
-            provider.authenticated(identity, listings)
+            when (val identity = identify()) {
+                is ProviderResult.Ok -> provider.authenticated(identity.value, listings)
+                is ProviderResult.Failed -> identity
+                is ProviderResult.RateLimited -> identity
+                ProviderResult.InvalidClaim -> ProviderResult.InvalidClaim
+            }
         }
         return result.status
     }
@@ -123,17 +127,18 @@ class VerifyService(
         val outcomes = purchases.map { purchase ->
             linker.link(userId, purchase) { subject -> flagConflict(purchase, userId, subject) }
         }
+        val now = clock.instant()
         val licenses = outcomes.mapNotNull { result ->
             when (result) {
                 is LinkResult.Linked -> result.license
                 is LinkResult.AlreadyLinked -> result.license
                 else -> null
-            }
+            }?.takeIf { it.grants(now) }
         }
         if (licenses.isNotEmpty()) {
             val owned = licenses.map { it.productId }.toSet()
             val names = products().filter { it.id in owned }.map { it.name }
-            val fresh = outcomes.any { it is LinkResult.Linked }
+            val fresh = outcomes.any { it is LinkResult.Linked && it.license.grants(now) }
             return Verification(if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED, ConnectionResult.VERIFIED)
         }
         val (text, status) = when {
