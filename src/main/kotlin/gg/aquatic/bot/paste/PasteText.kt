@@ -8,7 +8,7 @@ internal object PasteText {
     private const val LIMIT = 128 * 1024
     private val credential = Regex(
         """(?i)password|passwd|passphrase|secret|token|authorization|cookie|bearer\b|(?:api|access|license|private)[ _-]?key|""" +
-            """\b(?:pwd|pass|key|auth)\b(?=["']?\s*[:=])""",
+            """\b(?:pwd|pass|key|auth)\b(?=[\s"']*(?:[:=#]|$))""",
     )
     private val inlineValue = Regex("""["']?\s*[:=]\s*[a-zA-Z0-9._+/=-]+\s*""")
     private val secret = Regex(

@@ -78,6 +78,12 @@ class PasteCommandTest {
             "password: first\n\n  second",
             "pass=first\\\nsecond",
             "token: &alias |2\n  hidden",
+            "{\"pwd\"\n: \"example\"}",
+            "{ \"PASS\"  \r\n \r\n\t: \"example\" }",
+            "? 'key' # explicit YAML key\n: example",
+            "? auth\n\n: example",
+            "auth \t\n = example",
+            "\" pwd \" \n : example",
         )
         for (sample in samples) {
             val bytes = sample.toByteArray()
