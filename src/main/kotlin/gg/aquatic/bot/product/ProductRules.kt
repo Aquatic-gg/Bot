@@ -167,9 +167,22 @@ object ProductRules {
             uri.scheme?.lowercase() != "https" || host.isNullOrEmpty() -> "$what must be an https URL."
             uri.userInfo != null -> "$what must not contain credentials."
             uri.port != -1 && uri.port != 443 -> "$what must use the default https port."
+            marketplace == Marketplace.POLYMART && host in setOf("voxel.shop", "www.voxel.shop") ->
+                if (voxelResource(url) == null) "Use a Voxel.shop resource or product URL." else null
             marketplace != null && host != marketplace.host && !host.endsWith(".${marketplace.host}") ->
                 "$what must be on ${marketplace.host}."
             else -> null
         }
+    }
+
+    private val voxelListing = Regex(
+        "https://(?:www[.])?(?:voxel[.]shop|polymart[.]org)(?::443)?/" +
+            "(?:resource/(?:[a-z0-9_-]+[.])?([1-9][0-9]{0,9})|product/([1-9][0-9]{0,9})(?:/[a-z0-9_-]+)?)/?",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun voxelResource(url: String): Long? {
+        val match = voxelListing.matchEntire(url) ?: return null
+        return (match.groups[1] ?: match.groups[2])?.value?.toLongOrNull()
     }
 }

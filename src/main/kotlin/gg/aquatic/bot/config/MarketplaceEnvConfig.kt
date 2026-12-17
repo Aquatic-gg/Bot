@@ -33,6 +33,11 @@ object MarketplaceEnvConfig {
                 null
             }
         }
-        return MarketplaceConfig(minutes ?: MarketplaceConfig.DEFAULT_POLL_MINUTES, scheme ?: MarketplaceConfig.DEFAULT_AUTH_SCHEME, oauth)
+        val voxel = value("VOXEL_API_KEY")?.let { key ->
+            key.takeIf { it.matches(Regex("[!-~]{1,512}")) }.also {
+                if (it == null) problems += "Check VOXEL_API_KEY"
+            }
+        }
+        return MarketplaceConfig(minutes ?: MarketplaceConfig.DEFAULT_POLL_MINUTES, scheme ?: MarketplaceConfig.DEFAULT_AUTH_SCHEME, oauth, voxel)
     }
 }

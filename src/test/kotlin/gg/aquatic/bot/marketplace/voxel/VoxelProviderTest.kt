@@ -1,0 +1,148 @@
+package gg.aquatic.bot.marketplace.voxel
+
+import gg.aquatic.bot.config.MarketplaceEnvConfig
+import gg.aquatic.bot.marketplace.ListingRef
+import gg.aquatic.bot.marketplace.ProviderResult
+import gg.aquatic.bot.marketplace.PurchaseClaim
+import gg.aquatic.bot.marketplace.PurchaseState
+import gg.aquatic.bot.marketplace.TrackedPurchase
+import gg.aquatic.bot.privacy.MemberOperations
+import gg.aquatic.bot.product.Marketplace
+import gg.aquatic.bot.product.ProductRules
+import gg.aquatic.bot.product.Validation
+import gg.aquatic.bot.punishment.PaymentRef
+import gg.aquatic.bot.verify.VerifyCustomId
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.forms.FormDataContent
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.test.runTest
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class VoxelProviderTest {
+    private val market = Marketplace.POLYMART
+    private val listing = ListingRef(3, "38")
+    private val nonce = "a".repeat(32)
+    private val url = "https://voxel.shop/account/verify-token?service=gg.aquatic.Discord&nonce=$nonce&redirect="
+
+    @Test
+    fun `only supported listing paths map to the same payment resource`() {
+        for (path in listOf("voxel.shop/product/38/slug", "voxel.shop/resource/example.38", "polymart.org/product/38/slug")) {
+            assertIs<Validation.Valid<*>>(ProductRules.listingUrl(market, "https://$path"))
+            assertEquals(38L, ProductRules.voxelResource("https://$path"))
+        }
+        for (path in listOf("voxel.shop.evil/product/38", "voxel.shop/product/0", "evil@voxel.shop/product/38", "voxel.shop/product/1/../38")) {
+            assertIs<Validation.Invalid>(ProductRules.listingUrl(market, "https://$path"))
+            assertNull(ProductRules.voxelResource("https://$path"))
+        }
+    }
+
+    @Test
+    fun `optional configuration never prints the key`() {
+        val problems = mutableListOf<String>()
+        assertNull(MarketplaceEnvConfig.load(emptyMap(), problems).voxelApiKey)
+        val enabled = MarketplaceEnvConfig.load(mapOf("VOXEL_API_KEY" to "synthetic"), problems)
+        assertEquals("synthetic", enabled.voxelApiKey)
+        assertFalse("synthetic" in enabled.toString())
+        assertTrue(problems.isEmpty())
+        assertNull(MarketplaceEnvConfig.load(mapOf("VOXEL_API_KEY" to "bad key"), problems).voxelApiKey)
+        assertEquals(listOf("Check VOXEL_API_KEY"), problems)
+    }
+
+    @Test
+    fun `bound requests expire and cannot survive replay replacement or erasure`() {
+        val operations = MemberOperations()
+        val pending = operations.voxel
+        val now = Instant.EPOCH
+        fun issue() = assertNotNull(pending.issue(1, 2, now))
+        val first = issue()
+        assertEquals(VerifyCustomId.Action.Voxel(first), VerifyCustomId.parse(VerifyCustomId.voxel(first)))
+        assertFalse(pending.consume(first, 1, 3, now))
+        assertFalse(pending.consume(first, 3, 2, now))
+        assertTrue(pending.consume(first, 1, 2, now))
+        assertFalse(pending.consume(first, 1, 2, now))
+        assertFalse(pending.consume(issue(), 1, 2, now.plusSeconds(300)))
+        val old = issue()
+        val current = issue()
+        assertFalse(pending.consume(old, 1, 2, now))
+        assertNotNull(operations.beginErasure(2)).use { assertNull(operations.enter(2)) }
+        assertFalse(pending.consume(current, 1, 2, now))
+    }
+
+    @Test
+    fun `verified buyer and exact resource give same key as manual with no public id grants`() = runTest {
+        var link = url
+        var valid = "true"
+        var resource = "38"
+        var user = "7"
+        var status = HttpStatusCode.OK
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            val form = (request.body as FormDataContent).formData
+            assertEquals("0", form["stringify"])
+            val data = when (request.url.toString()) {
+                "https://api.voxel.shop/v1/generateUserVerifyURL/" -> {
+                    assertEquals(nonce, form["nonce"])
+                    assertNull(form["redirect"])
+                    assertNull(form["api_key"])
+                    """"result":{"url":"$link"}"""
+                }
+                "https://api.voxel.shop/v1/verifyUser/" -> {
+                    assertEquals(nonce, form["nonce"])
+                    assertEquals("gg.aquatic.Discord", form["service"])
+                    assertEquals("proof", form["token"])
+                    """"result":{"user":{"id":7}}"""
+                }
+                "https://api.voxel.shop/v1/getResourceUserData/" -> {
+                    assertEquals("sample", form["api_key"])
+                    assertEquals("7", form["user_id"])
+                    assertEquals("38", form["resource_id"])
+                    """"resource":{"id":"$resource","purchaseValid":$valid,"purchaseStatus":"Confirmed"},"user":{"id":$user}"""
+                }
+                else -> error("Unexpected endpoint")
+            }
+            respond("""{"response":{"success":true,$data}}""", status)
+        }
+        VoxelClient("sample", HttpClient(engine)).use { client ->
+            val provider = VoxelProvider(client)
+            val listings = listOf(listing)
+            assertEquals(ProviderResult.InvalidClaim, provider.lookup(PurchaseClaim("7"), listings))
+            assertTrue(engine.requestHistory.isEmpty())
+            assertEquals(url, provider.authorize(nonce))
+            link = url + "https://example.org"
+            assertNull(provider.authorize(nonce))
+            link = url.replace(nonce, "other")
+            assertNull(provider.authorize(nonce))
+            val payment = PaymentRef(market, "38-7")
+            assertEquals(payment, provider.manualPayment("7", listing))
+            assertNull(provider.manualPayment("07", listing))
+            val result = provider.verified(nonce, "proof", listings)
+            assertTrue(result is ProviderResult.Ok)
+            assertEquals(payment, result.value.single().payment)
+            assertIs<ProviderResult.Failed>(provider.verified(nonce, "proof", listings + listing))
+            val tracked = listOf(TrackedPurchase(1, payment, "7", 3, 4, null))
+            assertEquals(ProviderResult.Ok(mapOf(payment to PurchaseState.Active(null))), provider.refresh(tracked))
+            user = "8"
+            assertIs<ProviderResult.Failed>(provider.verified(nonce, "proof", listings))
+            user = "7"
+            resource = "39"
+            assertIs<ProviderResult.Failed>(provider.refresh(tracked))
+            resource = "38"
+            valid = "false"
+            assertIs<ProviderResult.Failed>(provider.refresh(tracked))
+            valid = "true"
+            status = HttpStatusCode.ServiceUnavailable
+            assertIs<ProviderResult.Failed>(provider.verified(nonce, "proof", listings))
+        }
+        Unit
+    }
+}
