@@ -220,7 +220,7 @@ class BuiltByBitClient(
             return read.coerceIn(MIN_WAIT, MAX_WAIT)
         }
 
-        /** How long to pause after a 429: what the fetcher measured, or a minute when it measured nothing, within 1 second and 15 minutes. */
+        /** How long to pause after a 429 or an error body with a rate limit code: what the fetcher measured, or a minute when it measured nothing, within 1 second and 15 minutes. */
         fun clampRetry(asked: KotlinDuration?): Duration =
             Duration.ofSeconds((asked ?: DEFAULT_WAIT).coerceIn(MIN_WAIT, MAX_WAIT).inWholeSeconds)
     }

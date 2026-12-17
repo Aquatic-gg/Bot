@@ -100,7 +100,7 @@ class BuiltByBitClientTest {
     }
 
     @Test
-    fun `the rate limit error code of the 429 body is recognised in the reason`() {
+    fun `an error body with a rate limit code pauses like a 429 and any other code fails`() {
         val body = """{"result":"error","error":{"code":"RateLimitExceededError","message":"<secret body>"}}"""
         assertEquals(ProviderResult.RateLimited(java.time.Duration.ofSeconds(60)), licenses(FakeFetcher().answerJson(url(1), body)))
         assertEquals(
@@ -131,8 +131,12 @@ class BuiltByBitClientTest {
     }
 
     @Test
-    fun `an api error, a server error and a broken body fail and are never an empty list`() {
+    fun `the rate_limited error code pauses and is never an empty list`() {
         assertEquals(ProviderResult.RateLimited(java.time.Duration.ofSeconds(60)), licenses(FakeFetcher().answerJson(url(1), """{"result":"error","error":{"code":"rate_limited","message":"<secret body>"}}""")))
+    }
+
+    @Test
+    fun `an api error, a server error and a broken body fail and are never an empty list`() {
         assertEquals(ProviderResult.Failed("api error"), licenses(FakeFetcher().answerJson(url(1), """{"result":"error","error":{"code":"unknown_code"}}""")))
         assertEquals(ProviderResult.Failed("http 500"), licenses(FakeFetcher().answer(url(1), FetchResult.Status(500, null))))
         assertEquals(ProviderResult.Failed("malformed body"), licenses(FakeFetcher().answerJson(url(1), "{broken")))
