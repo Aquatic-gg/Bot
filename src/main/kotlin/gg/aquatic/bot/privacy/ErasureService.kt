@@ -31,6 +31,7 @@ import java.time.ZoneOffset
 class ErasureService(
     private val database: Database,
     private val clock: Clock = Clock.systemUTC(),
+    private val clearPending: (Long) -> Unit = {},
     private val reconcile: ReconcileTrigger = ReconcileTrigger.None,
 ) {
     private val audited = AuditedTransactions(database)
@@ -79,7 +80,10 @@ class ErasureService(
         var reservation: AutoCloseable? = null
         try {
             return confirmLocked(requestId, staffId) { userId ->
-                if (reservation == null) reservation = operations.beginErasure(userId)
+                if (reservation == null) {
+                    reservation = operations.beginErasure(userId)
+                    if (reservation != null) clearPending(userId)
+                }
                 reservation != null
             }
         } finally {

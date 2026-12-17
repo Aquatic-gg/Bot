@@ -39,13 +39,19 @@ class TextFetcher(client: HttpClient) {
         }
     }
 
-    private suspend fun download(name: String, url: String, yamlSize: Long? = null): AnalysisInput? = try {
+    suspend fun fetchComplete(source: TextSource.Attachment): AnalysisInput? {
+        if (!hasTextExtension(source.name) || !attachmentAllowed(source.url, false)) return null
+        if (source.size !in 1L..AnalysisLimits.YAML_BYTES.toLong()) return null
+        return download(source.name, source.url, source.size)?.takeUnless { it.truncated }
+    }
+
+    private suspend fun download(name: String, url: String, expectedSize: Long? = null): AnalysisInput? = try {
         withTimeoutOrNull(TIMEOUT) {
             client.prepareGet(url).execute { response ->
                 if (response.status.value != 200) return@execute null
-                val limit = if (yamlSize == null) AnalysisLimits.MAX_BYTES else AnalysisLimits.YAML_BYTES
+                val limit = if (expectedSize == null) AnalysisLimits.MAX_BYTES else AnalysisLimits.YAML_BYTES
                 val bytes = response.bodyAsChannel().readRemaining(limit + 1L).readByteArray()
-                if (yamlSize != null && (bytes.size > limit || bytes.size.toLong() != yamlSize)) {
+                if (expectedSize != null && (bytes.size > limit || bytes.size.toLong() != expectedSize)) {
                     return@execute AnalysisInput(name, emptyList(), truncated = true)
                 }
                 AnalysisInput.of(name, bytes)
