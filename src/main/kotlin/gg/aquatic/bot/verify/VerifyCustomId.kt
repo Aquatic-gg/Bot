@@ -2,7 +2,7 @@ package gg.aquatic.bot.verify
 
 import gg.aquatic.bot.product.Marketplace
 
-/** Custom ids of the verification components: `verify:<verb>:<argument>`, so no state lives in memory. */
+/** Custom ids of the verification components: `verify:<verb>:<argument>`. */
 object VerifyCustomId {
     const val PREFIX = "verify"
     const val CLAIM = "claim"
@@ -13,12 +13,16 @@ object VerifyCustomId {
 
     /** A parsed id; every value is checked, because a custom id is client input once it comes back in an event. */
     sealed interface Action {
+        data class Voxel(val nonce: String) : Action
+
         data class Claim(val marketplace: Marketplace) : Action
 
         data class Approve(val reviewId: Long) : Action
 
         data class Deny(val reviewId: Long) : Action
     }
+
+    fun voxel(nonce: String) = "$PREFIX:voxel:$nonce"
 
     fun claim(marketplace: Marketplace): String = "$PREFIX:$CLAIM:${marketplace.name}"
 
@@ -31,6 +35,7 @@ object VerifyCustomId {
         val parts = customId.split(':')
         if (parts.size != 3 || parts[0] != PREFIX) return null
         return when (parts[1]) {
+            "voxel" -> parts[2].takeIf { it.matches(Regex("[a-f0-9]{32}")) }?.let(Action::Voxel)
             CLAIM -> Marketplace.entries.firstOrNull { it.name == parts[2] }?.let(Action::Claim)
             APPROVE -> number(parts[2])?.let(Action::Approve)
             DENY -> number(parts[2])?.let(Action::Deny)

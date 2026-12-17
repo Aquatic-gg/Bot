@@ -16,7 +16,9 @@ import gg.aquatic.bot.marketplace.store.PurchaseInsert
 import gg.aquatic.bot.marketplace.store.PurchaseLinkStatus
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.marketplace.store.PurchaseRecord
+import gg.aquatic.bot.marketplace.voxel.VoxelListing
 import gg.aquatic.bot.privacy.ErasedPaymentTable
+import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.VerificationGuard
 import gg.aquatic.bot.punishment.VerificationVerdict
 import java.time.Clock
@@ -25,8 +27,8 @@ import java.time.Instant
 /**
  * Gives a member the license a marketplace purchase stands for. One purchase links to one license: the license and the
  * purchase row are written together under a lock on the payment, so two members claiming it at once cannot both win.
- * A blacklisted member or payment is refused before anything is written. A payment that [otherClaims] gave to another member
- * is refused like one a purchase row holds.
+ * A blacklisted member or payment is refused before anything is written. A staff approval in [otherClaims]
+ * reserves the payment even for the same holder so a timed license cannot become permanent.
  */
 class PurchaseLinker(
     private val audited: AuditedTransactions,
@@ -58,6 +60,12 @@ class PurchaseLinker(
             // The poller's commit locks the poll state, then the row, then the license; a claim of a stored purchase takes them in that order too.
             if (links.peekStatus(scope, purchase.payment) != null) links.lockPollState(scope, purchase.payment.marketplace)
             val existing = links.lockByPayment(scope, purchase.payment)
+            if (purchase.payment.marketplace == Marketplace.POLYMART) {
+                if ((existing != null && existing.productId != purchase.productId) || !VoxelListing.lockCurrent(scope.tx, purchase)) {
+                    scope.noChange()
+                    return@write LinkResult.ListingChanged
+                }
+            }
             if (existing != null) {
                 scope.noChange()
                 val license = licenses.read(scope.tx, listOf(existing.licenseId)).single()
@@ -70,9 +78,9 @@ class PurchaseLinker(
                 scope.noChange()
                 return@write LinkResult.AlreadyClaimed
             }
-            if (other != null && other != holderDiscordId) {
+            if (other != null) {
                 scope.noChange()
-                return@write conflict()
+                return@write if (other == holderDiscordId) LinkResult.ManuallyClaimed else conflict()
             }
             val license = licenses.create(scope, purchase.productId, holderDiscordId, source, expiresAt)
             val stored = links.insert(scope, purchase.payment, purchase.buyerRef, purchase.productId, license.id, expiresAt)

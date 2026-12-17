@@ -32,6 +32,18 @@ class VerifyModals(
             return
         }
         when (val action = VerifyCustomId.parse(event.modalId)) {
+            is VerifyCustomId.Action.Voxel -> {
+                val user = event.user.idLong
+                val operation = operations.enter(user)
+                if (operation == null) event.reply(VerifyText.TABLE_FULL).setEphemeral(true).await()
+                else operation.use {
+                    event.deferReply(true).await()
+                    val code = event.getValue(ClaimModal.FIELD_PROOF)?.asString?.trim().orEmpty()
+                    val text = if (available()) service.finishVoxel(checkNotNull(event.guild).idLong, user, action.nonce, code)
+                    else VerifyText.NOT_AVAILABLE
+                    event.hook.sendMessage(text).setEphemeral(true).setAllowedMentions(emptySet()).await()
+                }
+            }
             is VerifyCustomId.Action.Claim -> {
                 val operation = operations.enter(event.user.idLong)
                 if (operation == null) event.reply(VerifyText.TABLE_FULL).setEphemeral(true).await()

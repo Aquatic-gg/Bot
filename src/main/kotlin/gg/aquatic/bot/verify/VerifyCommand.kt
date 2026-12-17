@@ -4,6 +4,8 @@ import dev.minn.jda.ktx.coroutines.await
 import gg.aquatic.bot.command.SlashCommand
 import gg.aquatic.bot.command.awaitWithin
 import gg.aquatic.bot.marketplace.MarketplaceProviders
+import gg.aquatic.bot.marketplace.voxel.VoxelListing
+import gg.aquatic.bot.marketplace.voxel.VoxelProvider
 import gg.aquatic.bot.privacy.MemberOperations
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
@@ -28,8 +30,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * `/verify purchase` asks the marketplace's own provider about a purchase, `/verify manual` sends a proof to staff. Open to
- * every member; answers are private. The marketplaces `purchase` offers are the providers that are configured, so a new
- * provider needs no change here. [available] is false while the review channel is unfit.
+ * every member with private replies. [available] is false while the review channel is unfit.
  */
 class VerifyCommand(
     private val providers: MarketplaceProviders,
@@ -57,12 +58,15 @@ class VerifyCommand(
         if (providers.marketplaces.isEmpty()) return listOf(manual)
         val purchase = SubcommandData("purchase", "Checks your purchase with the marketplace and gives you access")
             .addOptions(marketplace(Marketplace.entries.filter { it in providers.marketplaces }, "Where you bought it"))
+        if (providers[Marketplace.POLYMART] is VoxelProvider) {
+            purchase.addOptions(OptionData(OptionType.STRING, PRODUCT, "The Voxel.shop product you bought", false, true))
+        }
         return listOf(purchase, manual)
     }
 
     private fun marketplace(offered: List<Marketplace>, description: String) =
         OptionData(OptionType.STRING, MARKETPLACE, description, true).apply {
-            offered.forEach { addChoice(it.displayName, it.name) }
+            offered.forEach { addChoice(if (it == Marketplace.POLYMART) "Voxel.shop (Polymart)" else it.displayName, it.name) }
         }
 
     override suspend fun complete(event: CommandAutoCompleteInteractionEvent): List<Command.Choice> {
@@ -70,7 +74,11 @@ class VerifyCommand(
         val needle = event.focusedOption.value.trim().take(OptionData.MAX_CHOICE_NAME_LENGTH).lowercase(Locale.ROOT)
         val active = awaitWithin(dispatcher, PRODUCT_BUDGET, logger, "The products for the verify autocomplete could not be read") { products() }
             ?: return emptyList()
-        return active.filter { it.status == ProductStatus.ACTIVE }
+        val choices = if (event.subcommandName == "purchase") {
+            if (event.getOption(MARKETPLACE)?.asString != Marketplace.POLYMART.name) return emptyList()
+            VoxelListing.active(active).map { it.product }
+        } else active.filter { it.status == ProductStatus.ACTIVE }
+        return choices
             .filter { needle in it.name.lowercase(Locale.ROOT) || needle in it.slug }
             .map { Command.Choice(it.name.take(OptionData.MAX_CHOICE_NAME_LENGTH), it.slug) }
     }
@@ -80,7 +88,7 @@ class VerifyCommand(
             event.reply(VerifyText.NOT_IN_SERVER).setEphemeral(true).await()
             return
         }
-        if (event.subcommandName != "manual" && connect == null) return dispatch(event)
+        if (event.subcommandName != "manual" && connect == null && providers[Marketplace.POLYMART] !is VoxelProvider) return dispatch(event)
         val operation = operations.enter(event.user.idLong)
         if (operation == null) event.reply(VerifyText.TABLE_FULL).setEphemeral(true).await()
         else operation.use { dispatch(event) }
@@ -103,6 +111,30 @@ class VerifyCommand(
         val provider = providers[marketplace]
         if (provider == null) {
             event.reply(VerifyText.NOT_AVAILABLE).setEphemeral(true).await()
+            return
+        }
+        if (provider is VoxelProvider) {
+            event.deferReply(true).await()
+            val slug = event.getOption(PRODUCT)?.asString
+            val options = VoxelListing.active(products())
+            val selected = options.singleOrNull { slug == null || it.product.slug == slug }
+            if (selected == null) {
+                event.hook.sendMessage(VerifyText.VOXEL_PRODUCT).setEphemeral(true).await()
+                return
+            }
+            val connection = service.startVoxel(checkNotNull(event.guild).idLong, event.user.idLong, selected.ref)
+            if (connection == null) {
+                event.hook.sendMessage(VerifyText.VOXEL_RETRY).setEphemeral(true).await()
+                return
+            }
+            val (nonce, url) = connection
+            event.hook.sendMessageComponents(
+                TextDisplay.of(
+                    "Verifying `${selected.product.slug}`. Sign in on Voxel.shop and enter your code within 5 minutes. Never share the link or code. " +
+                        "Retry with /verify purchase or ask staff via /verify manual.",
+                ),
+                ActionRow.of(Button.link(url, "Open Voxel.shop"), Button.primary(VerifyCustomId.voxel(nonce), "Enter code")),
+            ).useComponentsV2().setEphemeral(true).await()
             return
         }
         if (marketplace == Marketplace.BUILTBYBIT && connect != null) {

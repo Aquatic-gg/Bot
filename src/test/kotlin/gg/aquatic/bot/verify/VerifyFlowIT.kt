@@ -24,7 +24,14 @@ import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitLicense
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitOAuthClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitProvider
+import gg.aquatic.bot.marketplace.link.LinkResult
 import gg.aquatic.bot.marketplace.link.PurchaseLinker
+import gg.aquatic.bot.marketplace.voxel.VoxelClient
+import gg.aquatic.bot.marketplace.voxel.VoxelProvider
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.forms.FormDataContent
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.privacy.ErasureResult
 import gg.aquatic.bot.privacy.ErasureService
@@ -191,6 +198,69 @@ class VerifyFlowIT {
 
     private fun manual(user: Long, buyer: String?) = runBlocking {
         service.manual(user, Marketplace.BUILTBYBIT, "crates", "proof.png", "image/png", 1000, "https://cdn.discordapp.com/attachments/1/2/proof.png", buyer, null)
+    }
+
+    @Test
+    fun `Voxel relisting while the purchase request is in flight cannot grant access`() = runBlocking {
+        fixture.voxelListing(RESOURCE)
+        val barrier = OperationBarrier()
+        val engine = MockEngine { request ->
+            val form = (request.body as FormDataContent).formData
+            val data = when {
+                form["api_key"] != null -> {
+                    barrier.pause()
+                    """"resource":{"id":"42","purchaseValid":true,"purchaseStatus":"Confirmed"},"user":{"id":7}"""
+                }
+                form["token"] != null -> """"result":{"user":{"id":7}}"""
+                else -> {
+                    val url = "https://voxel.shop/account/verify-token?service=gg.aquatic.Discord&nonce=${form["nonce"]}&redirect=&tok=sample"
+                    """"result":{"url":"$url"}"""
+                }
+            }
+            respond("""{"response":{"success":true,$data}}""")
+        }
+        VoxelClient("sample", HttpClient(engine)).use { client ->
+            val voxel = verification(MarketplaceProviders(listOf(VoxelProvider(client))))
+            val nonce = assertNotNull(voxel.startVoxel(1, 2, ListingRef(product, "42"))).first
+            val pending = async { voxel.finishVoxel(1, 2, nonce, "proof") }
+            barrier.awaitEntry()
+            try {
+                fixture.voxelListing(43)
+            } finally {
+                barrier.release()
+            }
+            assertEquals(VerifyText.VOXEL_PRODUCT, pending.await())
+            assertTrue(fixture.licenses.licensesOf(2).isEmpty())
+            assertNull(links.find(PaymentRef(Marketplace.POLYMART, "42-7")))
+        }
+    }
+
+    @Test
+    fun `Voxel manual timed approval and automatic links exclude each other for either claimant`() = runBlocking {
+        fixture.voxelListing(RESOURCE)
+        val market = Marketplace.POLYMART
+        VoxelClient("sample", HttpClient(MockEngine { error("unexpected request") })).use { client ->
+            val voxel = verification(MarketplaceProviders(listOf(VoxelProvider(client))))
+            suspend fun submit(user: Long, buyer: String) = voxel.manual(
+                user, market, "crates", "proof.png", "image/png", 1000, "https://cdn.discordapp.com/attachments/1/2/proof.png", buyer, null,
+            )
+            assertEquals(VerifyText.submitted(), submit(1, "7"))
+            val approved = reviews.decide(STAFF, true, lastReview().id, true, checkNotNull(Reason.parse("proof checked")), Duration.ofDays(1))
+            assertTrue(approved is DecideResult.Approved)
+            val before = fixture.licenses.licensesOf(1).single()
+            assertNotNull(before.expiresAt)
+            val purchase = purchase(market)
+            assertEquals(LinkResult.ManuallyClaimed, linker.link(1, purchase) { error("self conflict") })
+            assertEquals(LinkResult.AlreadyClaimed, linker.link(2, purchase))
+            assertEquals(listOf(before), fixture.licenses.licensesOf(1))
+            assertNull(links.find(purchase.payment))
+            val automatic = purchase(market, "42-8").copy(buyerRef = "8")
+            assertTrue(linker.link(3, automatic) is LinkResult.Linked)
+            assertEquals(VerifyText.ALREADY_LINKED, submit(3, "8"))
+            assertEquals(VerifyText.CLAIMED, submit(2, "8"))
+            assertEquals(1, fixture.licenses.licensesOf(3).size)
+            assertTrue(fixture.licenses.licensesOf(2).isEmpty())
+        }
     }
 
     private fun lastReview() = checkNotNull(runBlocking { reviewStore.find(channel.cards.last().reviewId) })
