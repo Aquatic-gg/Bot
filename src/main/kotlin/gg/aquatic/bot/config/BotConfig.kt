@@ -26,6 +26,7 @@ data class BotConfig(
     val marketplace: MarketplaceConfig = MarketplaceConfig(),
     val verify: VerifyConfig? = null,
     val reviewFeed: ReviewFeedConfig? = null,
+    val helpForumIds: Set<Long> = emptySet(),
 ) {
     companion object {
         const val DEFAULT_SOCKET_TIMEOUT_SECONDS = 30

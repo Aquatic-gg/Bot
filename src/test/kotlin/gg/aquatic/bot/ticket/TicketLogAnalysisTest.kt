@@ -6,6 +6,7 @@ import gg.aquatic.bot.analysis.log.LogAnalyzer
 import gg.aquatic.bot.analysis.log.LogRuleCatalog
 import gg.aquatic.bot.analysis.source.TextFetcher
 import gg.aquatic.bot.privacy.MemberOperations
+import gg.aquatic.bot.support.SupportHints
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -45,6 +46,7 @@ class TicketLogAnalysisTest {
     })
     private val runner = AnalysisRunner(
         fetch = TextFetcher(client)::fetch,
+        hints = SupportHints(),
         analyzers = listOf(LogAnalyzer(LogRuleCatalog.fromClasspath())),
         validate = { threadId, input -> "$threadId/${input.name} needs a number" },
         post = { threadId, text ->
@@ -104,8 +106,8 @@ class TicketLogAnalysisTest {
         val post = discord.posts.single()
         assertEquals(THREAD, post.threadId)
         assertEquals(null, post.pingUserId)
-        assertContains(post.text, "A plugin was built for a newer Java than the one your server is running, so the server cannot load it.")
-        assertContains(post.text, "Minecraft: `1.21.4`")
+        assertContains(post.text, "Start the server with the Java version")
+        assertFalse("1.21.4" in post.text)
         assertTrue(post.text.length <= AnalysisReply.MAX_LENGTH)
         assertEquals(listOf("https://cdn.discordapp.com/attachments/1/2/latest.log"), requested)
     }

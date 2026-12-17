@@ -32,7 +32,8 @@ class ErasureServiceIT {
     private val fixture = ExpiryFixture()
     private val database = fixture.database
     private val clock = fixture.clock
-    private val service = ErasureService(database, clock) { userId ->
+    private val cleared = mutableListOf<Long>()
+    private val service = ErasureService(database, clock, clearPending = { cleared += it }) { userId ->
         assertEquals(emptyList(), fixture.licenses.licensesOf(userId))
         fixture.reconciled += userId
     }
@@ -101,6 +102,8 @@ class ErasureServiceIT {
         assertEquals(member, service.subjectOf(first))
         clock.advance(Duration.ofHours(1))
         assertNull(service.subjectOf(first))
+        assertEquals(ErasureResult.INVALID, service.confirm(first, staff, reviewed = true))
+        assertEquals(emptyList(), cleared)
         val next = service.request(member)
         assertNotEquals(first, next)
         assertEquals(ErasureResult.INVALID, service.confirm(first, staff, reviewed = true))
@@ -142,10 +145,12 @@ class ErasureServiceIT {
         val target = AuditTarget(AuditTargetKind.LICENSE, license.id)
         val before = audit.history(target).single()
         assertEquals(ErasureResult.BLOCKED, service.confirm(request, staff, reviewed = true))
+        assertEquals(emptyList(), cleared)
         assertEquals(emptyList(), fixture.reconciled)
         assertEquals(listOf(license), fixture.licenses.licensesOf(member))
         clock.advance(Duration.ofHours(2))
         assertEquals(ErasureResult.ERASED, service.confirm(request, staff, reviewed = true))
+        assertEquals(listOf(member), cleared)
         assertEquals(listOf(member), fixture.reconciled)
         assertEquals(emptyList(), fixture.licenses.licensesOf(member))
         assertEquals(emptyList(), database.transaction { fixture.licenses.read(this, listOf(license.id)) })
@@ -177,6 +182,7 @@ class ErasureServiceIT {
         val id = service.request(member)
         database.transaction { exec("ALTER TABLE subjects ADD CONSTRAINT force_rollback CHECK (discord_user_id IS NOT NULL)") }
         val failure = assertFailsWith<ExposedSQLException> { service.confirm(id, staff, reviewed = true) }
+        assertEquals(emptyList(), cleared)
         assertEquals("23514", failure.sqlState)
         assertEquals(emptyList(), fixture.reconciled)
         assertEquals(listOf(license), fixture.licenses.licensesOf(member))

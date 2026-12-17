@@ -109,6 +109,7 @@ object EnvConfig {
         }
         val reviewFeed = ReviewFeedEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId, release?.channelId, verify?.reviewChannelId)
 
+        val forums = SupportEnvConfig.load(env, problems)
         if (problems.isNotEmpty()) throw ConfigException(problems)
         return BotConfig(
             discordToken = token.orEmpty(),
@@ -136,6 +137,7 @@ object EnvConfig {
             marketplace = marketplace,
             verify = verify,
             reviewFeed = reviewFeed,
+            helpForumIds = forums,
         )
     }
 

@@ -31,6 +31,7 @@ import java.time.ZoneOffset
 class ErasureService(
     private val database: Database,
     private val clock: Clock = Clock.systemUTC(),
+    private val clearPending: (Long) -> Unit = {},
     private val reconcile: ReconcileTrigger = ReconcileTrigger.None,
 ) {
     private val audited = AuditedTransactions(database)
@@ -112,6 +113,7 @@ class ErasureService(
             TranscriptErasure.erase(scope.tx, subject, userId)
             SubjectTable.update({ SubjectTable.id eq subject }) { it[discordUserId] = null }
             ErasureRequestTable.deleteWhere { ErasureRequestTable.id eq requestId }
+            scope.afterCommit { clearPending(userId) }
             // After unlinking the holder, an expiry sweep can no longer find whose roles need removing.
             scope.afterCommit { reconcile.enqueue(userId) }
             ErasureResult.ERASED

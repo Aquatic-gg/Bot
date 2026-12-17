@@ -138,7 +138,7 @@ class DiscordService(
             failure is InvalidTokenException -> IllegalStateException("DISCORD_TOKEN was rejected by Discord", failure)
             failure is IllegalStateException && failure.message.orEmpty().contains("intent", ignoreCase = true) ->
                 IllegalStateException(
-                    "Discord refused the login: enable \"Server Members Intent\" and, for tickets, \"Message Content Intent\" " +
+                    "Discord refused the login: enable \"Server Members Intent\" and, for tickets or help forums, \"Message Content Intent\" " +
                         "in the developer portal (Bot, Privileged Gateway Intents) and restart",
                     failure,
                 )

@@ -1,6 +1,9 @@
 package gg.aquatic.bot.app
 
 import gg.aquatic.bot.analysis.AnalysisModule
+import gg.aquatic.bot.paste.PasteModule
+import gg.aquatic.bot.selfservice.SelfService
+import gg.aquatic.bot.support.HelpForums
 import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.OpenApiRoutes
 import gg.aquatic.bot.api.hook.KtorHookTransport
@@ -170,7 +173,7 @@ class BotApplication(private val config: BotConfig) {
         now = clock::instant,
     )
 
-    private val erasure = ErasureService(database, clock, roleReconciler)
+    private val erasure = ErasureService(database, clock, clearPending = { paste.erase(it) }, reconcile = roleReconciler)
 
     private val memberModeration = JdaMemberModeration { discord.guild() }
     private val punishmentService = PunishmentService(punishments, memberModeration)
@@ -292,6 +295,10 @@ class BotApplication(private val config: BotConfig) {
     }
 
     private val analysis = AnalysisModule(config.guildId, productCatalog)
+    private val paste: PasteModule = PasteModule(config.guildId, analysis.fetcher, erasure.operations)
+    private val forums: HelpForums? = config.helpForumIds.takeIf { it.isNotEmpty() }?.let {
+        HelpForums(config.guildId, it, analysis.fetcher) { discord.guild() }
+    }
 
     private val tickets: TicketModule? = config.tickets?.let {
         TicketModule(
@@ -365,6 +372,9 @@ class BotApplication(private val config: BotConfig) {
         register(ForgetConfirmCommand(config.guildId, erasure::subjectOf, erasure::confirm, erasure.transcripts::removeReviewed))
         register(ReleasesCommand(pingRoles))
         register(analysis.command)
+        register(paste.command)
+        buttons.register(paste.buttons)
+        SelfService.register(this, database, accessPolicies, healthCheck, clock, config.guildId, punishments)
         buttons.register(PingButton(pingRoles))
         selects.register(PingSelect(pingRoles))
         tickets?.let { module ->
@@ -393,8 +403,11 @@ class BotApplication(private val config: BotConfig) {
         config.guildId,
         commands,
         onMemberJoin = roleReconciler::enqueue,
-        onGuildMessage = { tickets?.interactions?.onMessage(it) },
-        readMessages = tickets != null,
+        onGuildMessage = {
+            tickets?.interactions?.onMessage(it)
+            forums?.onMessage(it)
+        },
+        readMessages = tickets != null || forums != null,
     )
 
     private val jobs: List<ScheduledJob> = listOfNotNull(
@@ -431,8 +444,10 @@ class BotApplication(private val config: BotConfig) {
         rebuildHook,
         HttpServer(config.httpHost, config.httpPort, routes),
         analysis,
+        paste,
         marketplace,
         discord,
+        forums,
         stats,
         showcase,
         releaseAnnouncer,

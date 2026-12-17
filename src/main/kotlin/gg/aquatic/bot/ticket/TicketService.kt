@@ -99,8 +99,13 @@ class TicketService(
             return "The ticket could not be opened right now. Please try again in a moment."
         }
         if (!created.openerAdded) announce(live, created.threadId, "Discord would not add the opener to this thread; staff can invite them from here.")
-        postVersionHint(live, product, created.threadId)
-        live.logLink?.let(MclogsLink::parse)?.let { analysis?.submit(created.threadId, listOf(it)) }
+        val hint = versionHint(live, product)
+        val log = live.logLink?.let(MclogsLink::parse)
+        if (analysis != null) {
+            analysis.submit(created.threadId, listOfNotNull(log), hint)
+        } else if (hint != null && store.byThread(created.threadId)?.status == TicketStatus.OPEN) {
+            announce(live, created.threadId, hint)
+        }
         val joined = if (created.openerAdded) "" else " Discord did not let the bot add you to it, so staff will invite you."
         return "Your ticket #${live.id} is open: <#${created.threadId}>.$joined"
     }
@@ -199,15 +204,16 @@ class TicketService(
         }
     }
 
-    private suspend fun postVersionHint(ticket: Ticket, product: Product, threadId: Long) {
-        val lookup = versions ?: return
-        try {
-            val latest = lookup.latest(product.id) ?: return
-            discord.post(threadId, VersionHint.text(ticket.pluginVersion, latest))
+    private suspend fun versionHint(ticket: Ticket, product: Product): String? {
+        val lookup = versions ?: return null
+        return try {
+            val latest = lookup.latest(product.id) ?: return null
+            VersionHint.text(ticket.pluginVersion, latest)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {
-            logger.warn("Could not post the version hint of ticket {} ({})", ticket.id, failure.javaClass.simpleName)
+            logger.warn("Could not check the version for ticket {} ({})", ticket.id, failure.javaClass.simpleName)
+            null
         }
     }
 

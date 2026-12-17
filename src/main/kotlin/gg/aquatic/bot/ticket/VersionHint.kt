@@ -1,9 +1,17 @@
 package gg.aquatic.bot.ticket
 
-/** The line posted in a ticket thread comparing the version the opener reported with the latest one. */
 object VersionHint {
-    fun text(reported: String, latest: String): String =
-        if (normalised(reported) == normalised(latest)) "You run $reported, the latest version." else "You run $reported, the latest is $latest."
+    private val release = Regex("""[vV]?(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){1,3}""")
 
-    private fun normalised(version: String): String = version.removePrefix("v").removePrefix("V").lowercase()
+    fun text(reported: String, latest: String): String? {
+        val installed = parts(reported) ?: return null
+        val available = parts(latest) ?: return null
+        if (installed.size != available.size) return null
+        val change = installed.indices.firstOrNull { installed[it] != available[it] } ?: return null
+        if (installed[change] > available[change]) return null
+        return "Update the plugin to $latest and check whether the problem persists."
+    }
+
+    private fun parts(value: String): List<Int>? =
+        value.takeIf(release::matches)?.trimStart('v', 'V')?.split('.')?.map(String::toInt)
 }

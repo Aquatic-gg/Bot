@@ -25,6 +25,7 @@ class HealthCommand(
 
     override suspend fun execute(event: SlashCommandInteractionEvent) {
         // Discord drops an interaction that is not acknowledged within 3 seconds; the probes may take longer.
+        if (!StaffGate.requireStaff(event)) return
         event.deferReply(true).await()
         val report = healthCheck.report()
         val readiness = if (report.ready) "ready" else "not ready: ${report.failing.joinToString()}"

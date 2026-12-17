@@ -1,11 +1,13 @@
 package gg.aquatic.bot.ticket
 
 import dev.minn.jda.ktx.coroutines.await
+import gg.aquatic.bot.support.HintMessage
 import kotlinx.coroutines.future.await as awaitFuture
 import net.dv8tion.jda.api.EmbedBuilder
 import net.dv8tion.jda.api.Permission
 import net.dv8tion.jda.api.components.actionrow.ActionRow
 import net.dv8tion.jda.api.components.buttons.Button
+import net.dv8tion.jda.api.components.textdisplay.TextDisplay
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Message
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel
@@ -85,6 +87,10 @@ class JdaTicketDiscord(
             .await()
     }
 
+    override suspend fun hint(threadId: Long, text: String) {
+        HintMessage.send(requireThread(threadId), text)
+    }
+
     override suspend fun post(threadId: Long, text: String, pingUserId: Long?) {
         val action = requireThread(threadId).sendMessage(text)
         if (pingUserId == null) {
@@ -102,7 +108,7 @@ class JdaTicketDiscord(
             TranscriptLine(
                 at = message.timeCreated.toInstant(),
                 author = message.member?.effectiveName ?: message.author.effectiveName,
-                content = message.contentRaw,
+                content = transcriptText(message),
                 attachmentUrls = message.attachments.map { it.url },
                 authorId = message.author.idLong,
             )
@@ -162,6 +168,14 @@ class JdaTicketDiscord(
     private fun escape(text: String): String = MarkdownSanitizer.escape(text)
 
     internal companion object {
+        fun transcriptText(message: Message): String {
+            val raw = message.contentRaw
+            if (raw.isNotEmpty() || message.author.idLong != message.jda.selfUser.idLong) return raw
+            // HintMessage sends one top-level display. Other component layouts can contain controls.
+            val display = message.components.singleOrNull() as? TextDisplay ?: return raw
+            return display.content.take(2_000)
+        }
+
         const val MAX_THREAD_NAME = 100
         const val MAX_ARCHIVE_SCAN = 2000
         const val MIN_RATING = 1
