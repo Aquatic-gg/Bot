@@ -407,8 +407,8 @@ Set `HELP_FORUM_IDS` to opt in public threads under specific forums in the confi
 Automatic advice includes up to four fixes or requests, without quoting log lines, filenames, stack traces or detected values. Unknown logs stay silent. Each listener remembers 1,024 message IDs in memory. Each analysis queue suppresses repeated advice in a thread for 15 minutes within a 4,096-entry cache. Restart clears these limits.
 
 - `/commands` lists available commands for the member. `/status` reports overall availability privately. Staff use `/health` for details.
-- `/profile` privately shows your latest 10 licenses, up to 5 shares in each direction and 5 recent tickets. There is no profile channel. Staff retain `/lookup`.
-- `/paste` accepts a complete UTF-8 `.txt` or `.log` attachment up to 128 KiB, 50,000 lines and 2,000 characters per line. Remove sensitive information yourself before submitting. Automatic redaction cannot detect every secret. The redacted draft stays in memory for two minutes, one per member and up to 32 total. Cancel, replacement or erasure clears the draft. Only explicit confirmation uploads it to **pastes.dev**, where it is **public for 90 days**. Only you receive the link. Bot data erasure cannot remove a public copy.
+- `/profile` privately shows your latest 10 licenses, up to 5 outgoing shares on those licenses, 5 incoming shares and 5 recent tickets. There is no profile channel. Staff retain `/lookup`.
+- `/paste` accepts a complete UTF-8 `.txt` or `.log` attachment up to 128 KiB, 50,000 lines and 2,000 characters per line. Remove sensitive information yourself before submitting. Ambiguous or multiline credentials can cause rejection. Automatic redaction cannot detect every secret. The redacted draft stays in memory for two minutes, one per member and up to 32 total. Cancel, replacement or erasure clears the draft. Only explicit confirmation uploads it to **pastes.dev**, where it is **public for 90 days**. Only you receive the link. Bot data erasure cannot remove a public copy.
 
 ## YAML validation
 

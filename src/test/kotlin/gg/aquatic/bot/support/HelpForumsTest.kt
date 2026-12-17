@@ -20,6 +20,18 @@ import kotlin.test.assertTrue
 
 class HelpForumsTest {
     @Test
+    fun `only active failures need a startup log`() {
+        for (text in listOf(
+            "How can I make an exception?", "Plugin no longer crashes", "Plugin crashed but works now",
+            "Resolved: plugin failed to load", "Server crashes https://example.org/log", "Crash course",
+        )) {
+            assertEquals(false, HelpForums.needsLog(text), text)
+        }
+        assertTrue(HelpForums.needsLog("My server keeps crashing"))
+        assertTrue(HelpForums.needsLog("The plugin throws an exception"))
+    }
+
+    @Test
     fun `forum configuration defaults off and rejects malformed or duplicated ids`() {
         val errors = mutableListOf<String>()
         assertTrue(SupportEnvConfig.load(emptyMap(), errors).isEmpty())

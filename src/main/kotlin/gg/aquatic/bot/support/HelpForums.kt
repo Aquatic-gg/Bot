@@ -44,7 +44,7 @@ internal class HelpForums(
             .filterNot { it.isYaml }
         val sources = SourceExtractor.from(message.contentRaw, attachments)
         val missing = message.idLong == thread.idLong && sources.isEmpty() && message.attachments.isEmpty() &&
-            issue.containsMatchIn(message.contentRaw) && !link.containsMatchIn(message.contentRaw)
+            needsLog(message.contentRaw)
         runner.submit(thread.idLong, sources, if (missing) REQUEST_LOG else null)
     }
 
@@ -59,8 +59,20 @@ internal class HelpForums(
         return true
     }
 
-    private companion object {
-        val issue = Regex("""\b(?:crash(?:es|ed)?|exception|stacktrace|failed to (?:load|start|enable)|startup error)\b""", RegexOption.IGNORE_CASE)
+    internal companion object {
+        private val failure = Regex(
+            """\b(?:(?:plugin|server|game|minecraft) (?:keeps? |has |is )?crash(?:es|ed|ing)|""" +
+                """(?:throws?|threw|throwing|getting|got) (?:an? )?\w*exception|failed to (?:load|start|enable)|startup error)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val resolved = Regex(
+            """\b(?:resolved|solved|fixed|no longer|stopped crashing|works now|not crashing|doesn't crash|does not crash)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        fun needsLog(content: String): Boolean =
+            failure.containsMatchIn(content) && !resolved.containsMatchIn(content) && !link.containsMatchIn(content)
+
         val link = Regex("""https?://|mclo\.gs/""", RegexOption.IGNORE_CASE)
         const val REQUEST_LOG = "Please include a sanitized startup log or stack trace. Remove tokens, addresses and personal details first."
     }
