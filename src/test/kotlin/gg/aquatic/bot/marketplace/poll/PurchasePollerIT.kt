@@ -1,5 +1,12 @@
 package gg.aquatic.bot.marketplace.poll
 
+import gg.aquatic.bot.marketplace.voxel.VoxelClient
+import gg.aquatic.bot.marketplace.voxel.VoxelProvider
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.expiry.ExpiryFixture
@@ -181,6 +188,28 @@ class PurchasePollerIT {
 
         assertEquals(PurchaseLinkStatus.REFUNDED, row(first).status)
         assertEquals(true, blacklisted(first))
+    }
+
+    @Test
+    fun `Voxel outage retains the cursor and throttling pauses the provider across runs`() {
+        val payment = PaymentRef(Marketplace.POLYMART, "42-7")
+        link(holder, payment)
+        link(holder + 1, PaymentRef(Marketplace.POLYMART, "42-8"))
+        var status = HttpStatusCode.ServiceUnavailable
+        val engine = MockEngine { respond("", status, headersOf("Retry-After", "90")) }
+        VoxelClient("sample", HttpClient(engine)).use { client ->
+            val voxel = VoxelProvider(client)
+            run(poller(voxel))
+            assertEquals(1, engine.requestHistory.size)
+            assertEquals(PollState(0L, null), runBlocking { links.pollState(voxel.marketplace) })
+            status = HttpStatusCode.TooManyRequests
+            run(poller(voxel))
+            assertEquals(PollState(0L, clock.instant().plusSeconds(90)), runBlocking { links.pollState(voxel.marketplace) })
+            run(poller(voxel))
+            assertEquals(2, engine.requestHistory.size)
+            assertEquals(0, row(payment).misses)
+            assertNull(row(payment).lastSeenAt)
+        }
     }
 
     @Test

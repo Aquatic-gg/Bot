@@ -1,5 +1,6 @@
 package gg.aquatic.bot.marketplace.voxel
 
+import gg.aquatic.bot.marketplace.ProviderResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -9,12 +10,13 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.time.Duration
 
 internal class VoxelClient(
     private val key: String,
@@ -29,27 +31,30 @@ internal class VoxelClient(
 ) : AutoCloseable {
     suspend fun authorize(nonce: String): String? {
         val response = post("generateUserVerifyURL", "service" to SERVICE, "nonce" to nonce)
-        val result = response?.get("result") as? JsonObject ?: return null
+        val result = (response as? ProviderResult.Ok)?.value?.get("result") as? JsonObject ?: return null
         val expected = "https://voxel.shop/account/verify-token?service=$SERVICE&nonce=$nonce&redirect="
         return expected.takeIf { result["url"] == JsonPrimitive(expected) }
     }
 
-    suspend fun identify(nonce: String, token: String): String? {
-        val response = post("verifyUser", "service" to SERVICE, "nonce" to nonce, "token" to token)
-        val result = response?.get("result") as? JsonObject ?: return null
-        return result.buyer()
-    }
-
-    suspend fun purchased(buyer: String, resource: String): Boolean? {
-        val response = post("getResourceUserData", "api_key" to key, "user_id" to buyer, "resource_id" to resource)
-            ?: return null
-        val listing = response["resource"] as? JsonObject ?: return null
-        if (response.buyer() != buyer || listing["id"] != JsonPrimitive(resource)) return null
-        return when {
-            listing["purchaseValid"] == JsonPrimitive(true) && listing["purchaseStatus"] == JsonPrimitive("Confirmed") -> true
-            listing["purchaseValid"] == JsonPrimitive(false) && listing["purchaseStatus"] != JsonPrimitive("Confirmed") -> false
-            else -> null
+    suspend fun identify(nonce: String, token: String): ProviderResult<String> =
+        post("verifyUser", "service" to SERVICE, "nonce" to nonce, "token" to token).decode {
+            (it["result"] as? JsonObject)?.buyer()
         }
+
+    suspend fun purchased(buyer: String, resource: String): ProviderResult<Unit> =
+        post("getResourceUserData", "api_key" to key, "user_id" to buyer, "resource_id" to resource).decode { response ->
+            val listing = response["resource"] as? JsonObject ?: return@decode null
+            if (response.buyer() != buyer || listing["id"] != JsonPrimitive(resource)) return@decode null
+            if (listing["purchaseValid"] != JsonPrimitive(true) || listing["purchaseStatus"] != JsonPrimitive("Confirmed")) return@decode null
+            Unit
+        }
+
+    private inline fun <T : Any> ProviderResult<JsonObject>.decode(read: (JsonObject) -> T?): ProviderResult<T> = when (this) {
+        is ProviderResult.Ok -> read(value)?.let { ProviderResult.Ok(it) }
+            ?: ProviderResult.Failed("Incomplete Voxel.shop record", unreadable = true)
+        is ProviderResult.Failed -> this
+        is ProviderResult.RateLimited -> this
+        ProviderResult.InvalidClaim -> ProviderResult.InvalidClaim
     }
 
     private fun JsonObject.buyer(): String? {
@@ -58,26 +63,32 @@ internal class VoxelClient(
         return id.content.takeIf { !id.isString && ID.matches(it) }
     }
 
-    private suspend fun post(endpoint: String, vararg fields: Pair<String, String>): JsonObject? = try {
+    private suspend fun post(endpoint: String, vararg fields: Pair<String, String>): ProviderResult<JsonObject> = try {
         http.preparePost("https://api.voxel.shop/v1/$endpoint/") {
             setBody(FormDataContent(Parameters.build {
                 append("stringify", "0")
                 for ((name, value) in fields) append(name, value)
             }))
         }.execute { response ->
-            if (response.status != HttpStatusCode.OK) return@execute null
-            val bytes = response.bodyAsChannel().readRemaining(65537L).readByteArray()
-            if (bytes.size > 65536) return@execute null
+            if (response.status == HttpStatusCode.TooManyRequests) {
+                val wait = response.headers["Retry-After"]?.toLongOrNull()?.takeIf { it > 0 }?.coerceAtMost(86400) ?: 60L
+                return@execute ProviderResult.RateLimited(Duration.ofSeconds(wait))
+            }
+            if (response.status != HttpStatusCode.OK) return@execute unavailable()
+            val bytes = response.bodyAsChannel().readBuffer(65537L).readByteArray()
+            if (bytes.size > 65536) return@execute unavailable()
             val body = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
             val envelope = body?.get("response") as? JsonObject
-            envelope?.takeIf { it["success"] == JsonPrimitive(true) }
+            if (envelope?.get("success") == JsonPrimitive(true)) ProviderResult.Ok(envelope) else unavailable()
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
         // Transport exceptions can include the submitted form. The caller reports a generic failure.
-        null
+        unavailable()
     }
+
+    private fun unavailable() = ProviderResult.Failed("Voxel.shop request failed")
 
     override fun close() = http.close()
 

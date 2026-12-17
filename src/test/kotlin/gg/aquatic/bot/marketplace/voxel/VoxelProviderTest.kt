@@ -141,8 +141,33 @@ class VoxelProviderTest {
             assertIs<ProviderResult.Failed>(provider.refresh(tracked))
             valid = "true"
             status = HttpStatusCode.ServiceUnavailable
-            assertIs<ProviderResult.Failed>(provider.verified(nonce, "proof", listings))
+            assertFalse(assertIs<ProviderResult.Failed>(provider.verified(nonce, "proof", listings)).unreadable)
+            assertFalse(assertIs<ProviderResult.Failed>(provider.refresh(tracked)).unreadable)
+            status = HttpStatusCode.TooManyRequests
+            assertIs<ProviderResult.RateLimited>(provider.verified(nonce, "proof", listings))
+            assertIs<ProviderResult.RateLimited>(provider.refresh(tracked))
         }
-        Unit
+    }
+
+    @Test
+    fun `one ambiguous resource discards all confirmed products`() = runTest {
+        var status = ""
+        val engine = MockEngine { request ->
+            val resource = (request.body as FormDataContent).formData["resource_id"]
+            val fields = when (resource) {
+                null -> """"result":{"user":{"id":7}}"""
+                "38" -> """"resource":{"id":"38","purchaseValid":true,"purchaseStatus":"Confirmed"},"user":{"id":7}"""
+                else -> """"resource":{"id":"39","purchaseValid":false$status},"user":{"id":7}"""
+            }
+            respond("""{"response":{"success":true,$fields}}""")
+        }
+        VoxelClient("sample", HttpClient(engine)).use { client ->
+            val provider = VoxelProvider(client)
+            for (raw in listOf("", "null", "3", "{}", "\"Unknown\"")) {
+                status = if (raw.isEmpty()) "" else ""","purchaseStatus":$raw"""
+                val result = provider.verified(nonce, "proof", listOf(listing, ListingRef(4, "39")))
+                assertIs<ProviderResult.Failed>(result)
+            }
+        }
     }
 }

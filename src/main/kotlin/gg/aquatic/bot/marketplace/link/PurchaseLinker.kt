@@ -25,8 +25,8 @@ import java.time.Instant
 /**
  * Gives a member the license a marketplace purchase stands for. One purchase links to one license: the license and the
  * purchase row are written together under a lock on the payment, so two members claiming it at once cannot both win.
- * A blacklisted member or payment is refused before anything is written. A payment that [otherClaims] gave to another member
- * is refused like one a purchase row holds.
+ * A blacklisted member or payment is refused before anything is written. A staff approval in [otherClaims]
+ * reserves the payment even for the same holder so a timed license cannot become permanent.
  */
 class PurchaseLinker(
     private val audited: AuditedTransactions,
@@ -70,9 +70,9 @@ class PurchaseLinker(
                 scope.noChange()
                 return@write LinkResult.AlreadyClaimed
             }
-            if (other != null && other != holderDiscordId) {
+            if (other != null) {
                 scope.noChange()
-                return@write conflict()
+                return@write if (other == holderDiscordId) LinkResult.ManuallyClaimed else conflict()
             }
             val license = licenses.create(scope, purchase.productId, holderDiscordId, source, expiresAt)
             val stored = links.insert(scope, purchase.payment, purchase.buyerRef, purchase.productId, license.id, expiresAt)

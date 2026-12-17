@@ -26,15 +26,12 @@ internal class VoxelProvider(private val client: VoxelClient) : MarketplaceProvi
     suspend fun verified(nonce: String, code: String, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>> {
         if (listings.distinctBy { it.externalId }.size != listings.size) return incomplete()
         if (!code.matches(Regex("[!-~]{1,512}"))) return ProviderResult.InvalidClaim
-        val buyer = client.identify(nonce, code) ?: return incomplete()
+        val buyer = client.identify(nonce, code).valueOr { return it }
         val purchases = mutableListOf<MarketplacePurchase>()
         for (listing in listings) {
             val payment = manualPayment(buyer, listing) ?: return incomplete()
-            when (client.purchased(buyer, listing.externalId)) {
-                true -> purchases += MarketplacePurchase(payment, buyer, listing.productId, null, PurchaseState.Active(null))
-                false -> continue
-                null -> return incomplete()
-            }
+            client.purchased(buyer, listing.externalId).valueOr { return it }
+            purchases += MarketplacePurchase(payment, buyer, listing.productId, null, PurchaseState.Active(null))
         }
         return ProviderResult.Ok(purchases)
     }
@@ -44,8 +41,15 @@ internal class VoxelProvider(private val client: VoxelClient) : MarketplaceProvi
         val resource = item.payment.reference.substringBefore('-')
         if (manualPayment(item.buyerRef, ListingRef(item.productId, resource)) != item.payment) return incomplete()
         // Voxel supplies no reliable reason for a missing confirmation. Never infer a refund or extend a timed license.
-        if (client.purchased(item.buyerRef, resource) != true) return incomplete()
+        client.purchased(item.buyerRef, resource).valueOr { return it }
         return ProviderResult.Ok(mapOf(item.payment to PurchaseState.Active(item.lastExpiresAt)))
+    }
+
+    private inline fun <T> ProviderResult<T>.valueOr(failed: (ProviderResult<Nothing>) -> Nothing): T = when (this) {
+        is ProviderResult.Ok -> value
+        is ProviderResult.Failed -> failed(this)
+        is ProviderResult.RateLimited -> failed(this)
+        ProviderResult.InvalidClaim -> failed(ProviderResult.InvalidClaim)
     }
 
     private fun incomplete() = ProviderResult.Failed("Incomplete Voxel.shop purchase data", unreadable = true)

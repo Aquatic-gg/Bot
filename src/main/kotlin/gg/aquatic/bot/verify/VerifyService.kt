@@ -157,6 +157,7 @@ class VerifyService(
             val fresh = outcomes.any { it is LinkResult.Linked }
             return Verification(if (fresh) VerifyText.linked(names) else VerifyText.ALREADY_LINKED, ConnectionResult.VERIFIED)
         }
+        if (LinkResult.ManuallyClaimed in outcomes) return Verification(VerifyText.ALREADY_LINKED)
         val (text, status) = when {
             LinkResult.AlreadyClaimed in outcomes -> VerifyText.CLAIMED to ConnectionResult.FAILED
             outcomes.any { it is LinkResult.Blacklisted } -> VerifyText.BLACKLISTED to ConnectionResult.FAILED

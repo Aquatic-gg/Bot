@@ -14,6 +14,9 @@ sealed interface LinkResult {
     /** Another member holds this purchase. The answer names no license, so it leaks nothing about them. */
     data object AlreadyClaimed : LinkResult
 
+    /** Staff already handled this payment for the same member, possibly with a time limit. */
+    data object ManuallyClaimed : LinkResult
+
     /** A temporary purchase whose end is already past. */
     data object Expired : LinkResult
 
