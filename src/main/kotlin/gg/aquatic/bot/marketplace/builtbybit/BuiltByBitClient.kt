@@ -76,6 +76,28 @@ class BuiltByBitClient(
         }
     }
 
+    /**
+     * Whether the token sees [resourceId]: one license of it, asked without a buyer filter, one row of one page. The only
+     * query that asks for everyone, bounded to a single row. True only when that row is a license of [resourceId]; an empty
+     * list and a row of another resource are both false, because BuiltByBit answers 200 with an empty list for a resource the
+     * token cannot see exactly as for one nobody bought, so an empty answer proves nothing.
+     *
+     * Live, read-only token, 2026-12-17: `licenses?resource_ids=R&per_page=1` gave `stats.total` = the true license count of R
+     * for all 18 resources of an account of 526 licenses, with a row whose `content_id` was R; an unknown or foreign
+     * resource gave 200 with an empty list. The stats of this query legitimately exceed [MAX_PAGES] pages, so the caps of
+     * [list] do not apply, while the counts must still be exact and agree with each other.
+     */
+    suspend fun probe(resourceId: Long): ProviderResult<Boolean> {
+        if (resourceId < 1) return ProviderResult.Failed("invalid id")
+        val query = ids("resource_ids", listOf(resourceId))
+        return when (val result = page("licenses", "license", query, 1, BuiltByBitLicenses::read, perPage = 1, probe = true)) {
+            is ProviderResult.Ok -> ProviderResult.Ok(result.value.rows.any { it.contentId == resourceId })
+            is ProviderResult.RateLimited -> ProviderResult.RateLimited(result.wait)
+            is ProviderResult.Failed -> result
+            ProviderResult.InvalidClaim -> ProviderResult.InvalidClaim
+        }
+    }
+
     private suspend fun <T : Any> list(
         endpoint: String,
         noun: String,
@@ -110,11 +132,13 @@ class BuiltByBitClient(
         query: String,
         page: Int,
         reader: (JsonElement) -> T?,
+        perPage: Int = PER_PAGE,
+        probe: Boolean = false,
     ): ProviderResult<Page<T>> {
-        val url = "$BASE/$endpoint?$query&page=$page&per_page=$PER_PAGE"
+        val url = "$BASE/$endpoint?$query&page=$page&per_page=$perPage"
         val request = FetchRequest(url, HOSTS, headers = mapOf("Authorization" to authorization))
         return when (val result = fetcher.fetch(request)) {
-            is FetchResult.Ok -> parse(result.body, endpoint, noun, page, reader)
+            is FetchResult.Ok -> parse(result.body, endpoint, noun, page, reader, perPage, probe)
             is FetchResult.Status -> when (result.code) {
                 HTTP_TOO_MANY_REQUESTS -> ProviderResult.RateLimited(clampRetry(result.retryAfter))
                 HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> ProviderResult.Failed("unauthorized")
@@ -133,8 +157,10 @@ class BuiltByBitClient(
         noun: String,
         page: Int,
         reader: (JsonElement) -> T?,
+        asked: Int,
+        probe: Boolean,
     ): ProviderResult<Page<T>> {
-        val root = JsonFields.parse(body) as? JsonObject ?: return ProviderResult.Failed("malformed body")
+        val root =JsonFields.parse(body) as? JsonObject ?: return ProviderResult.Failed("malformed body")
         if (root["result"] == JsonPrimitive("error")) {
             val limited = JsonFields.member(root, "error", "code") == JsonPrimitive("rate_limited")
             return ProviderResult.Failed(if (limited) "api error rate_limited" else "api error")
@@ -144,9 +170,9 @@ class BuiltByBitClient(
         val invalid = ProviderResult.Failed("inconsistent pagination", unreadable = true)
         val stats = JsonFields.member(root, "data", "stats") as? JsonObject ?: return invalid
         val maxPage = count(stats["max_page"]) ?: return invalid
-        if (maxPage > MAX_PAGES) return ProviderResult.Failed("too many pages", unreadable = true)
-        val perPage = count(stats["per_page"])?.takeIf { it in 1..PER_PAGE } ?: return invalid
-        val total = count(stats["total"])?.takeIf { it <= MAX_PAGES * perPage } ?: return invalid
+        if (!probe && maxPage > MAX_PAGES) return ProviderResult.Failed("too many pages", unreadable = true)
+        val perPage = count(stats["per_page"])?.takeIf { if (probe) it == asked else it in 1..PER_PAGE } ?: return invalid
+        val total = count(stats["total"])?.takeIf { probe || it <= MAX_PAGES * perPage } ?: return invalid
         if (count(stats["page"]) != page || page > maxPage.coerceAtLeast(1)) return invalid
         if (maxPage != (total + perPage - 1) / perPage || rows.size != minOf(perPage, total - (page - 1) * perPage)) return invalid
         val read = rows.map { reader(it) ?: return ProviderResult.Failed("malformed $noun", unreadable = true) }

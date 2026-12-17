@@ -131,6 +131,39 @@ class BuiltByBitClientTest {
         assertEquals(ProviderResult.Failed("timeout"), licenses(FakeFetcher().answer(url(1), FetchResult.Timeout)))
     }
 
+    private val probeUrl = "https://api.builtbybit.com/v2/resources/creator/licenses?resource_ids=42&page=1&per_page=1"
+
+    private fun probe(fetcher: FakeFetcher) = runBlocking { BuiltByBitClient(fetcher, token).probe(42L) }
+
+    private fun probeBody(resource: Int?, total: Int, perPage: Int = 1, maxPage: Int = total, rows: Int = if (resource == null) 0 else 1) =
+        """{"result":"success","data":{"licenses":[${(1..rows).joinToString(",") { """{"content_type":"resource","content_id":$resource,"buyer_id":7,"permanent":1,"active":true}""" }}],
+        "stats":{"total":$total,"page":1,"per_page":$perPage,"max_page":$maxPage}}}"""
+
+    @Test
+    fun `a probe proves a resource only by a license of that resource`() {
+        val live = FakeFetcher().answerJson(probeUrl, probeBody(42, 526))
+        assertEquals(ProviderResult.Ok(true), probe(live))
+        assertEquals(listOf(probeUrl), live.requests.map { it.url })
+        assertEquals(ProviderResult.Ok(false), probe(FakeFetcher().answerJson(probeUrl, probeBody(null, 0))))
+        assertEquals(ProviderResult.Ok(false), probe(FakeFetcher().answerJson(probeUrl, probeBody(43, 526))))
+    }
+
+    @Test
+    fun `a probe with inconsistent stats or a page size other than one fails`() {
+        val invalid = ProviderResult.Failed("inconsistent pagination", unreadable = true)
+        assertEquals(invalid, probe(FakeFetcher().answerJson(probeUrl, probeBody(42, 526, perPage = 100))))
+        assertEquals(invalid, probe(FakeFetcher().answerJson(probeUrl, probeBody(42, 526, maxPage = 5))))
+        assertEquals(invalid, probe(FakeFetcher().answerJson(probeUrl, probeBody(42, 526).replace("\"total\":526", "\"total\":526.5"))))
+        assertEquals(invalid, probe(FakeFetcher().answerJson(probeUrl, probeBody(42, 526, rows = 2))))
+        assertEquals(invalid, probe(FakeFetcher().answerJson(probeUrl, probeBody(null, 3, rows = 0))))
+        assertEquals(ProviderResult.Failed("invalid id"), runBlocking { BuiltByBitClient(FakeFetcher(), token).probe(0L) })
+    }
+
+    @Test
+    fun `a rate-limited probe carries the wait`() {
+        assertEquals(ProviderResult.RateLimited(Duration.ofSeconds(5)), probe(FakeFetcher().answer(probeUrl, FetchResult.Status(429, 5.seconds))))
+    }
+
     @Test
     fun `a rate limit carries the clamped wait and no request follows`() {
         val fetcher = FakeFetcher().answer(url(1), FetchResult.Status(429, 5.seconds))

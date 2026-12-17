@@ -14,7 +14,6 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -103,17 +102,6 @@ class PurchaseLinks(private val database: Database) {
             .map { it.toRecord() }
     }
 
-    /**
-     * The active purchase of [marketplace] next to [id], the one before it or else the one after it, read without locking; a one-row
-     * batch asks about it too, so an answer that lists neither is told from a refund.
-     */
-    suspend fun canaryFor(marketplace: Marketplace, id: Long): PurchaseRecord? = database.transaction {
-        val active = (MarketplacePurchaseTable.marketplace eq marketplace.name) and (MarketplacePurchaseTable.state eq PurchaseLinkStatus.ACTIVE.name)
-        MarketplacePurchaseTable.selectAll().where { active and (MarketplacePurchaseTable.id less id) }
-            .orderBy(MarketplacePurchaseTable.id, SortOrder.DESC).limit(1).singleOrNull()?.toRecord()
-            ?: MarketplacePurchaseTable.selectAll().where { active and (MarketplacePurchaseTable.id greater id) }
-                .orderBy(MarketplacePurchaseTable.id, SortOrder.ASC).limit(1).singleOrNull()?.toRecord()
-    }
 
     /** The status of the purchase of [payment] read without locking, or null when none is stored. */
     fun peekStatus(scope: AuditScope, payment: PaymentRef): PurchaseLinkStatus? = scope.tx.run {

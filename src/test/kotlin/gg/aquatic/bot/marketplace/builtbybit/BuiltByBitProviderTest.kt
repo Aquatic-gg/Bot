@@ -9,11 +9,15 @@ import gg.aquatic.bot.marketplace.TrackedPurchase
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.punishment.PaymentRef
 import gg.aquatic.bot.stats.source.FakeFetcher
+import gg.aquatic.bot.stats.fetch.FetchResult
+import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.runBlocking
+import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.seconds
 
 class BuiltByBitProviderTest {
     private val base = "https://api.builtbybit.com/v2/resources/creator"
@@ -30,7 +34,8 @@ class BuiltByBitProviderTest {
     private fun purchases(buyer: Int, tid: String?) = """{"result":"success","data":{"purchases":[{"purchase_id":900,"content_type":"resource","content_id":42,"buyer_id":$buyer,"external_tid":${tid?.let { "\"$it\"" }}}],"stats":{"page":1,"per_page":100,"total":1,"max_page":1}}}"""
 
     private val noPurchases = """{"result":"success","data":{"purchases":[],"stats":{"page":1,"per_page":100,"total":0,"max_page":0}}}"""
-    private val oneLicense = """{"result":"success","data":{"licenses":[{"content_type":"resource","content_id":42,"buyer_id":7,"permanent":true,"active":true}],"stats":{"page":1,"per_page":100,"total":1,"max_page":1}}}"""
+    private val emptyList = """{"result":"success","data":{"licenses":[],"stats":{"page":1,"per_page":100,"total":0,"max_page":0}}}"""
+    private val oneLicense ="""{"result":"success","data":{"licenses":[{"content_type":"resource","content_id":42,"buyer_id":7,"permanent":true,"active":true}],"stats":{"page":1,"per_page":100,"total":1,"max_page":1}}}"""
 
     @Test
     fun `a purchase the licenses answer does not return is reported absent, one it returns keeps its state`() {
@@ -47,6 +52,7 @@ class BuiltByBitProviderTest {
             mapOf(tracked[0].payment to PurchaseState.Active(null), tracked[1].payment to PurchaseState.Absent),
             assertIs<ProviderResult.Ok<Map<PaymentRef, PurchaseState>>>(result).value,
         )
+        assertEquals(listOf(url), fetcher.requests.map { it.url })
     }
 
     @Test
@@ -146,9 +152,64 @@ class BuiltByBitProviderTest {
             TrackedPurchase(2, PaymentRef(Marketplace.BUILTBYBIT, "43-7"), "7", 6L, 11L, null),
         )
         val fetcher = FakeFetcher().answerJson("$base/licenses?resource_ids=42,43&buyer_ids=7,8$tail", oneLicense)
+            .answerJson(probeUrl(43), emptyProbe)
         val result = runBlocking { provider(fetcher).refresh(tracked) }
 
-        assertEquals(ProviderResult.Ok(tracked.associate { it.payment to PurchaseState.Absent }), result)
+        assertEquals(
+            ProviderResult.Ok(mapOf(tracked[0].payment to PurchaseState.Absent, tracked[1].payment to PurchaseState.Unknown)),
+            result,
+        )
+    }
+
+    private fun probeUrl(resource: Int) = "$base/licenses?resource_ids=$resource&page=1&per_page=1"
+
+    private val emptyProbe = """{"result":"success","data":{"licenses":[],"stats":{"page":1,"per_page":1,"total":0,"max_page":0}}}"""
+
+    private fun probeOf(resource: Int) = """{"result":"success","data":{"licenses":[{"content_type":"resource","content_id":$resource,"buyer_id":9,"permanent":true,"active":true}],"stats":{"page":1,"per_page":1,"total":526,"max_page":526}}}"""
+
+    private val lone = listOf(TrackedPurchase(1, PaymentRef(Marketplace.BUILTBYBIT, "42-7"), "7", 5L, 10L, null))
+
+    private fun refresh(provider: BuiltByBitProvider, tracked: List<TrackedPurchase> = lone) = runBlocking { provider.refresh(tracked) }
+
+    @Test
+    fun `an absent purchase of a resource the token cannot be shown to see is unknown`() {
+        val fetcher = FakeFetcher().answerJson(licensesUrl, emptyList).answerJson(probeUrl(42), emptyProbe)
+
+        assertEquals(ProviderResult.Ok(mapOf(lone[0].payment to PurchaseState.Unknown)), refresh(provider(fetcher)))
+    }
+
+    @Test
+    fun `an absent purchase is absent once the probe finds a license of its resource`() {
+        val fetcher = FakeFetcher().answerJson(licensesUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
+
+        assertEquals(ProviderResult.Ok(mapOf(lone[0].payment to PurchaseState.Absent)), refresh(provider(fetcher)))
+    }
+
+    @Test
+    fun `no probe when the answer lists a license of the resource, and a proof is reused for four minutes`() {
+        val listed = FakeFetcher().answerJson(licensesUrl, oneLicense)
+        assertEquals(ProviderResult.Ok(mapOf(lone[0].payment to PurchaseState.Active(null))), refresh(provider(listed)))
+        assertEquals(listOf(licensesUrl), listed.requests.map { it.url })
+
+        val clock = MutableClock()
+        val fetcher = FakeFetcher().answerJson(licensesUrl, emptyList).answerJson(probeUrl(42), probeOf(42))
+        val provider = BuiltByBitProvider(BuiltByBitClient(fetcher, "test-token-not-real"), clock)
+        refresh(provider)
+        clock.advance(Duration.ofMinutes(3))
+        refresh(provider)
+        assertEquals(listOf(licensesUrl, probeUrl(42), licensesUrl), fetcher.requests.map { it.url })
+        clock.advance(Duration.ofMinutes(1))
+        refresh(provider)
+        assertEquals(listOf(licensesUrl, probeUrl(42), licensesUrl, licensesUrl, probeUrl(42)), fetcher.requests.map { it.url })
+    }
+
+    @Test
+    fun `a failing probe leaves the purchase unknown, a rate-limited probe rate-limits the refresh`() {
+        val failing = FakeFetcher().answerJson(licensesUrl, emptyList).answer(probeUrl(42), FetchResult.Timeout)
+        assertEquals(ProviderResult.Ok(mapOf(lone[0].payment to PurchaseState.Unknown)), refresh(provider(failing)))
+
+        val limited = FakeFetcher().answerJson(licensesUrl, emptyList).answer(probeUrl(42), FetchResult.Status(429, 5.seconds))
+        assertEquals(ProviderResult.RateLimited(Duration.ofSeconds(5)), refresh(provider(limited)))
     }
 
     @Test

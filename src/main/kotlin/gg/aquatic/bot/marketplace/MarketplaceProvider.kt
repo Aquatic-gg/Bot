@@ -26,6 +26,9 @@ interface MarketplaceProvider {
     /** The purchases [claim] proves among the [listings] of this marketplace. */
     suspend fun lookup(claim: PurchaseClaim, listings: List<ListingRef>): ProviderResult<List<MarketplacePurchase>>
 
-    /** The current state of every purchase in [tracked]; a purchase the answer does not list is [PurchaseState.Absent]. */
+    /**
+     * The current state of every purchase in [tracked]; a purchase the answer does not list is [PurchaseState.Absent], and one
+     * the provider cannot judge (it could not prove it sees the listing) is [PurchaseState.Unknown] and counts no miss.
+     */
     suspend fun refresh(tracked: List<TrackedPurchase>): ProviderResult<Map<PaymentRef, PurchaseState>>
 }
