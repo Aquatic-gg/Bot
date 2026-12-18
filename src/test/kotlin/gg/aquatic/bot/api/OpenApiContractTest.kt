@@ -34,6 +34,7 @@ import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentType
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.subuser.SubuserStatus
+import gg.aquatic.bot.ticket.TicketQueue
 import gg.aquatic.bot.ticket.TicketPriority
 import gg.aquatic.bot.ticket.TicketStatus
 import java.time.Instant
@@ -104,6 +105,7 @@ class OpenApiContractTest {
         mockk<LicenseService>(),
         mockk<SubuserService>(),
         mockk<UserLookup>(),
+        mockk<TicketQueue>(),
         mockk<PunishmentService>(),
         mockk<MemberStandings>(),
         mockk<AuditQuery>(),
