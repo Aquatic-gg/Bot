@@ -9,6 +9,7 @@ import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.ServiceAuth
 import gg.aquatic.bot.api.service.StaffAuthorizer
 import gg.aquatic.bot.api.service.StaffCaller
+import gg.aquatic.bot.api.write.PathParams
 import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.http.HttpRoutes
