@@ -73,7 +73,16 @@ class ReleaseAnnouncer(
     private suspend fun announce(queued: ReleaseClaim) {
         val tag = queued.tag
         try {
-            val claim = claims.find(queued.productId, tag)?.takeIf { it.status == ReleaseClaimStatus.PENDING } ?: return
+            val claim = claims.find(queued.productId, tag) ?: return
+            if (claim.status != ReleaseClaimStatus.PENDING) {
+                // A row older than the one-release rule for v1.2.0 and 1.2.0: the release is settled under its other spelling,
+                // so this one would come back with every retry pass and never be posted.
+                if (claim.tag != tag) {
+                    claims.markDropped(queued.productId, tag)
+                    logger.info("Release {} of product {} is not announced, it is settled as {}", tag, queued.productId, claim.tag)
+                }
+                return
+            }
             val product = products().firstOrNull { it.id == claim.productId }
             if (product == null || product.status != ProductStatus.ACTIVE) {
                 claims.markDropped(claim.productId, claim.tag)

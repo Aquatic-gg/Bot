@@ -239,6 +239,24 @@ class ReleaseAnnouncerTest {
     }
 
     @Test
+    fun `a pending row of a release posted under its other spelling is dropped instead of posted or retried`() {
+        runBlocking { announcer.start() }
+        submit(claim("1.2.0"))
+        submit(claim("1.3.0"))
+        settled { channel.posts.size == 2 }
+        val older = claim("v1.2.0").copy(claimedAt = clock.instant().minusSeconds(60))
+        val newer = claim("v1.3.0").copy(claimedAt = clock.instant().plusSeconds(60))
+        claims.legacy(older)
+        claims.legacy(newer)
+
+        announcer.enqueue(older)
+        announcer.enqueue(newer)
+
+        assertEquals(listOf("Crates 1.2.0", "Crates 1.3.0"), channel.posts.map { it.title })
+        assertTrue(runBlocking { claims.pending(clock.instant().plusSeconds(3600), ReleaseRetryJob.MAX_ATTEMPTS) }.isEmpty())
+    }
+
+    @Test
     fun `a channel the bot cannot reach posts nothing and keeps every attempt`() {
         channel.available = false
         runBlocking { announcer.start() }

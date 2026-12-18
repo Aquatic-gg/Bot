@@ -104,6 +104,29 @@ class DatabaseReleaseClaimsIT {
     }
 
     @Test
+    fun `a pending row beside the posted other spelling of its tag finds the posted one and leaves the retry once dropped`() = runBlocking {
+        val id = product("crates-twin")
+        claims.claim(claim(id, tag = "1.0.0"))
+        claims.markPosted(id, "1.0.0", 55L, at.plusSeconds(5))
+        // A row from before both spellings became one release; claim() refuses it today.
+        database.transaction {
+            exec(
+                "INSERT INTO release_claims (product_id, tag, title, body, published_at, status, attempts, claimed_at) " +
+                    "VALUES ($id, 'v1.0.0', 'Crates v1.0.0', 'Changes', now(), 'PENDING', 0, TIMESTAMPTZ '2026-03-01T11:00:00Z')",
+            )
+        }
+
+        assertEquals(listOf("v1.0.0"), claims.pending(at.plusSeconds(3600), 5).filter { it.productId == id }.map { it.tag })
+        assertEquals("1.0.0", claims.find(id, "v1.0.0")?.tag)
+        assertEquals(ReleaseClaimStatus.POSTED, claims.find(id, "v1.0.0")?.status)
+
+        claims.markDropped(id, "v1.0.0")
+
+        assertEquals(emptyList(), claims.pending(at.plusSeconds(3600), 5).filter { it.productId == id })
+        assertEquals(ReleaseClaimStatus.POSTED, claims.find(id, "1.0.0")?.status)
+    }
+
+    @Test
     fun `pending lists claims that are old enough and not out of attempts`() = runBlocking {
         val id = product("crates-pending")
         claims.claim(claim(id, "v1"))

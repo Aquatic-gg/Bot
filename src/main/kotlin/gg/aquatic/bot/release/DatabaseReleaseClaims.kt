@@ -38,7 +38,8 @@ class DatabaseReleaseClaims(private val database: Database) : ReleaseClaims {
     }
 
     override suspend fun find(productId: Long, tag: String): ReleaseClaim? = database.transaction {
-        ReleaseClaimTable.selectAll().where { sameRelease(productId, tag) }.orderBy(ReleaseClaimTable.claimedAt, SortOrder.ASC).firstOrNull()?.toClaim()
+        val spellings = ReleaseClaimTable.selectAll().where { sameRelease(productId, tag) }.orderBy(ReleaseClaimTable.claimedAt, SortOrder.ASC).map { it.toClaim() }
+        spellings.firstOrNull { it.status == ReleaseClaimStatus.POSTED } ?: spellings.firstOrNull()
     }
 
     override suspend fun markPosted(productId: Long, tag: String, messageId: Long, at: Instant): Boolean = database.transaction {

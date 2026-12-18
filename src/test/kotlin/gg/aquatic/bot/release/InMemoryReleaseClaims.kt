@@ -14,7 +14,15 @@ class InMemoryReleaseClaims : ReleaseClaims {
         true
     }
 
-    override suspend fun find(productId: Long, tag: String): ReleaseClaim? = synchronized(lock) { existing(productId, tag)?.let { rows[it] } }
+    override suspend fun find(productId: Long, tag: String): ReleaseClaim? = synchronized(lock) {
+        val spellings = ReleaseTag.spellings(tag).mapNotNull { rows[productId to it] }.sortedBy { it.claimedAt }
+        spellings.firstOrNull { it.status == ReleaseClaimStatus.POSTED } ?: spellings.firstOrNull()
+    }
+
+    /** Stores a pending row as the table held it before two spellings of a tag became one release, beside the other spelling. */
+    fun legacy(claim: ReleaseClaim) = synchronized(lock) {
+        rows[claim.productId to claim.tag] = claim.copy(status = ReleaseClaimStatus.PENDING, attempts = 0)
+    }
 
     private fun existing(productId: Long, tag: String): Pair<Long, String>? =
         ReleaseTag.spellings(tag).map { productId to it }.firstOrNull { it in rows }
