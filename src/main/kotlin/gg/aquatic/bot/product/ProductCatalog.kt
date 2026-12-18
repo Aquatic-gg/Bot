@@ -4,10 +4,12 @@ import gg.aquatic.bot.persistence.Database
 import org.jetbrains.exposed.v1.core.eq
 
 /** Read side of the products. Customer-facing code uses [publicProducts] only; the rest is for staff. */
-class ProductCatalog(private val database: Database) {
+class ProductCatalog(private val database: Database, private val versions: MarketplaceVersionSource? = null) {
     /** Active products as the public read model, ordered by slug. Archived products are never in it. */
-    suspend fun publicProducts(): List<ProductView> = database.transaction {
-        ProductQueries.load(this, ProductTable.status eq ProductStatus.ACTIVE.name).map(Product::toView)
+    suspend fun publicProducts(): List<ProductView> {
+        val products = database.transaction { ProductQueries.load(this, ProductTable.status eq ProductStatus.ACTIVE.name) }
+        val byProduct = versions?.of(products).orEmpty()
+        return products.map { it.toView().copy(marketplaceVersions = byProduct[it.id].orEmpty()) }
     }
 
     /** Every product including archived ones, ordered by slug. */

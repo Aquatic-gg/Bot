@@ -24,6 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class StaffPermissionRoutesTest {
     private val clock = MutableClock(Instant.ofEpochSecond(1_700_000_000))
@@ -48,6 +49,9 @@ class StaffPermissionRoutesTest {
                 mapOf(
                     MANAGER_ROLE to setOf(Permission.PRODUCTS_MANAGE, Permission.AUDIT_READ),
                     VIEWER_ROLE to setOf(Permission.DASHBOARD_VIEW),
+                    TICKETS_ROLE to setOf(Permission.TICKETS_READ),
+                    EVERYTHING_ROLE to Permission.entries.toSet(),
+                    OTHERS_ROLE to Permission.entries.toSet() - Permission.TICKETS_READ,
                 ),
             ),
             RejectionAudit(trail, clock),
@@ -101,6 +105,22 @@ class StaffPermissionRoutesTest {
         assertEquals("""{"userId":"$STAFF","permissions":[]}""", unmapped.bodyAsText())
         assertEquals(HttpStatusCode.OK, absent.status)
         assertEquals("""{"userId":"$STAFF","permissions":[]}""", absent.bodyAsText())
+    }
+
+    @Test
+    fun `tickets read is listed for a role mapped to it and for every key, and not for a role with every other key`() = testApplication {
+        serve()
+
+        lookup = { MemberRoles.Member(setOf(TICKETS_ROLE)) }
+        val mapped = call(timestamp = "1700000000")
+        lookup = { MemberRoles.Member(setOf(EVERYTHING_ROLE)) }
+        val everything = call(timestamp = "1700000001")
+        lookup = { MemberRoles.Member(setOf(OTHERS_ROLE)) }
+        val others = call(timestamp = "1700000002")
+
+        assertEquals("""{"userId":"$STAFF","permissions":["tickets.read"]}""", mapped.bodyAsText())
+        assertTrue("\"tickets.read\"" in everything.bodyAsText())
+        assertFalse("tickets.read" in others.bodyAsText())
     }
 
     @Test
@@ -223,5 +243,8 @@ class StaffPermissionRoutesTest {
         const val MANAGER_ROLE = 111111111111111111L
         const val VIEWER_ROLE = 222222222222222222L
         const val UNMAPPED_ROLE = 333333333333333333L
+        const val TICKETS_ROLE = 444444444444444444L
+        const val EVERYTHING_ROLE = 555555555555555555L
+        const val OTHERS_ROLE = 666666666666666666L
     }
 }

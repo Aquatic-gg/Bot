@@ -12,6 +12,7 @@ import gg.aquatic.bot.lookup.LicenseDetail
 import gg.aquatic.bot.lookup.PunishmentHistory
 import gg.aquatic.bot.lookup.UserProfile
 import gg.aquatic.bot.punishment.Punishment
+import gg.aquatic.bot.ticket.TicketPage
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -94,6 +95,38 @@ object StaffJson {
 
     fun paymentAdded(punishmentId: Long): JsonObject =
         JsonObject(linkedMapOf("punishmentId" to id(punishmentId), "paymentAdded" to JsonPrimitive(true)))
+
+    /**
+     * One page of the staff ticket queue: ids, state, product, times, the opener and the claimer by id and display name, and
+     * the link to the ticket's channel. No message, transcript, attachment or log link is ever read into it.
+     */
+    fun ticketPage(page: TicketPage, guildId: Long): JsonObject = JsonObject(
+        linkedMapOf(
+            "tickets" to JsonArray(page.tickets.map { ticketRow(it, guildId) }),
+            "nextBefore" to (page.nextBefore?.let(::id) ?: JsonNull),
+        ),
+    )
+
+    private fun ticketRow(entry: TicketPage.Entry, guildId: Long): JsonObject = JsonObject(
+        linkedMapOf(
+            "id" to id(entry.id),
+            "opener" to ticketMember(entry.opener),
+            "categoryId" to (entry.categoryId?.let(::id) ?: JsonNull),
+            "product" to product(entry.product),
+            "state" to JsonPrimitive(entry.state.name.lowercase()),
+            "assignee" to (entry.assignee?.let(::ticketMember) ?: JsonNull),
+            "openedAt" to instant(entry.openedAt),
+            "lastActivityAt" to instant(entry.lastActivityAt),
+            "channelUrl" to (entry.threadId?.let { JsonPrimitive("https://discord.com/channels/$guildId/$it") } ?: JsonNull),
+        ),
+    )
+
+    private fun ticketMember(member: TicketPage.Member): JsonObject = JsonObject(
+        linkedMapOf(
+            "userId" to (member.userId?.let(::id) ?: JsonNull),
+            "displayName" to (member.displayName?.let(::JsonPrimitive) ?: JsonNull),
+        ),
+    )
 
     /**
      * One page of the audit trail with exactly what `/audit` shows of each entry (time, actor, action, reason, the names of

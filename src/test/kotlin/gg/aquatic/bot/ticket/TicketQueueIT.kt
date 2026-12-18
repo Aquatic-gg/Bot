@@ -1,0 +1,275 @@
+package gg.aquatic.bot.ticket
+
+import gg.aquatic.bot.api.staff.StaffJson
+import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.privacy.ErasureResult
+import gg.aquatic.bot.privacy.ErasureService
+import gg.aquatic.bot.staff.MemberNames
+import gg.aquatic.bot.staff.audit.StaffAuditAction
+import gg.aquatic.bot.testkit.RecordingAuditTrail
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import gg.aquatic.bot.product.ProductTable
+import org.jetbrains.exposed.v1.core.QueryBuilder
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.jdbc.update
+import org.junit.jupiter.api.Tag
+import java.time.Duration
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@Tag("integration")
+class TicketQueueIT {
+    private val fixtures = TicketFixtures()
+    private val store = fixtures.store(maxOpen = 10)
+    private val crates = fixtures.product("crates")
+    private val trail = RecordingAuditTrail()
+    private val asked = mutableListOf<Set<Long>>()
+    private var lookup: suspend (Set<Long>) -> Map<Long, String> = { emptyMap() }
+    private val queue = TicketQueue(fixtures.database, trail, fixtures.clock, MemberNames { ids -> asked += ids; lookup(ids) }, GUILD)
+    private val erasure = ErasureService(fixtures.database, fixtures.clock)
+    private var threads = 9_000_000_000L
+
+    private fun ticketRow(page: TicketPage): JsonObject =
+        StaffJson.ticketPage(page, GUILD).getValue("tickets").jsonArray.single().jsonObject
+
+    private fun open(opener: Long): Ticket {
+        fixtures.clock.advance(Duration.ofHours(1))
+        val pending = assertIs<OpenResult.Opened>(runBlocking { store.open(fixtures.newTicket(opener, crates)) }).ticket
+        return assertNotNull(runBlocking { store.attachThread(pending.id, threads++) })
+    }
+
+    private fun list(filter: TicketQueueFilter = TicketQueueFilter(), before: Long? = null, limit: Int = 25): TicketPage =
+        runBlocking { queue.list(Actor.Staff(STAFF), setOf(1L), filter, before, limit, PATH) }
+
+    @Test
+    fun `a page names its members with one lookup and a failing lookup leaves the names null`() {
+        val first = open(701L)
+        val second = open(702L)
+        runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.claim(it, second.id, STAFF) } }
+        lookup = { mapOf(702L to "Second", STAFF to "Staffer") }
+
+        val named = list()
+
+        assertEquals(listOf(second.id, first.id), named.tickets.map { it.id })
+        assertEquals(listOf(setOf(701L, 702L, STAFF)), asked)
+        assertEquals(TicketPage.Member(702L, "Second"), named.tickets[0].opener)
+        assertEquals(TicketPage.Member(STAFF, "Staffer"), named.tickets[0].assignee)
+        assertEquals(TicketPage.Member(701L, null), named.tickets[1].opener)
+        assertNull(named.tickets[1].assignee)
+
+        lookup = { error("gateway down") }
+        val failed = list()
+
+        assertEquals(listOf(second.id, first.id), failed.tickets.map { it.id })
+        assertNull(failed.tickets[0].opener.displayName)
+    }
+
+    @Test
+    fun `pages concatenate and the last one has no continuation`() {
+        val ids = (1..5).map { open(800L + it).id }.reversed()
+
+        val one = list(limit = 2)
+        val two = list(before = one.nextBefore, limit = 2)
+        val three = list(before = two.nextBefore, limit = 2)
+
+        assertEquals(ids, (one.tickets + two.tickets + three.tickets).map { it.id })
+        assertEquals(ids[1], one.nextBefore)
+        assertNull(three.nextBefore)
+    }
+
+    @Test
+    fun `an erased opener has no user id and no channel link`() {
+        val ticket = open(711L)
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) }
+            erasure.transcripts.save(ticket, ThreadHistory(listOf(TranscriptLine(fixtures.clock.instant(), "Sam", "hello", authorId = 711L)), truncated = false))
+            erasure.transcripts.settle(ticket.id, TranscriptState.DELIVERED)
+            assertEquals(ErasureResult.ERASED, erasure.confirm(erasure.request(711L), STAFF, true))
+        }
+        lookup = { mapOf(711L to "Gone") }
+
+        val page = list(TicketQueueFilter(state = TicketQueueFilter.State.CLOSED))
+
+        assertEquals(TicketPage.Member(null, null), page.tickets.single().opener)
+        assertNull(page.tickets.single().threadId)
+        assertEquals(emptyList(), asked)
+        assertEquals(JsonNull, ticketRow(page).getValue("channelUrl"))
+    }
+
+    @Test
+    fun `a ticket with a transcript and a log link exposes none of their text`() {
+        fixtures.clock.advance(Duration.ofHours(1))
+        val pending = assertIs<OpenResult.Opened>(
+            runBlocking { store.open(NewTicket(721L, crates, "1.21.4", "Paper", "4.2.0", "https://mclo.gs/aBc1234")) },
+        ).ticket
+        val ticket = assertNotNull(runBlocking { store.attachThread(pending.id, threads++) })
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) }
+            erasure.transcripts.save(
+                ticket,
+                ThreadHistory(listOf(TranscriptLine(fixtures.clock.instant(), "Sam", "secret-message-text", listOf("secret-attachment"), 7L)), truncated = false),
+            )
+        }
+
+        val page = list(TicketQueueFilter(state = TicketQueueFilter.State.CLOSED))
+        val wire = StaffJson.ticketPage(page, GUILD)
+
+        for (leaked in listOf("secret-message-text", "secret-attachment", "mclo.gs", "aBc1234", "1.21.4", "Paper", "4.2.0")) {
+            assertFalse(leaked in wire.toString(), leaked)
+        }
+        assertEquals(
+            setOf("id", "opener", "categoryId", "product", "state", "assignee", "openedAt", "lastActivityAt", "channelUrl"),
+            ticketRow(page).keys,
+        )
+        assertEquals("https://discord.com/channels/$GUILD/${ticket.threadId}", ticketRow(page).getValue("channelUrl").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `an erased claimer leaves a claimed ticket with an assignee that has no user id`() {
+        val claimed = open(731L)
+        val unclaimed = open(732L)
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(612L), fixtures.reason) { store.claim(it, claimed.id, 612L) }
+            fixtures.audited.write(Actor.Staff(612L), fixtures.reason) { store.close(it, claimed.id, 612L, CloseKind.STAFF) }
+            assertEquals(ErasureResult.ERASED, erasure.confirm(erasure.request(612L), STAFF, true))
+        }
+        lookup = { mapOf(612L to "Gone") }
+
+        val closed = list(TicketQueueFilter(state = TicketQueueFilter.State.CLOSED))
+        val open = list()
+
+        assertEquals(TicketPage.Member(null, null), closed.tickets.single().assignee)
+        assertEquals(unclaimed.id, open.tickets.single().id)
+        assertNull(open.tickets.single().assignee)
+        val assignee = ticketRow(closed).getValue("assignee").jsonObject
+        assertEquals(JsonNull, assignee.getValue("userId"))
+        assertEquals(JsonNull, assignee.getValue("displayName"))
+        assertEquals(JsonNull, ticketRow(open).getValue("assignee"))
+    }
+
+    @Test
+    fun `a filter nothing can satisfy answers an empty page`() {
+        open(741L)
+        val other = fixtures.product("wings")
+
+        assertEquals(emptyList(), list(TicketQueueFilter(assigneeId = 999_999L)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(categoryId = 123L)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(productId = other, categoryId = 123L)).tickets)
+    }
+
+    @Test
+    fun `every indexed filter is served by its index and never by a walk of the primary key`() {
+        val rare = fixtures.product("rare")
+        val wings = fixtures.product("wings")
+        val scarce = fixtures.product("scarce")
+        val scarcer = fixtures.product("scarcer")
+        runBlocking {
+            fixtures.database.transaction {
+                ProductTable.update({ ProductTable.id eq rare }) { it[ticketCategoryId] = CATEGORY }
+                ProductTable.update({ ProductTable.id inList listOf(scarce, scarcer) }) { it[ticketCategoryId] = MULTI_CATEGORY }
+                exec("INSERT INTO subjects (discord_user_id) VALUES (1), (2)", explicitStatementType = StatementType.INSERT)
+                exec(
+                    """
+                    INSERT INTO tickets (opener_subject, product_id, status, priority, mc_version, server_software, plugin_version,
+                                         opened_at, last_activity_at, claimed_by_subject)
+                    SELECT (SELECT id FROM subjects WHERE discord_user_id = 1),
+                           CASE WHEN n % 50 = 0 THEN $rare WHEN n % 70 = 0 THEN $scarce WHEN n % 90 = 0 THEN $scarcer WHEN n % 2 = 0 THEN $crates ELSE $wings END,
+                           CASE WHEN n % 60 = 0 THEN 'OPEN' ELSE 'CLOSED' END,
+                           'NORMAL', '1.21.4', 'Paper', '4.2.0',
+                           now() - n * interval '1 minute', now() - n * interval '1 minute',
+                           CASE WHEN n % 50 = 1 THEN (SELECT id FROM subjects WHERE discord_user_id = 2) END
+                    FROM generate_series(1, 6000) n
+                    """.trimIndent(),
+                    explicitStatementType = StatementType.INSERT,
+                )
+                exec("ANALYZE tickets", explicitStatementType = StatementType.OTHER)
+            }
+        }
+        val cases = mapOf(
+            "open" to (TicketQueueFilter() to listOf("tickets_activity", "tickets_open_by_opener")),
+            "closed and product" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, productId = rare) to listOf("tickets_status_product")),
+            "closed and category" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = CATEGORY) to listOf("tickets_status_product")),
+            "closed and assignee" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, assigneeId = 2L) to listOf("tickets_status_claimer")),
+        )
+
+        for ((name, case) in cases) {
+            val (filter, indexes) = case
+            val plan = explain(filter)
+
+            assertTrue(indexes.any { it in plan }, "$name should use one of $indexes:\n$plan")
+            assertFalse("tickets_pkey" in plan, "$name walks the primary key:\n$plan")
+            assertFalse("Seq Scan on tickets" in plan, "$name scans the table:\n$plan")
+        }
+
+        val several = TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = MULTI_CATEGORY)
+        val streams = explainStreams(setOf(scarce, scarcer))
+        assertEquals(2, streams.size)
+        for (plan in streams) {
+            assertTrue("tickets_status_product" in plan, "a product stream should use its index:\n$plan")
+            assertFalse("tickets_pkey" in plan, "a product stream walks the primary key:\n$plan")
+        }
+        val page = explain(several)
+        assertTrue("Index Cond: (id = ANY" in page, "the page should fetch its few ids by key:\n$page")
+        assertFalse("product_id = ANY" in page, "the page filters products over a walk:\n$page")
+        assertFalse("Seq Scan on tickets" in page, "the page scans the table:\n$page")
+        val rows = runBlocking { fixtures.database.transaction { TicketStore.queuePage(this, several, null, 50) } }
+        assertEquals(50, rows.size)
+        assertEquals(rows.map { it.id }.sortedDescending(), rows.map { it.id })
+        assertTrue(rows.all { it.productId in setOf(scarce, scarcer) })
+    }
+
+    private fun explainStreams(products: Set<Long>): List<String> = runBlocking {
+        fixtures.database.transaction {
+            TicketStore.productStreams(listOf(TicketTable.status eq "CLOSED"), products, 26).map { query ->
+                val lines = mutableListOf<String>()
+                exec("EXPLAIN ${query.prepareSQL(QueryBuilder(false))}", explicitStatementType = StatementType.SELECT) { rs ->
+                    while (rs.next()) lines += rs.getString(1)
+                }
+                lines.joinToString("\n")
+            }
+        }
+    }
+
+    private fun explain(filter: TicketQueueFilter): String = runBlocking {
+        fixtures.database.transaction {
+            val query = assertNotNull(TicketStore.queueQuery(this, filter, null, 26))
+            val lines = mutableListOf<String>()
+            exec("EXPLAIN ${query.prepareSQL(QueryBuilder(false))}", explicitStatementType = StatementType.SELECT) { rs ->
+                while (rs.next()) lines += rs.getString(1)
+            }
+            lines.joinToString("\n")
+        }
+    }
+
+    @Test
+    fun `an access is recorded with the filter kinds only`() {
+        open(901L)
+
+        list(TicketQueueFilter(assigneeId = 4242L, categoryId = 5151L))
+
+        val event = trail.of(StaffAuditAction.TICKET_LIST).single()
+        assertEquals("state,category,assignee", event.detail)
+        assertNull(event.subjectId)
+        assertEquals(PATH, event.path)
+    }
+
+    private companion object {
+        const val STAFF = 500L
+        const val GUILD = 77L
+        const val CATEGORY = 5151L
+        const val MULTI_CATEGORY = 5252L
+        const val PATH = "/api/v1/admin/tickets/search"
+    }
+}

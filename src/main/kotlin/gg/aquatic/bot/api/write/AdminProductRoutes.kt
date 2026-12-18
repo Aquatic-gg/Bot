@@ -145,9 +145,7 @@ class AdminProductRoutes(
     private fun pathSlug(call: RoutingCall): String =
         ProductRules.slug(call.pathParameters["slug"].orEmpty()).orInvalid(SLUG)
 
-    private fun pathMarketplace(call: RoutingCall): Marketplace =
-        Marketplace.entries.firstOrNull { it.name.equals(call.pathParameters["marketplace"], ignoreCase = true) }
-            ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, MARKETPLACE)
+    private fun pathMarketplace(call: RoutingCall): Marketplace = PathParams.marketplace(call, MARKETPLACE)
 
     private fun versionSource(change: Change<String>): Change<String> = checked(change, VERSION_SOURCE, ProductRules::versionSource)
 

@@ -82,6 +82,6 @@ class ReviewMigrationIT {
     }
 
     private companion object {
-        const val REVIEWS_VERSION = 23
+        const val REVIEWS_VERSION = 25
     }
 }

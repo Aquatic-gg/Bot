@@ -74,6 +74,16 @@ class DiscordService(
         return GuildMemberRoles.read(guild, userId)
     }
 
+    /**
+     * The display names of [ids] in one batched gateway request per hundred, never cached. No guild, a failure or a
+     * timeout gives an empty map and a member who left is absent, so the caller shows no name instead of failing.
+     */
+    suspend fun memberNames(ids: Set<Long>): Map<Long, String> {
+        if (ids.isEmpty()) return emptyMap()
+        val guild = jda?.getGuildById(guildId) ?: return emptyMap()
+        return GuildMemberRoles.names(guild, ids)
+    }
+
     override suspend fun start() {
         val listenerScope = CoroutineScope(
             SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, failure ->

@@ -166,7 +166,7 @@ class AdminProductRoutesTest {
         val response = call(HttpMethod.Post, CREATE, CREATE_BODY)
 
         assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("""{"slug":"aqua","name":"Aqua","versions":{"supported":null,"source":null},"listings":[]}""", response.bodyAsText())
+        assertEquals("""{"slug":"aqua","name":"Aqua","versions":{"supported":null,"source":null},"listings":[],"marketplaceVersions":[]}""", response.bodyAsText())
         assertEquals(Actor.Staff(STAFF), actor.captured)
         assertEquals("new product", reason.captured.text)
     }

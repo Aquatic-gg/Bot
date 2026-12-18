@@ -1,6 +1,7 @@
 package gg.aquatic.bot.api.read
 
 import gg.aquatic.bot.product.Listing
+import gg.aquatic.bot.product.MarketplaceVersionView
 import gg.aquatic.bot.product.ProductView
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -20,6 +21,18 @@ object ProductJson {
                 ),
             ),
             "listings" to JsonArray(view.listings.sortedBy { key(it) }.map(::listing)),
+            "marketplaceVersions" to JsonArray(view.marketplaceVersions.sortedBy { it.marketplace.name }.map(::marketplaceVersion)),
+        ),
+    )
+
+    private fun marketplaceVersion(version: MarketplaceVersionView): JsonObject = JsonObject(
+        linkedMapOf(
+            "marketplace" to JsonPrimitive(version.marketplace.name.lowercase()),
+            "version" to JsonPrimitive(version.version),
+            "releasedAt" to (version.releasedAt?.let { JsonPrimitive(it.toString()) } ?: JsonNull),
+            "url" to JsonPrimitive(version.url),
+            "checkedAt" to JsonPrimitive(version.checkedAt.toString()),
+            "stale" to JsonPrimitive(version.stale),
         ),
     )
 
