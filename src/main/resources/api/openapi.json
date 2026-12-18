@@ -663,11 +663,11 @@
             "description": "One page of reviews",
             "headers": {
               "ETag": { "$ref": "#/components/headers/ETag" },
-              "Cache-Control": { "description": "public, max-age=60", "schema": { "type": "string" } }
+              "Cache-Control": { "$ref": "#/components/headers/ReviewCacheControl" }
             },
-            "content": { "application/json": { "schema": { "type": "object" } } }
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewPage" } } }
           },
-          "304": { "description": "The If-None-Match tag still matches" },
+          "304": { "$ref": "#/components/responses/NotModified" },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "429": { "$ref": "#/components/responses/RateLimited" },
           "500": { "$ref": "#/components/responses/Internal" }
@@ -689,11 +689,11 @@
             "description": "One page of reviews",
             "headers": {
               "ETag": { "$ref": "#/components/headers/ETag" },
-              "Cache-Control": { "description": "public, max-age=60", "schema": { "type": "string" } }
+              "Cache-Control": { "$ref": "#/components/headers/ReviewCacheControl" }
             },
-            "content": { "application/json": { "schema": { "type": "object" } } }
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductReviewPage" } } }
           },
-          "304": { "description": "The If-None-Match tag still matches" },
+          "304": { "$ref": "#/components/responses/NotModified" },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "404": { "$ref": "#/components/responses/NotFoundProduct" },
           "429": { "$ref": "#/components/responses/RateLimited" },
@@ -711,9 +711,9 @@
           { "$ref": "#/components/parameters/BotActor" },
           { "$ref": "#/components/parameters/BotSignature" }
         ],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewSearchRequest" } } } },
         "responses": {
-          "200": { "description": "The page", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "200": { "description": "The page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminReviewPage" } } } },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
@@ -738,12 +738,12 @@
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
         "responses": {
-          "200": { "description": "The review after the call", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "200": { "description": "The review after the call", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminReview" } } } },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "description": "not_found (unknown review)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "review_deleted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "$ref": "#/components/responses/NotFoundReview" },
+          "409": { "$ref": "#/components/responses/ReviewDeleted" },
           "413": { "$ref": "#/components/responses/TooLarge" },
           "429": { "$ref": "#/components/responses/RateLimited" },
           "500": { "$ref": "#/components/responses/Internal" },
@@ -764,12 +764,12 @@
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
         "responses": {
-          "200": { "description": "The review after the call", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "200": { "description": "The review after the call", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminReview" } } } },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "description": "not_found (unknown review)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "review_deleted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "$ref": "#/components/responses/NotFoundReview" },
+          "409": { "$ref": "#/components/responses/ReviewDeleted" },
           "413": { "$ref": "#/components/responses/TooLarge" },
           "429": { "$ref": "#/components/responses/RateLimited" },
           "500": { "$ref": "#/components/responses/Internal" },
@@ -790,12 +790,12 @@
         ],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
         "responses": {
-          "200": { "description": "The review is deleted", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "200": { "description": "The review is deleted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewDeleted" } } } },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "description": "not_found (unknown review)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
-          "409": { "description": "review_visible", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "$ref": "#/components/responses/NotFoundReview" },
+          "409": { "$ref": "#/components/responses/ReviewVisible" },
           "413": { "$ref": "#/components/responses/TooLarge" },
           "429": { "$ref": "#/components/responses/RateLimited" },
           "500": { "$ref": "#/components/responses/Internal" },
@@ -806,17 +806,20 @@
     "/api/v1/admin/reviews/import": {
       "post": {
         "operationId": "importReviews",
-        "summary": "Store 1 to 100 staff-supplied reviews, given as rows or as CSV text with the same rules, in a body of at most 512 KiB (every other signed route keeps 16 KiB); needs reviews.moderate and a reason. Every row is checked first: any problem answers 400 invalid_rows listing row, field and problem, and nothing is written. Each row answers created, existing or deleted",
+        "summary": "Store 1 to 100 staff-supplied reviews, given as rows or as CSV text with the same rules, in a body of at most 512 KiB (every other signed route keeps 16 KiB); needs reviews.moderate and a reason. Every row is checked first: any problem answers 400 invalid_rows listing row, field and problem, and nothing is written. Each row answers created, existing or deleted. author, text and sourceUrl are stored as given and shown as untrusted plain text. Legacy reviews.json of the old site: name becomes author and review becomes text; id, handle, avatar and discordUserId are dropped (the avatar URL embeds a Discord id), and product, rating, date and sourceUrl stay empty, so such a row is a store-wide, unrated, undated review that lists after the dated ones",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
           { "$ref": "#/components/parameters/BotActor" },
           { "$ref": "#/components/parameters/BotSignature" }
         ],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewImportRequest" } } } },
         "responses": {
-          "200": { "description": "One result per uploaded row", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "400": { "description": "bad_request, invalid_field or invalid_rows (problems lists at most 100 of row, field, problem)", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "200": { "description": "One result per uploaded row", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReviewImportResult" } } } },
+          "400": {
+            "description": "bad_request or invalid_field (an Error), or invalid_rows (problems lists at most 100 of row, field, problem; nothing was written)",
+            "content": { "application/json": { "schema": { "oneOf": [ { "$ref": "#/components/schemas/Error" }, { "$ref": "#/components/schemas/InvalidRows" } ] } } }
+          },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "413": { "description": "payload_too_large: the body is over 512 KiB", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
@@ -1014,9 +1017,23 @@
     },
     "headers": {
       "ETag": { "description": "Strong validator of the body", "schema": { "type": "string" } },
-      "CacheControl": { "description": "public, max-age=60, stale-if-error=86400", "schema": { "type": "string" } }
+      "CacheControl": { "description": "public, max-age=60, stale-if-error=86400", "schema": { "type": "string" } },
+      "ReviewCacheControl": { "description": "public, max-age=60", "schema": { "type": "string" } }
     },
     "responses": {
+      "NotModified": { "description": "The If-None-Match tag still matches; the body is empty and the ETag and Cache-Control headers repeat" },
+      "NotFoundReview": {
+        "description": "not_found (unknown review)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "ReviewDeleted": {
+        "description": "review_deleted: the review was deleted for good and cannot be hidden or restored",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "ReviewVisible": {
+        "description": "review_visible: a visible marketplace review cannot be deleted; hide it first",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
       "RateLimited": {
         "description": "Too many requests; Retry-After gives the seconds to wait",
         "headers": { "Retry-After": { "schema": { "type": "string" } } },
@@ -1044,7 +1061,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Forbidden": {
-        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read, licenses.manage or audit.read), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
+        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read, licenses.manage, audit.read or reviews.moderate), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotFoundWrite": {
@@ -1655,12 +1672,13 @@
       "AuditTarget": {
         "type": "object",
         "required": ["kind"],
-        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), ACCESS has none",
+        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), REVIEW has reviewId, ACCESS has none",
         "properties": {
-          "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS"] },
+          "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS", "REVIEW"] },
           "productId": { "type": "string" },
           "slug": { "type": "string", "nullable": true },
           "licenseId": { "type": "string" },
+          "reviewId": { "type": "string" },
           "userId": { "type": "string", "nullable": true }
         }
       },
@@ -1712,6 +1730,200 @@
         "properties": {
           "amountMinor": { "type": "integer", "format": "int64", "description": "Minor currency units, 1999 is 19.99" },
           "currency": { "type": "string" }
+        }
+      },
+      "ReviewProduct": {
+        "type": "object",
+        "required": ["slug", "name"],
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" }
+        }
+      },
+      "Review": {
+        "type": "object",
+        "required": ["id", "product", "rating", "text", "author", "date", "origin", "marketplace", "verifiedBuyer", "sourceUrl"],
+        "description": "A review the website may show. It carries no buyer id and no marketplace review reference. text and author are untrusted plain text: escape them, never render them as markup",
+        "properties": {
+          "id": { "type": "integer", "format": "int64", "description": "Stable review id" },
+          "product": { "allOf": [ { "$ref": "#/components/schemas/ReviewProduct" } ], "nullable": true, "description": "Null for a store-wide review" },
+          "rating": { "type": "integer", "minimum": 1, "maximum": 5, "nullable": true, "description": "Null for an unrated review" },
+          "text": { "type": "string", "maxLength": 10000, "description": "Plain text, line breaks as \\n" },
+          "author": { "type": "string", "nullable": true, "description": "Display name as the source gave it; null while a marketplace name is unknown" },
+          "date": { "type": "string", "format": "date-time", "nullable": true, "description": "When the review was written; null when unknown. Undated reviews list after the dated ones" },
+          "origin": { "type": "string", "enum": ["MARKETPLACE", "IMPORTED"] },
+          "marketplace": { "type": "string", "enum": ["builtbybit", "spigotmc", "polymart"], "nullable": true, "description": "Null for an imported review" },
+          "verifiedBuyer": { "type": "boolean", "description": "True only for a marketplace review whose author holds a verified purchase badge" },
+          "sourceUrl": { "type": "string", "format": "uri", "nullable": true, "description": "Where the review can be read at its source" }
+        }
+      },
+      "ReviewAggregate": {
+        "type": "object",
+        "required": ["count", "rated", "average", "stars"],
+        "description": "Counts of the visible reviews of a scope. average and stars cover only the rated reviews, so an unrated import never changes them",
+        "properties": {
+          "count": { "type": "integer", "description": "Every visible review, rated or not" },
+          "rated": { "type": "integer", "description": "The visible reviews that have a rating" },
+          "average": { "type": "number", "nullable": true, "description": "Two decimals, half up; null when nothing is rated" },
+          "stars": {
+            "type": "object",
+            "required": ["1", "2", "3", "4", "5"],
+            "description": "Rated reviews per star count; every key is present",
+            "properties": {
+              "1": { "type": "integer" },
+              "2": { "type": "integer" },
+              "3": { "type": "integer" },
+              "4": { "type": "integer" },
+              "5": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "ReviewProductAggregate": {
+        "type": "object",
+        "required": ["slug", "name", "aggregate"],
+        "properties": {
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "aggregate": { "$ref": "#/components/schemas/ReviewAggregate" }
+        }
+      },
+      "ReviewPage": {
+        "type": "object",
+        "required": ["reviews", "nextCursor", "aggregate", "products"],
+        "properties": {
+          "reviews": { "type": "array", "items": { "$ref": "#/components/schemas/Review" } },
+          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null on the last page. Opaque" },
+          "aggregate": { "$ref": "#/components/schemas/ReviewAggregate" },
+          "products": { "type": "array", "items": { "$ref": "#/components/schemas/ReviewProductAggregate" }, "description": "The aggregate of every active product that has visible reviews, by slug" }
+        }
+      },
+      "ProductReviewPage": {
+        "type": "object",
+        "required": ["product", "reviews", "nextCursor", "aggregate"],
+        "properties": {
+          "product": { "$ref": "#/components/schemas/ReviewProduct" },
+          "reviews": { "type": "array", "items": { "$ref": "#/components/schemas/Review" } },
+          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null on the last page. Opaque" },
+          "aggregate": { "$ref": "#/components/schemas/ReviewAggregate" }
+        }
+      },
+      "ReviewModerationMark": {
+        "type": "object",
+        "nullable": true,
+        "required": ["at", "userId", "reason"],
+        "description": "The last hide or restore; null when the review was never moderated",
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "userId": { "type": "string", "nullable": true, "description": "Discord user id of the staff member; null once erased" },
+          "reason": { "type": "string" }
+        }
+      },
+      "AdminReview": {
+        "type": "object",
+        "required": ["id", "product", "rating", "text", "author", "date", "origin", "marketplace", "verifiedBuyer", "sourceUrl", "state", "moderation", "delisted", "contentPending", "firstSeenAt"],
+        "description": "A review as staff see it: every state, plus the moderation fields. text and author are untrusted plain text",
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "product": { "allOf": [ { "$ref": "#/components/schemas/ReviewProduct" } ], "nullable": true },
+          "rating": { "type": "integer", "minimum": 1, "maximum": 5, "nullable": true },
+          "text": { "type": "string", "nullable": true, "description": "Null while a marketplace review waits for its next poll and after deletion" },
+          "author": { "type": "string", "nullable": true },
+          "date": { "type": "string", "format": "date-time", "nullable": true },
+          "origin": { "type": "string", "enum": ["MARKETPLACE", "IMPORTED"] },
+          "marketplace": { "type": "string", "enum": ["builtbybit", "spigotmc", "polymart"], "nullable": true },
+          "verifiedBuyer": { "type": "boolean" },
+          "sourceUrl": { "type": "string", "format": "uri", "nullable": true },
+          "state": { "type": "string", "enum": ["VISIBLE", "HIDDEN", "DELETED"] },
+          "moderation": { "$ref": "#/components/schemas/ReviewModerationMark" },
+          "delisted": { "type": "boolean", "description": "The marketplace no longer lists the review" },
+          "contentPending": { "type": "boolean", "description": "The text has not been fetched yet; such a review is never public" },
+          "firstSeenAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AdminReviewPage": {
+        "type": "object",
+        "required": ["reviews", "nextCursor"],
+        "properties": {
+          "reviews": { "type": "array", "items": { "$ref": "#/components/schemas/AdminReview" } },
+          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null on the last page. Opaque" }
+        }
+      },
+      "ReviewSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional; no field is a reason",
+        "properties": {
+          "product": { "type": "string", "description": "Product slug, archived ones included; an unknown slug answers 404" },
+          "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "state": { "type": "string", "enum": ["VISIBLE", "HIDDEN", "DELETED"] },
+          "origin": { "type": "string", "enum": ["MARKETPLACE", "IMPORTED"] },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "A limit over 50 answers 400 invalid_field and is audited" },
+          "cursor": { "type": "string" }
+        }
+      },
+      "ReviewImportRequest": {
+        "type": "object",
+        "required": ["reason"],
+        "description": "Give rows or csv, not both; 1 to 100 rows",
+        "properties": {
+          "reason": { "$ref": "#/components/schemas/Reason" },
+          "rows": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/components/schemas/ReviewImportRow" } },
+          "csv": { "type": "string", "description": "RFC 4180 text with a header line naming the columns author,text,product,rating,date,source_url (in any order, a leading BOM is ignored; author and text are required, source_url is the row key sourceUrl)" }
+        }
+      },
+      "ReviewImportRow": {
+        "type": "object",
+        "required": ["author", "text"],
+        "description": "One staff-supplied review; unknown keys are refused",
+        "properties": {
+          "author": { "type": "string", "minLength": 1, "maxLength": 64, "description": "No control characters" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "Plain text, line breaks as \\n" },
+          "product": { "type": "string", "description": "Product slug, archived ones included; absent means store-wide" },
+          "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "date": { "type": "string", "description": "YYYY-MM-DD or an instant, from 2000-01-01 to tomorrow" },
+          "sourceUrl": { "type": "string", "maxLength": 512, "description": "https URL with a host and no credentials" }
+        }
+      },
+      "ReviewImportResult": {
+        "type": "object",
+        "required": ["rows"],
+        "properties": {
+          "rows": { "type": "array", "items": { "$ref": "#/components/schemas/ReviewImportRowResult" }, "description": "One entry per uploaded row, in order" }
+        }
+      },
+      "ReviewImportRowResult": {
+        "type": "object",
+        "required": ["row", "status", "id"],
+        "properties": {
+          "row": { "type": "integer", "minimum": 1, "description": "1-based among the data rows" },
+          "status": { "type": "string", "enum": ["created", "existing", "deleted"], "description": "existing: the same row was stored before; deleted: staff deleted it since, so it was not stored again" },
+          "id": { "type": "integer", "format": "int64" }
+        }
+      },
+      "InvalidRows": {
+        "type": "object",
+        "required": ["error", "problems"],
+        "properties": {
+          "error": { "type": "string", "enum": ["invalid_rows"] },
+          "problems": { "type": "array", "maxItems": 100, "items": { "$ref": "#/components/schemas/ReviewImportProblem" } }
+        }
+      },
+      "ReviewImportProblem": {
+        "type": "object",
+        "required": ["row", "field", "problem"],
+        "properties": {
+          "row": { "type": "integer", "nullable": true, "minimum": 1, "description": "Null when the problem is about the whole upload" },
+          "field": { "type": "string", "nullable": true },
+          "problem": { "type": "string" }
+        }
+      },
+      "ReviewDeleted": {
+        "type": "object",
+        "required": ["id", "state", "alreadyDeleted"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "state": { "type": "string", "enum": ["DELETED"] },
+          "alreadyDeleted": { "type": "boolean", "description": "True when the review was deleted before this call; no audit entry is written then" }
         }
       }
     }

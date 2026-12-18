@@ -113,7 +113,7 @@ class PublicReviewRoutes(
         return raw.takeIf { it.length <= MAX_LIMIT_DIGITS }?.toIntOrNull()?.takeIf { it in 1..MAX_LIMIT } ?: throw Invalid(LIMIT)
     }
 
-    private fun cursor(page: ReviewPage): JsonElement =ReviewJson.cursor(page.next?.encode())
+    private fun cursor(page: ReviewPage): JsonElement = ReviewJson.cursor(page.next?.encode())
 
     private companion object {
         const val LIMIT = "limit"
