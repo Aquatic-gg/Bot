@@ -25,5 +25,6 @@ internal object PunishmentTable : Table("punishments") {
     init {
         index("punishments_open_user", false, userDiscordId, filterCondition = { endedAt.isNull() })
         index("punishments_open_expiry", false, expiresAt, filterCondition = { endedAt.isNull() and expiresAt.isNotNull() })
+        index("punishments_open_newest", false, id, filterCondition = { endedAt.isNull() })
     }
 }

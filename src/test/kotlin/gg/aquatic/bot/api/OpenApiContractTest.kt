@@ -7,6 +7,7 @@ import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.staff.AuditRoutes
 import gg.aquatic.bot.api.staff.PunishmentRoutes
 import gg.aquatic.bot.api.staff.StaffJson
+import gg.aquatic.bot.api.staff.StaffListRoutes
 import gg.aquatic.bot.api.staff.TicketQueueRoutes
 import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.app.ServiceRoutes
@@ -14,8 +15,14 @@ import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.license.License
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseSource
+import gg.aquatic.bot.license.LicenseState
 import gg.aquatic.bot.license.LicenseStatus
+import gg.aquatic.bot.lookup.ActivePunishmentRow
 import gg.aquatic.bot.lookup.LicenseDetail
+import gg.aquatic.bot.lookup.LicenseRow
+import gg.aquatic.bot.lookup.Page
+import gg.aquatic.bot.lookup.SubuserRow
+import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.lookup.UserProfile
 import gg.aquatic.bot.product.ProductCatalog
@@ -117,6 +124,7 @@ class OpenApiContractTest {
         mockk<PunishmentService>(),
         mockk<MemberStandings>(),
         mockk<AuditQuery>(),
+        mockk<StaffLists>(),
         mockk<ProductCatalog>(),
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         RecordingAuditTrail(),
@@ -355,6 +363,96 @@ class OpenApiContractTest {
         assertEquals(AuditRoutes.FIELDS, propertyNames("AuditSearchRequest"))
         assertEquals(PunishmentRoutes.PUNISH_FIELDS + WriteBody.REASON, propertyNames("PunishRequest"))
         assertEquals(PunishmentRoutes.PARDON_FIELDS + WriteBody.REASON, propertyNames("PardonRequest"))
+    }
+
+    @Test
+    fun `the staff list request schemas list exactly the fields the routes read`() {
+        assertEquals(StaffListRoutes.FIELDS_LICENSES, propertyNames("LicenseSearchRequest"))
+        assertEquals(StaffListRoutes.FIELDS_SUBUSERS, propertyNames("SubuserSearchRequest"))
+        assertEquals(StaffListRoutes.FIELDS_PUNISHMENTS, propertyNames("ActivePunishmentSearchRequest"))
+    }
+
+    @Test
+    fun `the staff list page schemas have exactly the keys the rendered pages have, all required`() {
+        val licenses = StaffJson.licensePage(
+            Page(listOf(LicenseRow(1, null, ref, LicenseSource.MANUAL, LicenseStatus.ACTIVE, LicenseState.ACTIVE, false, null, 2)), "n:1"),
+        )
+        val grants = StaffJson.subuserPage(
+            Page(listOf(SubuserRow(1, 2, ref, null, 3, SubuserStatus.PENDING, Instant.EPOCH)), "1"),
+        )
+        val punishments = StaffJson.activePunishmentPage(
+            Page(
+                listOf(
+                    ActivePunishmentRow(1, PunishmentType.WARN, null, null, null, null, Instant.EPOCH, null),
+                    ActivePunishmentRow(2, PunishmentType.MUTE, 5, ref, "spam", Actor.Staff(9), Instant.EPOCH, Instant.EPOCH),
+                ),
+                null,
+            ),
+        )
+        val license = licenses.getValue("licenses").jsonArray.single().jsonObject
+        val grant = grants.getValue("grants").jsonArray.single().jsonObject
+        val rows = punishments.getValue("punishments").jsonArray.map { it.jsonObject }
+
+        assertEquals(licenses.keys, propertyNames("LicensePage"))
+        assertEquals(licenses.keys, requiredNames("LicensePage"))
+        assertEquals(license.keys, propertyNames("LicenseRow"))
+        assertEquals(license.keys, requiredNames("LicenseRow"))
+        assertEquals(grants.keys, propertyNames("SubuserPage"))
+        assertEquals(grants.keys, requiredNames("SubuserPage"))
+        assertEquals(grant.keys, propertyNames("SubuserRow"))
+        assertEquals(grant.keys, requiredNames("SubuserRow"))
+        assertEquals(punishments.keys, propertyNames("ActivePunishmentPage"))
+        assertEquals(punishments.keys, requiredNames("ActivePunishmentPage"))
+        assertEquals(rows.first().keys, propertyNames("ActivePunishmentRow"))
+        assertEquals(rows.first().keys, requiredNames("ActivePunishmentRow"))
+        assertEquals(JsonNull, rows.first().getValue("reason"))
+        assertEquals(JsonNull, rows.first().getValue("issuer"))
+        assertEquals(JsonNull, rows.first().getValue("product"))
+        assertEquals(JsonNull, license.getValue("holderId"))
+        assertEquals(JsonNull, license.getValue("expiresAt"))
+        assertEquals(setOf("kind", "userId"), rows.last().getValue("issuer").jsonObject.keys)
+        for (field in listOf("holderId", "expiresAt")) {
+            assertEquals(JsonPrimitive(true), property("LicenseRow", field)["nullable"], field)
+        }
+        for (field in listOf("reason", "memberId", "expiresAt")) {
+            assertEquals(JsonPrimitive(true), property("ActivePunishmentRow", field)["nullable"], field)
+        }
+        assertEquals(JsonPrimitive(true), property("SubuserRow", "holderId")["nullable"])
+        assertEquals(JsonPrimitive(true), referencedSchema("ActivePunishmentRow", "issuer")["nullable"])
+        assertEquals(JsonPrimitive(true), referencedSchema("ActivePunishmentRow", "product")["nullable"])
+    }
+
+    @Test
+    fun `the enums of the staff list schemas cover the Kotlin enums`() {
+        fun values(schema: String, field: String): Set<String> =
+            property(schema, field).getValue("enum").jsonArray.map { it.jsonPrimitive.content }.toSet()
+
+        assertEquals(LicenseState.entries.map { it.name.lowercase() }.toSet(), values("LicenseRow", "state"))
+        assertEquals(LicenseStatus.entries.map { it.name }.toSet(), values("LicenseRow", "status"))
+        assertEquals(LicenseSource.entries.map { it.name }.toSet(), values("LicenseRow", "source"))
+        assertEquals(PunishmentType.entries.map { it.name }.toSet(), values("ActivePunishmentRow", "type"))
+        assertEquals((SubuserStatus.entries - SubuserStatus.ENDED).map { it.name }.toSet(), values("SubuserRow", "status"))
+        assertEquals(setOf("newest", "expiry"), values("LicenseSearchRequest", "sort"))
+    }
+
+    @Test
+    fun `the staff list operations document the limit refusal and the unknown product`() {
+        val paths = spec.getValue("paths").jsonObject
+        val responses = { path: String ->
+            paths.getValue(path).jsonObject.getValue("post").jsonObject.getValue("responses").jsonObject
+        }
+        val summary = { path: String ->
+            paths.getValue(path).jsonObject.getValue("post").jsonObject.getValue("summary").jsonPrimitive.content
+        }
+
+        for (endpoint in listOf(ApiEndpoint.SEARCH_LICENSES, ApiEndpoint.SEARCH_SUBUSERS, ApiEndpoint.SEARCH_PUNISHMENTS)) {
+            assertEquals(true, "limit_exceeded" in summary(endpoint.path), endpoint.path)
+            assertEquals(true, "400" in responses(endpoint.path), endpoint.path)
+            assertEquals(true, "403" in responses(endpoint.path), endpoint.path)
+        }
+        assertEquals(true, "404" in responses(ApiEndpoint.SEARCH_LICENSES.path))
+        assertEquals(true, "404" in responses(ApiEndpoint.SEARCH_SUBUSERS.path))
+        assertEquals(true, ApiError.NOT_FOUND.code in spec.toString())
     }
 
     @Test

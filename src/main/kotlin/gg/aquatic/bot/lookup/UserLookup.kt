@@ -6,7 +6,6 @@ import gg.aquatic.bot.license.AccessPolicyStore
 import gg.aquatic.bot.license.License
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.persistence.Database
-import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.staff.audit.StaffAuditAction
 import gg.aquatic.bot.staff.audit.StaffAuditEvent
@@ -17,9 +16,7 @@ import gg.aquatic.bot.subuser.SubuserGrantStore
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.ticket.TicketStore
 import kotlinx.coroutines.CancellationException
-import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
-import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
@@ -118,12 +115,7 @@ class UserLookup(
 
     private fun ref(refs: Map<Long, UserProfile.ProductRef>, productId: Long) = refs[productId] ?: UserProfile.ProductRef(productId, "", "")
 
-    private fun products(tx: JdbcTransaction, ids: Collection<Long>): Map<Long, UserProfile.ProductRef> = tx.run {
-        val distinct = ids.toSet()
-        if (distinct.isEmpty()) return@run emptyMap()
-        ProductTable.selectAll().where { ProductTable.id inList distinct }
-            .associate { it[ProductTable.id] to UserProfile.ProductRef(it[ProductTable.id], it[ProductTable.slug], it[ProductTable.name]) }
-    }
+    private fun products(tx: JdbcTransaction, ids: Collection<Long>): Map<Long, UserProfile.ProductRef> = ProductRefs.read(tx, ids)
 
     private suspend fun record(
         actor: Actor.Staff,
