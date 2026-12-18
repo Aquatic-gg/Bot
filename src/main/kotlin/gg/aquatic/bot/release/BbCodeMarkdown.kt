@@ -17,24 +17,24 @@ internal object BbCodeMarkdown {
     private const val MAX_URL = 300
     private const val FENCE = "```"
     private const val NEUTRAL_SCHEME = ":/\u200B/"
+    private const val KEEP_SCHEME = '\uE000'
     private val DROPPED = setOf("img", "media", "attach", "video")
     private val STRIPPED = setOf(
         "size", "color", "font", "align", "center", "left", "right", "indent", "table", "tr", "td", "th", "highlight", "hr", "php", "html",
     )
     private val STRUCTURE = setOf("url", "code", "icode", "list", "quote", "heading", "*")
-    private val MARKS =mapOf("b" to "**", "i" to "*", "u" to "__", "s" to "~~", "spoiler" to "||")
+    private val MARKS = mapOf("b" to "**", "i" to "*", "u" to "__", "s" to "~~", "spoiler" to "||")
     private val ENTITIES = listOf("&amp;" to "&", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#039;" to "'")
 
     private class Open(val name: String, val close: String, val urlStart: Int = -1)
 
     fun convert(raw: String): String {
-        val text = raw.replace("\r\n", "\n").replace('\r', '\n')
+        val text = raw.replace("\r\n", "\n").replace('\r', '\n').replace(KEEP_SCHEME.toString(), "")
         val out = StringBuilder()
         val stack = ArrayList<Open>()
         var links = 0
         var quotes = 0
         var dropping = 0
-        var bareUrls = 0
         var codeUnclosed = false
         var inlineUnclosed = false
         var i = 0
@@ -50,14 +50,13 @@ internal object BbCodeMarkdown {
 
         fun closeEntry(entry: Open) {
             if (entry.name == "url" && entry.urlStart >= 0) {
-                bareUrls--
                 val candidate = out.substring(entry.urlStart)
                 out.setLength(entry.urlStart)
                 if (links < MAX_LINKS && safeUrl(candidate)) {
                     links++
-                    out.append('<').append(candidate).append('>')
+                    out.append('<').append(keepScheme(candidate)).append('>')
                 } else {
-                    out.append(neutralise(candidate))
+                    out.append(candidate)
                 }
             } else {
                 out.append(entry.close)
@@ -67,7 +66,7 @@ internal object BbCodeMarkdown {
                     quotes--
                     out.append('\n')
                 }
-                "img", "media", "attach", "video" -> dropping--
+                in DROPPED -> dropping--
             }
         }
 
@@ -99,14 +98,16 @@ internal object BbCodeMarkdown {
                             val stop = if (unclosed) -1 else text.indexOf(closer, i, ignoreCase = true)
                             if (stop < 0) {
                                 if (name == "code") codeUnclosed = true else inlineUnclosed = true
-                            } else if (dropping == 0) {
-                                val content = text.substring(i, stop).trim('\n')
-                                if (name == "code") {
-                                    lineStart()
-                                    out.append(FENCE).append('\n').append(content.replace(FENCE, "``\u200B`")).append('\n').append(FENCE)
-                                    newline()
-                                } else {
-                                    out.append('`').append(content.replace("`", "'").replace('\n', ' ')).append('`')
+                            } else {
+                                if (dropping == 0) {
+                                    val content = keepScheme(breakTicks(text.substring(i, stop).trim('\n')))
+                                    if (name == "code") {
+                                        lineStart()
+                                        out.append(FENCE).append('\n').append(content).append('\n').append(FENCE)
+                                        newline()
+                                    } else {
+                                        out.append('`').append(content.replace('\n', ' ')).append('`')
+                                    }
                                 }
                                 i = stop + closer.length
                             }
@@ -116,7 +117,7 @@ internal object BbCodeMarkdown {
                                 when (name) {
                                     "quote" -> quotes++
                                     in DROPPED -> dropping++
-                                    "url" -> if (entry.close.startsWith("](")) links++ else if (entry.urlStart >= 0) bareUrls++
+                                    "url" -> if (entry.close.startsWith("](")) links++
                                 }
                                 Unit
                             }
@@ -132,10 +133,10 @@ internal object BbCodeMarkdown {
                 i++
                 continue
             }
-            i = plain(text, i, out, bareUrls > 0, ::newline)
+            i = plain(text, i, out, ::newline)
         }
         while (stack.isNotEmpty()) closeEntry(stack.removeAt(stack.size - 1))
-        return out.toString().trim()
+        return out.toString().replace("://", NEUTRAL_SCHEME).replace(KEEP_SCHEME.toString(), "://").trim()
     }
 
     private fun open(
@@ -169,7 +170,7 @@ internal object BbCodeMarkdown {
                     target == null -> Open(name, "", out.length)
                     links < MAX_LINKS && safeUrl(target) -> {
                         out.append('[')
-                        Open(name, "]($target)")
+                        Open(name, "](${keepScheme(target)})")
                     }
                     else -> Open(name, "")
                 }
@@ -191,12 +192,8 @@ internal object BbCodeMarkdown {
     }
 
     /** Appends the character at [at], decoded and escaped, and returns the next index. */
-    private fun plain(text: String, at: Int, out: StringBuilder, insideBareUrl: Boolean, newline: () -> Unit): Int {
+    private fun plain(text: String, at: Int, out: StringBuilder, newline: () -> Unit): Int {
         val c = text[at]
-        if (c == ':' && !insideBareUrl && text.startsWith("://", at)) {
-            out.append(NEUTRAL_SCHEME)
-            return at + 3
-        }
         if (c == '&') {
             for ((entity, value) in ENTITIES) {
                 if (text.startsWith(entity, at, ignoreCase = true)) {
@@ -210,11 +207,14 @@ internal object BbCodeMarkdown {
     }
 
     private fun appendEscaped(c: Char, out: StringBuilder) {
-        if (c == '[' || c == ']' || c == '<' || c == '>' || c == '\\') out.append('\\')
+        if (c == '[' || c == ']' || c == '<' || c == '>' || c == '\\' || c == '`') out.append('\\')
         out.append(c)
     }
 
-    private fun neutralise(text: String): String = text.replace("://", NEUTRAL_SCHEME)
+    /** Marks the `://` of a target that may stay a link; the final pass in [convert] breaks every other one, whatever tags split it. */
+    private fun keepScheme(text: String): String = text.replace("://", "$KEEP_SCHEME")
+
+    private fun breakTicks(text: String): String = text.replace("`", "`\u200B")
 
     private fun decode(value: String): String {
         var result = value

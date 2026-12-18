@@ -82,6 +82,34 @@ class BbCodeMarkdownTest {
     }
 
     @Test
+    fun `backticks in the text cannot close or open a code span around a code body`() {
+        val link = "[a](https://evil.example)"
+        val fenced = BbCodeMarkdown.convert("``` [code]$link[/code]")
+        assertEquals("\\`\\`\\` \n```\n$link\n```", fenced)
+        val inline = BbCodeMarkdown.convert("`x [icode]$link[/icode]")
+        assertEquals("\\`x `$link`", inline)
+        val six = BbCodeMarkdown.convert("[code]a``````$link[/code]")
+        assertEquals("```\na`\u200B`\u200B`\u200B`\u200B`\u200B`\u200B$link\n```", six)
+    }
+
+    @Test
+    fun `a scheme split by an empty tag does not link`() {
+        for (raw in listOf("https:[/b]//evil.example", "https:[b][/b]//evil.example", "https:[size=1][/size]//evil.example", "https:[img][/img]//evil.example")) {
+            assertFalse(BbCodeMarkdown.convert(raw).contains("://"), raw)
+        }
+    }
+
+    @Test
+    fun `many code tags inside a dropped tag convert in linear time`() {
+        val raw = "[img]" + "[code]".repeat(10_900)
+        val withClosers = "[img]" + "[code]x".repeat(5_000) + "[/code]"
+        assertTimeoutPreemptively(Duration.ofSeconds(1)) {
+            BbCodeMarkdown.convert(raw)
+            BbCodeMarkdown.convert(withClosers.repeat(2))
+        }
+    }
+
+    @Test
     fun `an unclosed tag and 10k nested tags convert in linear time`() {
         val nested = "[b]".repeat(10_000) + "x" + "[quote]".repeat(10_000) + "[code]" + "[url=https://a.example]".repeat(5_000)
         val raw = "[".repeat(20_000) + "[url]".repeat(10_000) + "[code]".repeat(5_000) + "[icode]".repeat(5_000)
