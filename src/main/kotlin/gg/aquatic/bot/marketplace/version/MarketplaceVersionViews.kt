@@ -1,6 +1,7 @@
 package gg.aquatic.bot.marketplace.version
 
 import gg.aquatic.bot.marketplace.ListingResources
+import gg.aquatic.bot.product.MarketplaceVersionSource
 import gg.aquatic.bot.product.MarketplaceVersionView
 import gg.aquatic.bot.product.Product
 import kotlinx.coroutines.CancellationException
@@ -16,11 +17,10 @@ class MarketplaceVersionViews(
     private val records: VersionRecords,
     private val staleAfter: Duration,
     private val clock: Clock = Clock.systemUTC(),
-) {
+) : MarketplaceVersionSource {
     private val logger = LoggerFactory.getLogger(MarketplaceVersionViews::class.java)
 
-    /** The versions to show, by product id. */
-    suspend fun of(products: List<Product>): Map<Long, List<MarketplaceVersionView>> {
+    override suspend fun of(products: List<Product>): Map<Long, List<MarketplaceVersionView>> {
         val stored = try {
             records.all()
         } catch (cancelled: CancellationException) {
@@ -39,5 +39,12 @@ class MarketplaceVersionViews(
                 MarketplaceVersionView(listing.marketplace, version, row.releasedAt, listing.url, checkedAt, checkedAt.isBefore(staleBefore))
             }
         }
+    }
+
+    companion object {
+        private const val MISSED_POLLS = 3L
+
+        /** A version counts as stale after three missed polls; the poll interval is the only configured age. */
+        fun staleAfter(pollMinutes: Int): Duration = Duration.ofMinutes(MISSED_POLLS * pollMinutes)
     }
 }

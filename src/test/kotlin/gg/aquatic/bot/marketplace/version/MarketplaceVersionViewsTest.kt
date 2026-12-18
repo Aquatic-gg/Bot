@@ -27,6 +27,11 @@ class MarketplaceVersionViewsTest {
     }
 
     @Test
+    fun `a version is stale after three missed polls`() {
+        assertEquals(Duration.ofMinutes(45), MarketplaceVersionViews.staleAfter(15))
+    }
+
+    @Test
     fun `a stored version shows with the listing page address and turns stale after the configured age`() = runBlocking {
         store("5")
         val fresh = views.of(listOf(product)).getValue(1).single()

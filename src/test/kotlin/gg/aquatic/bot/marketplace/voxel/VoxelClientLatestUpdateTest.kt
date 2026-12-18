@@ -23,22 +23,37 @@ class VoxelClientLatestUpdateTest {
     private fun client(engine: MockEngine, clock: MutableClock = MutableClock()) = VoxelClient("secret-key-not-real", HttpClient(engine), clock)
 
     @Test
-    fun `the latest update is read for exactly the asked resource and no api key is sent`() = runTest {
+    fun `the latest update is read for exactly the asked resource`() = runTest {
         val engine = MockEngine { respond(body()) }
 
         client(engine).use { assertEquals(ProviderResult.Ok(VoxelUpdate("2.1.0", 1780000000L)), it.latestUpdate("38")) }
 
         val request = engine.requestHistory.single()
         assertTrue(request.url.toString().endsWith("/v1/getResourceInfo/"))
-        val form = (request.body as FormDataContent).formData
-        assertEquals("38", form["resource_id"])
-        assertNull(form["api_key"])
+        assertEquals("38", (request.body as FormDataContent).formData["resource_id"])
+    }
+
+    @Test
+    fun `no api key is sent with the latest update request`() = runTest {
+        val engine = MockEngine { respond(body()) }
+
+        client(engine).use { it.latestUpdate("38") }
+
+        val request = engine.requestHistory.single()
+        assertNull((request.body as FormDataContent).formData["api_key"])
         assertTrue("secret-key-not-real" !in request.url.toString())
     }
 
     @Test
-    fun `a time sent as a string and a numeric version are read`() = runTest {
-        val engine = MockEngine { respond(body(version = "3", time = "\"1780000000\"")) }
+    fun `a time sent as a string is read`() = runTest {
+        val engine = MockEngine { respond(body(time = "\"1780000000\"")) }
+
+        client(engine).use { assertEquals(ProviderResult.Ok(VoxelUpdate("2.1.0", 1780000000L)), it.latestUpdate("38")) }
+    }
+
+    @Test
+    fun `a numeric version is read`() = runTest {
+        val engine = MockEngine { respond(body(version = "3")) }
 
         client(engine).use { assertEquals(ProviderResult.Ok(VoxelUpdate("3", 1780000000L)), it.latestUpdate("38")) }
     }
@@ -51,16 +66,20 @@ class VoxelClientLatestUpdateTest {
     }
 
     @Test
-    fun `a failed envelope, a missing update and malformed json fail`() = runTest {
-        for (answer in listOf(
-            """{"response":{"success":false}}""",
-            """{"response":{"success":true,"resource":{"id":"38","updates":{}}}}""",
-            """{"response":{"success":true,"resource":{"id":"38","updates":{"latest":{"time":1}}}}}""",
-            "{broken",
-        )) {
-            val engine = MockEngine { respond(answer) }
-            client(engine).use { assertIs<ProviderResult.Failed>(it.latestUpdate("38"), answer) }
-        }
+    fun `a failed envelope fails`() = runTest { assertFails("""{"response":{"success":false}}""") }
+
+    @Test
+    fun `a missing update fails`() = runTest {
+        assertFails("""{"response":{"success":true,"resource":{"id":"38","updates":{}}}}""")
+        assertFails("""{"response":{"success":true,"resource":{"id":"38","updates":{"latest":{"time":1}}}}}""")
+    }
+
+    @Test
+    fun `malformed json fails`() = runTest { assertFails("{broken") }
+
+    private suspend fun assertFails(answer: String) {
+        val engine = MockEngine { respond(answer) }
+        client(engine).use { assertIs<ProviderResult.Failed>(it.latestUpdate("38"), answer) }
     }
 
     @Test

@@ -31,8 +31,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Purchase verification built from its configuration so [gg.aquatic.bot.app.BotApplication] lists it once: the providers,
- * the stored purchases, the linker a member's claim goes through, and the job that keeps linked licenses in step with the
- * marketplace. Only built when a marketplace token is configured.
+ * the stored purchases, the linker a member's claim goes through, the job that keeps linked licenses in step with the
+ * marketplace, and the job that reads the latest version of every listing. Only built when a BuiltByBit token or a Voxel key is configured.
  */
 class MarketplaceModule(
     config: MarketplaceConfig,

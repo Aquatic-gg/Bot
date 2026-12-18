@@ -1,6 +1,5 @@
 package gg.aquatic.bot.stats.source
 
-import gg.aquatic.bot.marketplace.version.BuiltByBitVersionReader
 import gg.aquatic.bot.stats.fetch.FetchRequest
 import gg.aquatic.bot.stats.fetch.FetchResult
 import gg.aquatic.bot.stats.fetch.Fetcher
@@ -27,11 +26,11 @@ class BuiltByBitSource(private val fetcher: Fetcher, private val token: String?)
             else -> return FetchFailures.of(result)
         }
         val details = payload(JsonFields.parse(resource.body)) ?: return FetchFailures.MALFORMED
-        val latest = when (val result = fetcher.fetch(BuiltByBitVersionReader.request(ref.resourceId.toString(), key))) {
+        val latest = when (val result = fetcher.fetch(BuiltByBitLatest.request(ref.resourceId.toString(), key))) {
             is FetchResult.Ok -> result
             else -> return FetchFailures.of(result)
         }
-        val version = BuiltByBitVersionReader.payload(JsonFields.parse(latest.body)) ?: return FetchFailures.MALFORMED
+        val version = BuiltByBitLatest.payload(JsonFields.parse(latest.body)) ?: return FetchFailures.MALFORMED
         val reviews = JsonFields.count(JsonFields.member(details, "review_count"))
         val average = JsonFields.rating(JsonFields.member(details, "review_average"))
         return SourceResult.Ok(
@@ -44,7 +43,7 @@ class BuiltByBitSource(private val fetcher: Fetcher, private val token: String?)
         )
     }
 
-    private fun payload(body: JsonElement?): JsonElement? = BuiltByBitVersionReader.payload(body)
+    private fun payload(body: JsonElement?): JsonElement? = BuiltByBitLatest.payload(body)
 
     private companion object {
         const val HOST = "api.builtbybit.com"

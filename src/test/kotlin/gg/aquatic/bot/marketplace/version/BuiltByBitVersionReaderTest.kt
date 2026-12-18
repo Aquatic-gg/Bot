@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.stats.fetch.FetchResult
+import gg.aquatic.bot.stats.source.BuiltByBitLatest
 import gg.aquatic.bot.stats.source.FakeFetcher
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
@@ -114,7 +115,7 @@ class BuiltByBitVersionReaderTest {
 
     @Test
     fun `the request prints neither its token nor its url`() {
-        val printed = BuiltByBitVersionReader.request("42", token).toString()
+        val printed = BuiltByBitLatest.request("42", token).toString()
 
         assertFalse(token in printed || "42" in printed)
     }

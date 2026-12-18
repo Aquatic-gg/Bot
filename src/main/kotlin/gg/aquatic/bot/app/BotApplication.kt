@@ -140,11 +140,7 @@ class BotApplication(private val config: BotConfig) {
     private val marketplaceVersions = MarketplaceVersionStore(database)
     private val productCatalog = ProductCatalog(
         database,
-        MarketplaceVersionViews(
-            marketplaceVersions,
-            // A version counts as stale after three missed polls; the poll interval is the only configured age.
-            java.time.Duration.ofMinutes(3L * config.marketplace.pollMinutes),
-        ),
+        MarketplaceVersionViews(marketplaceVersions, MarketplaceVersionViews.staleAfter(config.marketplace.pollMinutes)),
     )
     private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
     private val rebuildHook = config.api.rebuildHook?.let { RebuildHook(it, KtorHookTransport(), Clock.systemUTC()) }
