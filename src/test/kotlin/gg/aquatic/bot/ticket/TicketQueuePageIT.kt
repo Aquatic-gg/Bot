@@ -25,7 +25,10 @@ class TicketQueuePageIT {
 
     init {
         runBlocking {
-            fixtures.database.transaction { ProductTable.update({ ProductTable.id eq crates }) { it[ticketCategoryId] = CATEGORY } }
+            fixtures.database.transaction {
+                ProductTable.update({ ProductTable.id eq crates }) { it[ticketCategoryId] = CATEGORY }
+                ProductTable.update({ ProductTable.id eq wings }) { it[ticketCategoryId] = null }
+            }
         }
     }
 

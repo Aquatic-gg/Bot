@@ -2,6 +2,7 @@ package gg.aquatic.bot.ticket
 
 import gg.aquatic.bot.api.staff.StaffJson
 import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.privacy.ErasureResult
 import gg.aquatic.bot.privacy.ErasureService
 import gg.aquatic.bot.staff.MemberNames
 import gg.aquatic.bot.staff.audit.StaffAuditAction
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.junit.jupiter.api.Tag
 import java.time.Duration
 import kotlin.test.Test
@@ -86,7 +88,9 @@ class TicketQueueIT {
         val ticket = open(711L)
         runBlocking {
             fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) }
-            erasure.confirm(erasure.request(711L), STAFF, true)
+            erasure.transcripts.save(ticket, ThreadHistory(listOf(TranscriptLine(fixtures.clock.instant(), "Sam", "hello", authorId = 711L)), truncated = false))
+            erasure.transcripts.settle(ticket.id, TranscriptState.DELIVERED)
+            assertEquals(ErasureResult.ERASED, erasure.confirm(erasure.request(711L), STAFF, true))
         }
         lookup = { mapOf(711L to "Gone") }
 
@@ -131,9 +135,9 @@ class TicketQueueIT {
         for (status in listOf("OPEN", "CLOSED")) {
             val plan = runBlocking {
                 fixtures.database.transaction {
-                    exec("SET LOCAL enable_seqscan = off")
+                    exec("SELECT set_config('enable_seqscan', 'off', true)", explicitStatementType = StatementType.SELECT) { }
                     val lines = mutableListOf<String>()
-                    exec("EXPLAIN SELECT id FROM tickets WHERE status = '$status' ORDER BY id DESC LIMIT 26") { rs ->
+                    exec("EXPLAIN SELECT id FROM tickets WHERE status = '$status' ORDER BY id DESC LIMIT 26", explicitStatementType = StatementType.SELECT) { rs ->
                         while (rs.next()) lines += rs.getString(1)
                     }
                     lines
