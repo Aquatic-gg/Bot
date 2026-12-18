@@ -1,5 +1,6 @@
 package gg.aquatic.bot.stats.source
 
+import gg.aquatic.bot.config.MarketplaceConfig
 import gg.aquatic.bot.stats.fetch.FetchRequest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -16,11 +17,11 @@ object BuiltByBitLatest {
     val HOSTS = setOf(HOST)
 
     /** The `versions/latest` request of [resourceId]; the token goes in the header only and never in a log line. */
-    fun request(resourceId: String, token: String) = FetchRequest(
+    fun request(resourceId: String, token: String, scheme: String = MarketplaceConfig.DEFAULT_AUTH_SCHEME) = FetchRequest(
         "https://$HOST/v1/resources/$resourceId/versions/latest",
         HOSTS,
         maxBytes = MAX_BYTES,
-        headers = mapOf("Authorization" to "Private $token"),
+        headers = mapOf("Authorization" to "$scheme $token"),
     )
 
     /** The `data` object when the answer is wrapped in one, otherwise the answer itself; null when it is no object. */
