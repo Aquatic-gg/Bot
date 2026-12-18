@@ -11,11 +11,13 @@ import java.util.Locale
  * What is posted is safe whichever delimiters Discord pairs, because nothing in it depends on the pairing. Everything
  * somebody else wrote, in text and in code alike, gets an invisible space between `:` and `/`, between `]` and `(`, after
  * `@` and after `<`, so no address, masked link or mention forms from it, as code or as text. The only addresses without
- * that space are the targets of at most [MAX_LINKS] links, each rebuilt by [linkTarget] from characters that pair with
- * nothing and start no second address, and none is written while a `<` of the input could still take it in. On top of
- * that the text has its brackets, backslashes, backticks and emphasis characters escaped, a code tag that would show
- * nothing emits nothing, inline code holds no backtick (it becomes `'`) and keeps apart from the span before it, and a
- * cut closes what is open, so the post also reads as it was written.
+ * that space are the targets of at most [MAX_LINKS] links, each rebuilt by [linkTarget] from ASCII letters, digits and
+ * characters that pair with nothing and start no second address, written in angle brackets (`[label](<target>)`) so that
+ * the address ends at its `>` whatever follows, and none is written while a `<` of the input could still take it in. On
+ * top of that the text has its brackets, backslashes, backticks and emphasis characters escaped, a code tag or an emphasis
+ * tag that would show nothing emits nothing, an emphasis kind already open writes no second delimiter, a delimiter is
+ * parted by a gap from the whitespace next to it, inline code holds no backtick (it becomes `'`) and keeps apart from
+ * the span before it, and a cut closes what is open, so the post also reads as it was written.
  */
 internal object BbCodeMarkdown {
     const val MAX_LINKS = 10
@@ -49,10 +51,12 @@ internal object BbCodeMarkdown {
         "b" to ("**" to "**"), "i" to ("*" to "*"), "u" to ("__" to "__"), "s" to ("~~" to "~~"), "spoiler" to ("||" to "||"),
         "heading" to ("**" to "**\n"), "list" to ("" to "\n"), "quote" to ("> " to "\n"),
     )
-    private val OWN_LINE = setOf("heading", "list", "quote")
+    private val EMPHASIS = setOf("b", "i", "u", "s", "spoiler", "heading")
+    private val OWN_LINE =setOf("heading", "list", "quote")
     private val ENTITIES = listOf("&amp;" to "&", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#039;" to "'")
 
-    private class Open(val name: String, val close: String)
+    /** [at] is where the output stood after the delimiters of an emphasis tag, or -1 for any other. */
+    private class Open(val name: String, val close: String, val at: Int = -1)
 
     private class Tag(val name: String, val arg: String?, val closing: Boolean)
 
@@ -76,7 +80,7 @@ internal object BbCodeMarkdown {
                 }
                 in DROPPED -> dropping--
                 "url" -> if (entry.close.isNotEmpty()) out.endLink(entry.close)
-                else -> out.close(entry.close)
+                else -> if (entry.at >= 0) out.closeEmphasis(MARKUP.getValue(entry.name), entry.at) else out.close(entry.close)
             }
         }
 
@@ -128,19 +132,24 @@ internal object BbCodeMarkdown {
                             if (out.markup("<$bare>")) links++
                             i = stop + URL_END.length
                         }
-                        target != null && out.open("[", "]($target)") -> {
+                        target != null && out.open("[", "](<$target>)") -> {
                             links++
-                            stack += Open(tag.name, "]($target)")
+                            stack += Open(tag.name, "](<$target>)")
                         }
                         else -> stack += Open(tag.name, "")
                     }
                 }
                 else -> {
-                    if (tag.name in OWN_LINE) out.lineStart(quotes > 0)
                     val (opener, closer) = MARKUP[tag.name] ?: ("" to "")
-                    if (out.open(opener, closer)) {
-                        stack += Open(tag.name, closer)
-                        if (tag.name == "quote") quotes++
+                    val emphasis = tag.name in EMPHASIS
+                    if (emphasis && stack.any { it.at >= 0 && MARKUP.getValue(it.name).first == opener }) {
+                        stack += Open(tag.name, "")
+                    } else {
+                        if (tag.name in OWN_LINE) out.lineStart(quotes > 0)
+                        if (out.open(opener, closer, emphasis)) {
+                            stack += Open(tag.name, closer, if (emphasis) out.length else -1)
+                            if (tag.name == "quote") quotes++
+                        }
                     }
                 }
             }
@@ -158,6 +167,9 @@ internal object BbCodeMarkdown {
         private val text = StringBuilder()
         private var held = 1
         private var cut = false
+
+        /** Whether the last thing written is the opening delimiter of an emphasis, which whitespace right after it would stop. */
+        private var afterDelimiter = false
         var full = false
             private set
 
@@ -175,14 +187,44 @@ internal object BbCodeMarkdown {
         }
 
         /** Markup of the converter itself, written as it is. */
-        fun markup(piece: String): Boolean = fits(piece.length).also { if (it) text.append(piece) }
-
-        /** Opens what [close] has to end; the room for [closer] is kept until then. */
-        fun open(opener: String, closer: String): Boolean {
-            if (!fits(opener.length + closer.length)) return false
-            text.append(opener)
-            held += closer.length
+        fun markup(piece: String): Boolean {
+            val apart = afterDelimiter && piece.first().isWhitespace()
+            if (!fits(piece.length + (if (apart) 1 else 0))) return false
+            if (apart) text.append(GAP)
+            text.append(piece)
+            afterDelimiter = false
             return true
+        }
+
+        /**
+         * Opens what [close] has to end; the room for [closer] is kept until then. An [emphasis] opener keeps one more
+         * for the gap that parts its closer from whitespace before it.
+         */
+        fun open(opener: String, closer: String, emphasis: Boolean = false): Boolean {
+            val extra = if (emphasis) 1 else 0
+            if (!fits(opener.length + closer.length + extra)) return false
+            text.append(opener)
+            held += closer.length + extra
+            afterDelimiter = emphasis && opener.isNotEmpty()
+            return true
+        }
+
+        /** The output length, to tell later whether anything was written since. */
+        val length: Int get() = text.length
+
+        /**
+         * Ends an emphasis tag opened when the output stood at [at]: nothing at all when it holds nothing, else its closer,
+         * parted by a gap from whitespace before it, which Discord would not take for the end of the emphasis.
+         */
+        fun closeEmphasis(delimiters: Pair<String, String>, at: Int) {
+            held -= delimiters.second.length + 1
+            afterDelimiter = false
+            if (text.length == at) {
+                text.setLength(at - delimiters.first.length)
+                return
+            }
+            if (text.last().isWhitespace()) text.append(GAP)
+            text.append(delimiters.second)
         }
 
         fun close(closer: String) {
@@ -283,10 +325,12 @@ internal object BbCodeMarkdown {
          * together, and `@` and `<` never stand before what would make them a mention, a timestamp or a command.
          */
         private fun put(point: Int, escape: Boolean = false, gapAfter: Boolean = false): Boolean {
-            val gapBefore = (point == '/'.code && text.endsWith(':')) || (point == '('.code && text.endsWith(']'))
+            val gapBefore = (point == '/'.code && text.endsWith(':')) || (point == '('.code && text.endsWith(']')) ||
+                (afterDelimiter && Character.isWhitespace(point))
             val gapBehind = gapAfter || point == '@'.code || point == '<'.code
             val extra = (if (gapBefore) 1 else 0) + (if (escape) 1 else 0) + (if (gapBehind) 1 else 0)
             if (!fits(Character.charCount(point) + extra)) return false
+            afterDelimiter = false
             if (gapBefore) text.append(GAP)
             if (escape) text.append('\\')
             text.appendCodePoint(point)
@@ -368,7 +412,7 @@ internal object BbCodeMarkdown {
     }
 
     /**
-     * The address a link to [url] is written with, or null when [url] may not be linked. It is https, a host of letters,
+     * The address a link to [url] is written with, or null when [url] may not be linked. It is https, a host of ASCII letters,
      * digits, dots and hyphens without a port, a slash, and after that only letters, digits and [URL_PLAIN]: `*`, `_`,
      * `~`, `:` and everything else are percent-encoded. So a delimiter next to the link finds no partner inside it, no
      * second address starts in it, and text that follows a link Discord did not read as one cannot reach the host.

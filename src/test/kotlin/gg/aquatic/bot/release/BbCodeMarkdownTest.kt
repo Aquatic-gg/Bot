@@ -28,7 +28,7 @@ class BbCodeMarkdownTest {
 
     @Test
     fun `an https link becomes a masked link`() {
-        assertEquals("[docs](https://example.com/a?b=1&c=2)", BbCodeMarkdown.convert("[url=https://example.com/a?b=1&amp;c=2]docs[/url]"))
+        assertEquals("[docs](<https://example.com/a?b=1&c=2>)", BbCodeMarkdown.convert("[url=https://example.com/a?b=1&amp;c=2]docs[/url]"))
         assertEquals("<https://example.com/x>", BbCodeMarkdown.convert("[url]https://example.com/x[/url]"))
     }
 
@@ -43,7 +43,7 @@ class BbCodeMarkdownTest {
     fun `the eleventh link stays text`() {
         val text = (1..11).joinToString(" ") { "[url=https://example.com/$it]l$it[/url]" }
         val out = BbCodeMarkdown.convert(text)
-        assertEquals(BbCodeMarkdown.MAX_LINKS, Regex("\\]\\(https").findAll(out).count())
+        assertEquals(BbCodeMarkdown.MAX_LINKS, Regex("\\]\\(<https").findAll(out).count())
         assertTrue(out.endsWith(" l11"))
     }
 
@@ -61,17 +61,17 @@ class BbCodeMarkdownTest {
     @Test
     fun `a link address is written without the characters markdown pairs or starts an address with`() {
         assertEquals(
-            "[l](https://ok.example/%2A%2Ahttp%3A//evil.example)",
+            "[l](<https://ok.example/%2A%2Ahttp%3A//evil.example>)",
             BbCodeMarkdown.convert("[url=https://ok.example/**http://evil.example]l[/url]"),
         )
         assertEquals("<https://ok.example/a%5Fb%7Ec%27d>", BbCodeMarkdown.convert("[url]https://ok.example/a_b~c'd[/url]"))
-        assertEquals("[l](https://ok.example/%C3%A9?q=%F0%9F%98%80)", BbCodeMarkdown.convert("[url=https://ok.example/\u00E9?q=\uD83D\uDE00]l[/url]"))
+        assertEquals("[l](<https://ok.example/%C3%A9?q=%F0%9F%98%80>)", BbCodeMarkdown.convert("[url=https://ok.example/\u00E9?q=\uD83D\uDE00]l[/url]"))
     }
 
     @Test
     fun `an emphasis opener before a link finds no partner inside its address`() {
         assertEquals(
-            "\\*\\*[l](https://ok.example/%2A%2A%5F%5Fhttp%3A//a.example/%5F%5F%7E%7Ehttp%3A//b.example/%7E%7E)",
+            "\\*\\*[l](<https://ok.example/%2A%2A%5F%5Fhttp%3A//a.example/%5F%5F%7E%7Ehttp%3A//b.example/%7E%7E>)",
             BbCodeMarkdown.convert("**[url=https://ok.example/**__http://a.example/__~~http://b.example/~~]l[/url]"),
         )
         assertEquals("**<https://ok.example/%2A%2Ax>**", BbCodeMarkdown.convert("[b][url]https://ok.example/**x[/url][/b]"))
@@ -79,8 +79,45 @@ class BbCodeMarkdownTest {
 
     @Test
     fun `a link address without a path gets the slash that ends its host`() {
-        assertEquals("[docs](https://example.com/)", BbCodeMarkdown.convert("[url=https://example.com]docs[/url]"))
+        assertEquals("[docs](<https://example.com/>)", BbCodeMarkdown.convert("[url=https://example.com]docs[/url]"))
         assertEquals("<https://example.com/?a=1>", BbCodeMarkdown.convert("[url]https://example.com?a=1[/url]"))
+    }
+
+    @Test
+    fun `an unpaired masked link ends at its angle bracket and the text after it stays out of the address`() {
+        val posted = BbCodeMarkdown.convert("[B]Read the [URL=https://ok.example/wiki][B]wiki[/B][/URL]![/B]")
+
+        assertEquals("**Read the [wiki](<https://ok.example/wiki>)!**", posted)
+    }
+
+    @Test
+    fun `a heading holding bold writes its delimiter once`() {
+        assertEquals("**Changes in 1.2.0**", BbCodeMarkdown.convert("[HEADING=2]Changes in [B]1.2.0[/B][/HEADING]"))
+    }
+
+    @Test
+    fun `an emphasis kind already open writes no second delimiter`() {
+        assertEquals("**a b c**", BbCodeMarkdown.convert("[b]a [b]b[/b] c[/b]"))
+        assertEquals("*a b*", BbCodeMarkdown.convert("[i]a [i]b[/i][/i]"))
+    }
+
+    @Test
+    fun `bold and italic after a list bullet pair on their own`() {
+        assertEquals("- **Fixed***\u200B crash*", BbCodeMarkdown.convert("[*][B]Fixed[/B][I] crash[/I]"))
+    }
+
+    @Test
+    fun `whitespace inside a delimiter is parted from it by an invisible space`() {
+        assertEquals("*Note: \u200B*x", BbCodeMarkdown.convert("[I]Note: [/I]x"))
+        assertEquals("**\u200B a**", BbCodeMarkdown.convert("[b] a[/b]"))
+        assertEquals("**\u200B\nbody**", BbCodeMarkdown.convert("[b]\nbody[/b]"))
+    }
+
+    @Test
+    fun `an emphasis tag with nothing in it writes nothing`() {
+        assertEquals("a  b", BbCodeMarkdown.convert("a [B][/B] b"))
+        assertEquals("a  b", BbCodeMarkdown.convert("a [b][i][/i][/b] b"))
+        assertEquals("x", BbCodeMarkdown.convert("[spoiler][/spoiler]x[heading][/heading]"))
     }
 
     @ParameterizedTest
@@ -100,7 +137,7 @@ class BbCodeMarkdownTest {
         val fits = "https://ok.example/ab" + "_".repeat(93)
         val grows = "https://ok.example/abc" + "_".repeat(93)
 
-        assertEquals("[l](https://ok.example/ab" + "%5F".repeat(93) + ")", BbCodeMarkdown.convert("[url=$fits]l[/url]"))
+        assertEquals("[l](<https://ok.example/ab" + "%5F".repeat(93) + ">)", BbCodeMarkdown.convert("[url=$fits]l[/url]"))
         assertEquals("l", BbCodeMarkdown.convert("[url=$grows]l[/url]"))
     }
 
@@ -114,15 +151,15 @@ class BbCodeMarkdownTest {
     fun `a link is not written while an angle bracket of the input is open before it`() {
         assertEquals("`<\u200Bx`l\\>", BbCodeMarkdown.convert("[icode]<x[/icode][url=https://ok.example/1]l[/url]&gt;"))
         assertEquals("`<\u200Bx`https:\u200B//ok.example/1", BbCodeMarkdown.convert("[icode]<x[/icode][url]https://ok.example/1[/url]"))
-        assertEquals("`<\u200Bx` [l](https://ok.example/1)", BbCodeMarkdown.convert("[icode]<x[/icode] [url=https://ok.example/1]l[/url]"))
-        assertEquals("`<\u200Bx>`[l](https://ok.example/1)", BbCodeMarkdown.convert("[icode]<x>[/icode][url=https://ok.example/1]l[/url]"))
+        assertEquals("`<\u200Bx` [l](<https://ok.example/1>)", BbCodeMarkdown.convert("[icode]<x[/icode] [url=https://ok.example/1]l[/url]"))
+        assertEquals("`<\u200Bx>`[l](<https://ok.example/1>)", BbCodeMarkdown.convert("[icode]<x>[/icode][url=https://ok.example/1]l[/url]"))
     }
 
     @Test
     fun `a link whose label leaves an angle bracket open ends as text in brackets`() {
         assertEquals("[`<\u200Bb`]\\>", BbCodeMarkdown.convert("[url=https://ok.example/1][icode]<b[/icode][/url]&gt;"))
         assertEquals("[a\\<\u200B3]", BbCodeMarkdown.convert("[url=https://ok.example/1]a<3[/url]"))
-        assertEquals("[a \\<\u200B3 you](https://ok.example/1)", BbCodeMarkdown.convert("[url=https://ok.example/1]a <3 you[/url]"))
+        assertEquals("[a \\<\u200B3 you](<https://ok.example/1>)", BbCodeMarkdown.convert("[url=https://ok.example/1]a <3 you[/url]"))
     }
 
     @Test
@@ -149,7 +186,7 @@ class BbCodeMarkdownTest {
 
     @Test
     fun `a url written as the label of a link does not link by itself`() {
-        assertEquals("[https:\u200B//a.example](https://b.example/x)", BbCodeMarkdown.convert("[url=https://b.example/x]https://a.example[/url]"))
+        assertEquals("[https:\u200B//a.example](<https://b.example/x>)", BbCodeMarkdown.convert("[url=https://b.example/x]https://a.example[/url]"))
     }
 
     @Test
@@ -231,7 +268,7 @@ class BbCodeMarkdownTest {
     fun `a cut closes the link, the bold and the quote it lands in`() {
         val posted = BbCodeMarkdown.convert("[quote][b][url=https://ok.example/1]" + "x".repeat(100), 40)
 
-        assertEquals("> **[" + "x".repeat(8) + "\u2026](https://ok.example/1)**", posted)
+        assertEquals("> **[" + "x".repeat(5) + "\u2026](<https://ok.example/1>)**", posted)
     }
 
     @ParameterizedTest
@@ -294,7 +331,7 @@ class BbCodeMarkdownTest {
         private const val TARGET = """https://ok\.example/[0-9A-Za-z\-./?#=&%+,;!$]*"""
 
         /** The only links a post may hold: those of `[url]` tags with a safe https address, which the rows give one host. */
-        private val ALLOWED = Regex("""\]\($TARGET\)|<$TARGET>""")
+        private val ALLOWED = Regex("""\]\(<$TARGET>\)|<$TARGET>""")
         private val UNSAFE = Regex(""":/|\]\(|[@<](?!\u200B)|[\p{Cc}&&[^\n\t]]""")
         private val SPANNED = Regex("""<\u200B[^ >]*:/""")
 
