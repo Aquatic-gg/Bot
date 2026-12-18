@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.time.Duration
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -47,14 +48,14 @@ class BbCodeMarkdownTest {
 
     @Test
     fun `a raw markdown link in plain text does not render`() {
-        assertEquals("\\[a\\](https:/\u200B/evil.example)", BbCodeMarkdown.convert("[a](https://evil.example)"))
-        assertEquals("\\<https:/\u200B/evil.example\\>", BbCodeMarkdown.convert("<https://evil.example>"))
+        assertEquals("\\[a\\]\u200B(https:\u200B//evil.example)", BbCodeMarkdown.convert("[a](https://evil.example)"))
+        assertEquals("\\<https:\u200B//evil.example\\>", BbCodeMarkdown.convert("<https://evil.example>"))
     }
 
     @Test
     fun `a bare url in the text gets no scheme Discord could link`() {
         val out = BbCodeMarkdown.convert("see https://a.example and http://b.example/x")
-        assertEquals("see https:/\u200B/a.example and http:/\u200B/b.example/x", out)
+        assertEquals("see https:\u200B//a.example and http:\u200B//b.example/x", out)
         assertFalse(out.contains("://"))
     }
 
@@ -63,13 +64,13 @@ class BbCodeMarkdownTest {
         val text = (1..11).joinToString(" ") { "[url]https://example.com/$it[/url]" } + " [url]http://plain.example[/url]"
         val out = BbCodeMarkdown.convert(text)
         assertEquals(BbCodeMarkdown.MAX_LINKS, Regex("<https://").findAll(out).count())
-        assertEquals(2, Regex(":/\u200B/").findAll(out).count())
+        assertEquals(2, Regex(":\u200B//").findAll(out).count())
         assertFalse(Regex("(?<!<)https?://").containsMatchIn(out))
     }
 
     @Test
     fun `a url written as the label of a link does not link by itself`() {
-        assertEquals("[https:/\u200B/a.example](https://b.example/x)", BbCodeMarkdown.convert("[url=https://b.example/x]https://a.example[/url]"))
+        assertEquals("[https:\u200B//a.example](https://b.example/x)", BbCodeMarkdown.convert("[url=https://b.example/x]https://a.example[/url]"))
     }
 
     @Test
@@ -87,7 +88,7 @@ class BbCodeMarkdownTest {
     @Test
     fun `backticks in the text cannot close or open a code span around a code body`() {
         val link = "[a](https://evil.example)"
-        val shown = "[a](https:/\u200B/evil.example)"
+        val shown = "[a]\u200B(https:\u200B//evil.example)"
         val fenced = BbCodeMarkdown.convert("``` [code]$link[/code]")
         assertEquals("\\`\\`\\` \n```\n$shown\n```", fenced)
         val inline = BbCodeMarkdown.convert("`x [icode]$link[/icode]")
@@ -98,12 +99,42 @@ class BbCodeMarkdownTest {
 
     @Test
     fun `a backtick inside inline code cannot end the span before a link`() {
-        assertEquals("`x'[a](http:/\u200B/evil.example)'`", BbCodeMarkdown.convert("[icode]x`[a](http://evil.example)`[/icode]"))
+        assertEquals("`x'[a]\u200B(http:\u200B//evil.example)'`", BbCodeMarkdown.convert("[icode]x`[a](http://evil.example)`[/icode]"))
     }
 
     @Test
     fun `an empty inline code tag leaves no backticks to pair with the next fence`() {
-        assertEquals("```\n[a](http:/\u200B/evil.example)\n```", BbCodeMarkdown.convert("[icode][/icode][code][a](http://evil.example)[/code]"))
+        assertEquals("```\n[a]\u200B(http:\u200B//evil.example)\n```", BbCodeMarkdown.convert("[icode][/icode][code][a](http://evil.example)[/code]"))
+    }
+
+    @Test
+    fun `a code tag with nothing to show emits nothing, so the next code body stays code`() {
+        val next = "[code][a](https://evil.example)[/code]"
+        val fenced = "```\n[a]\u200B(https:\u200B//evil.example)\n```"
+
+        assertEquals(fenced, BbCodeMarkdown.convert("[code]\u0001[/code]$next"))
+        assertEquals(fenced, BbCodeMarkdown.convert("[icode]\u0001[/icode]$next"))
+        assertEquals(fenced, BbCodeMarkdown.convert("[icode]\u200B \t[/icode]$next"))
+    }
+
+    @Test
+    fun `inline code next to inline code stays two spans`() {
+        assertEquals("`a`\u200B`b`", BbCodeMarkdown.convert("[icode]a[/icode][icode]b[/icode]"))
+    }
+
+    @Test
+    fun `a control character between a scheme and its slashes leaves no link`() {
+        assertEquals("see https:\u200B//evil.example", BbCodeMarkdown.convert("see https:\u0001//evil.example"))
+        assertEquals("http:\u200B//evil.example", BbCodeMarkdown.convert("http:/\u0085/evil.example"))
+        assertEquals("a\nb\tc", BbCodeMarkdown.convert("a\r\nb\tc\u0000\u007F"))
+    }
+
+    @Test
+    fun `a bracket word whose letter grows in lower case stays text`() {
+        assertEquals("\\[\u0130\\]", BbCodeMarkdown.convert("[\u0130]"))
+        assertEquals("\\[/\u0130\\]", BbCodeMarkdown.convert("[/\u0130]"))
+        assertEquals("Changes for \\[\u0130stanbul\\] servers", BbCodeMarkdown.convert("Changes for [\u0130stanbul] servers"))
+        assertEquals("**\u0130zmir**", BbCodeMarkdown.convert("[B]\u0130zmir[/B]"))
     }
 
     @Test
@@ -111,16 +142,32 @@ class BbCodeMarkdownTest {
         assertEquals("> see\n> ```\n> a\n> b\n> ```", BbCodeMarkdown.convert("[quote]see[code]a\nb[/code][/quote]"))
     }
 
+    @Test
+    fun `a cut inside code closes the span or the fence after an ellipsis`() {
+        assertEquals("`" + "x".repeat(17) + "\u2026`", BbCodeMarkdown.convert("[icode]" + "x".repeat(100) + "[/icode] after", 20))
+        assertEquals("```\nxxxx\u2026\n```", BbCodeMarkdown.convert("[code]" + "x".repeat(100) + "[/code] after", 14))
+    }
+
+    @Test
+    fun `a cut closes the link, the bold and the quote it lands in`() {
+        val posted = BbCodeMarkdown.convert("[quote][b][url=https://ok.example/1]" + "x".repeat(100), 40)
+
+        assertEquals("> **[" + "x".repeat(8) + "\u2026](https://ok.example/1)**", posted)
+    }
+
     @ParameterizedTest
     @MethodSource("hostile")
     fun `hostile code and link input posts no link beyond the allowed ones`(raw: String) {
-        val posted = ReleaseText.bbbChangelog(raw)
-        val allowed = ALLOWED.findAll(posted).count()
+        assertHarmless(raw)
+    }
 
-        assertEquals(allowed, Regex("://").findAll(posted).count(), posted)
-        assertTrue(allowed <= BbCodeMarkdown.MAX_LINKS, posted)
-        assertNull(LIVE_LINK.find(ALLOWED.replace(rendered(posted), "")), posted)
-        assertTrue(posted.length <= ReleaseText.MAX_CHANGELOG, posted)
+    @Test
+    fun `random hostile input posts no link beyond the allowed ones`() {
+        val random = Random(FUZZ_SEED)
+        repeat(FUZZ_CASES) { case ->
+            val filler = if (case % 8 == 0) "x".repeat(random.nextInt(3_300, 3_500)) else ""
+            assertHarmless(tokens(random) + filler + tokens(random))
+        }
     }
 
     @Test
@@ -144,34 +191,84 @@ class BbCodeMarkdownTest {
     }
 
     /**
-     * The part of a post Discord renders as markdown, by its rules: a fence or inline code span is cut out, an escaped
-     * character is dropped, a delimiter without a partner stays text (so what follows it counts as rendered).
+     * What every input has to come out as. In the whole post, whatever Discord takes for code: at most 3500 characters,
+     * at most ten links, no control character, and outside the allowed links no `:/`, no `](` and no `@` without its
+     * invisible space, so no address, masked link or mention can form. In what Discord renders outside code: no angle
+     * bracket and no square bracket but those of the allowed links.
+     */
+    private fun assertHarmless(raw: String) {
+        val posted = ReleaseText.bbbChangelog(raw)
+        val rendered = rendered(posted)
+        val shown = ALLOWED.replace(rendered, " ")
+
+        assertTrue(posted.length <= ReleaseText.MAX_CHANGELOG, raw)
+        assertTrue(ALLOWED.findAll(posted).count() <= BbCodeMarkdown.MAX_LINKS, raw)
+        assertFalse(posted.any { it.isISOControl() && it != '\n' && it != '\t' }, raw)
+        assertNull(LINK_PART.find(ALLOWED.replace(posted, " ")), raw)
+        assertFalse(shown.any { it == '<' || it == ']' }, raw)
+        assertEquals(MASKED.findAll(rendered).count(), shown.count { it == '[' }, raw)
+    }
+
+    /**
+     * The part of a post Discord renders as markdown, by the rules of its parser at each position: a backslash before a
+     * character that is no letter, digit or space escapes it; a fence is code when it holds a character other than a line
+     * break before the next fence; backticks are inline code up to the same run of backticks that follows a character
+     * other than a backtick and is not followed by one. Code and escaped characters are left out; a delimiter without a
+     * partner stays text, so what follows it counts as rendered.
      */
     private fun rendered(posted: String): String {
         val text = StringBuilder()
-        var i = 0
-        while (i < posted.length) {
-            val delimiter = if (posted.startsWith("```", i)) "```" else "`"
+        var at = 0
+        while (at < posted.length) {
+            val code = if (posted[at] == '`') FENCE.matchAt(posted, at) ?: SPAN.matchAt(posted, at) else null
             when {
-                posted[i] == '\\' -> i += 2
-                posted[i] == '`' -> {
-                    val end = posted.indexOf(delimiter, i + delimiter.length)
-                    if (end < 0) text.append(delimiter)
-                    i = if (end < 0) i + delimiter.length else end + delimiter.length
-                }
-                else -> text.append(posted[i++])
+                code != null -> at = code.range.last + 1
+                posted[at] == '\\' && ESCAPE.matchesAt(posted, at) -> at += 2
+                else -> text.append(posted[at++])
             }
         }
         return text.toString()
     }
 
+    private fun tokens(random: Random): String = (1..random.nextInt(1, 30)).joinToString("") { ALPHABET[random.nextInt(ALPHABET.size)] }
+
     companion object {
-        /** The only targets the hostile rows may link to: `[url]` tags with a safe https address. */
-        private val ALLOWED = Regex("""\]\(https://ok\.example/\d+\)|<https://ok\.example/\d+>""")
-        private val LIVE_LINK = Regex("""\]\(\s*<?\s*https?:|<\s*https?:|://""", RegexOption.IGNORE_CASE)
+        private const val FUZZ_SEED = 65
+        private const val FUZZ_CASES = 10_000
+
+        /** The only targets a post may link to: `[url]` tags with a safe https address, which the rows give one host. */
+        private val ALLOWED = Regex("""\]\(https://ok\.example/[^\s()<>\[\]]*\)|<https://ok\.example/[^\s()<>\[\]]*>""")
+        private val MASKED = Regex("""\]\(https://ok\.example/[^\s()<>\[\]]*\)""")
+        private val LINK_PART = Regex(""":/|\]\(|@(?!\u200B)""")
+        private val ESCAPE = Regex("""\\[^0-9A-Za-z\s]""")
+        private val FENCE = Regex("""```(?:[a-z0-9_+\-.#]+?\n)?\n*[^\n][\s\S]*?\n*```""", RegexOption.IGNORE_CASE)
+        private val SPAN = Regex("""(`+)[\s\S]*?[^`]\1(?!`)""")
+
+        /** Pieces of everything the converter reads or writes, and of what Discord would link, to draw random input from. */
+        private val ALPHABET = listOf(
+            "[b]", "[/b]", "[i]", "[/i]", "[u]", "[/u]", "[s]", "[/s]", "[spoiler]", "[/spoiler]",
+            "[url]", "[/url]", "[URL]", "[url=https://ok.example/1]", "[url='https://ok.example/2?a=b&amp;c']", "[url=http://evil.example]",
+            "[url=javascript:x]", "[code]", "[/code]", "[CODE]", "[icode]", "[/icode]", "[/ICODE]", "[quote]", "[/quote]", "[list]", "[/list]",
+            "[*]", "[heading=2]", "[/heading]", "[img]", "[/img]", "[size=4]", "[/size]",
+            "`", "``", "```", "\\", "[", "]", "<", ">", "(", ")", "](", ":", "/", "//", "://", "http", "https://ok.example/3",
+            "\n", "\n\n", " ", "\t", "\r", "\r\n", "&amp;", "&lt;", "&gt;", "&", "@", "@everyone", "<@123>", "<#1>", "> ", "# ",
+            "*", "**", "_", "__", "~~", "||", "evil.example", "[a](http://evil.example)", "<http://evil.example>", "a", "1", ".", "-",
+            "\u0001", "\u0085", "\u007F", "\u0130", "\u200B", "\uE000", "\uD83D", "\uD83D\uDE00",
+        )
 
         @JvmStatic
         fun hostile(): List<String> = listOf(
+            "see https:\u0001//evil.example",
+            "http:/\u0085/evil.example",
+            "https:\u0001//evil.example ".repeat(12),
+            "[code]\u0001[/code][code][a](https://evil.example)[/code]",
+            "[icode]\u0001[/icode][icode]b[/icode][code][a](https://evil.example)[/code]",
+            "[code]\u0085[/code][code][x](https:evil.example) <#123> # head[/code]",
+            "[icode]\u0001[/icode][icode][x](https:evil.example) <#123>[/icode]",
+            "Changes for [\u0130stanbul] servers [/\u0130]",
+            "a".repeat(3_300) + "[icode]" + "<#123> [x](https:evil.example) ".repeat(40) + "[/icode]",
+            "[code]" + "<#123> [x](https:evil.example)\n".repeat(200) + "[/code]",
+            "[b][url=https://ok.example/1]" + "<#123> [x](https:evil.example) ".repeat(200),
             "[icode]x`[a](http://evil.example)`[/icode]",
             "[icode][/icode][code][a](http://evil.example)[/code]",
             "[icode] [/icode][code]\n\n[/code]`[a](https://evil.example)`",
