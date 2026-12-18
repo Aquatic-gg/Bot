@@ -35,8 +35,13 @@ class StaffAuthorizer(
     }
 
     /** The body of a signed call, or null after one over the limit has been answered with 413 and audited as `payload_too_large`. */
-    suspend fun body(call: ApplicationCall, endpoint: ApiEndpoint, access: Access): ByteArray? {
-        val bytes = SignedBody.read(call)
+    suspend fun body(
+        call: ApplicationCall,
+        endpoint: ApiEndpoint,
+        access: Access,
+        maxBytes: Int = SignedBody.MAX_BYTES,
+    ): ByteArray? {
+        val bytes = SignedBody.read(call, maxBytes)
         if (bytes == null) reject(access, endpoint.path, "payload_too_large")
         return bytes
     }

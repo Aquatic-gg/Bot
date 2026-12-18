@@ -9,6 +9,7 @@ enum class Permission(val key: String) {
     PUNISHMENTS_MANAGE("punishments.manage"),
     AUDIT_READ("audit.read"),
     TICKETS_READ("tickets.read"),
+    REVIEWS_MODERATE("reviews.moderate"),
     ;
 
     companion object {

@@ -3,9 +3,13 @@ package gg.aquatic.bot.api
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
+import gg.aquatic.bot.api.read.PublicReviewRoutes
 import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.staff.AuditRoutes
+import gg.aquatic.bot.api.read.ReviewJson
 import gg.aquatic.bot.api.staff.PunishmentRoutes
+import gg.aquatic.bot.api.staff.ReviewAdminJson
+import gg.aquatic.bot.api.staff.ReviewAdminRoutes
 import gg.aquatic.bot.api.staff.StaffJson
 import gg.aquatic.bot.api.staff.StaffListRoutes
 import gg.aquatic.bot.api.staff.TicketQueueRoutes
@@ -40,6 +44,22 @@ import gg.aquatic.bot.punishment.PunishmentEndKind
 import gg.aquatic.bot.punishment.MemberStandings
 import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentType
+import gg.aquatic.bot.product.Product
+import gg.aquatic.bot.reviews.ModerationMark
+import gg.aquatic.bot.reviews.Review
+import gg.aquatic.bot.reviews.ReviewAggregate
+import gg.aquatic.bot.reviews.ReviewOrigin
+import gg.aquatic.bot.reviews.ReviewPage
+import gg.aquatic.bot.reviews.ReviewProduct
+import gg.aquatic.bot.reviews.ReviewState
+import gg.aquatic.bot.reviews.importing.ImportProblem
+import gg.aquatic.bot.reviews.importing.ImportRow
+import gg.aquatic.bot.reviews.importing.ReviewImportResult
+import gg.aquatic.bot.reviews.importing.ReviewImporter
+import gg.aquatic.bot.reviews.moderation.ReviewModeration
+import gg.aquatic.bot.reviews.moderation.ReviewSearch
+import gg.aquatic.bot.reviews.store.ReviewCursor
+import gg.aquatic.bot.reviews.store.ReviewStore
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.subuser.SubuserStatus
 import gg.aquatic.bot.ticket.TicketPage
@@ -55,6 +75,7 @@ import gg.aquatic.bot.staff.RolePermissions
 import gg.aquatic.bot.staff.StaffDirectory
 import gg.aquatic.bot.product.ProductService
 import gg.aquatic.bot.testkit.RecordingAuditTrail
+import io.mockk.coEvery
 import io.mockk.mockk
 import gg.aquatic.bot.product.Listing
 import gg.aquatic.bot.product.ListingCurrency
@@ -65,6 +86,7 @@ import gg.aquatic.bot.product.ProductView
 import gg.aquatic.bot.testkit.MutableClock
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.HttpMethodRouteSelector
 import io.ktor.server.routing.Route
@@ -125,6 +147,9 @@ class OpenApiContractTest {
         mockk<MemberStandings>(),
         mockk<AuditQuery>(),
         mockk<StaffLists>(),
+        mockk<ReviewSearch>(),
+        mockk<ReviewModeration>(),
+        mockk<ReviewImporter>(),
         mockk<ProductCatalog>(),
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         RecordingAuditTrail(),
@@ -172,6 +197,7 @@ class OpenApiContractTest {
         application {
             val root = routing {
                 with(PublicProductRoutes(cache, guard)) { install() }
+                with(PublicReviewRoutes(mockk<ReviewStore>(), mockk<ProductCatalog>(), guard)) { install() }
                 with(OpenApiRoutes(guard)) { install() }
                 serviceRoutes().forEach { with(it) { install() } }
             }
@@ -334,6 +360,7 @@ class OpenApiContractTest {
                 auditEntry(4, Actor.System("chargeback"), AuditTarget(AuditTargetKind.LICENSE, 2)),
                 auditEntry(3, null, AuditTarget(AuditTargetKind.USER, 9)),
                 auditEntry(2, null, AuditTarget(AuditTargetKind.ACCESS, 0)),
+                auditEntry(1, null, AuditTarget(AuditTargetKind.REVIEW, 41)),
             ),
             mapOf(9L to 1L),
             mapOf(7L to "aqua"),
@@ -356,6 +383,8 @@ class OpenApiContractTest {
         assertEquals(setOf("kind"), requiredNames("AuditActor"))
         assertEquals(targets.flatMap { it.keys }.toSet(), propertyNames("AuditTarget"))
         assertEquals(setOf("kind"), requiredNames("AuditTarget"))
+        assertEnum("AuditTarget", "kind", AuditTargetKind.entries)
+        assertEquals(JsonPrimitive("41"), targets.last().getValue("reviewId"))
     }
 
     @Test
@@ -363,6 +392,143 @@ class OpenApiContractTest {
         assertEquals(AuditRoutes.FIELDS, propertyNames("AuditSearchRequest"))
         assertEquals(PunishmentRoutes.PUNISH_FIELDS + WriteBody.REASON, propertyNames("PunishRequest"))
         assertEquals(PunishmentRoutes.PARDON_FIELDS + WriteBody.REASON, propertyNames("PardonRequest"))
+    }
+
+    private val posted = Instant.parse("2026-03-01T10:00:00Z")
+    private val aquaReviews = ReviewProduct(7, "aqua", "Aqua")
+
+    private fun rated(state: ReviewState = ReviewState.VISIBLE, mark: ModerationMark? = null) = Review(
+        41, ReviewOrigin.MARKETPLACE, Marketplace.BUILTBYBIT, "ref-secret", aquaReviews, 5, "Great plugin", "Kara", posted, posted,
+        "https://example.com/review", true, state, mark, true, posted,
+    )
+
+    private fun bare(text: String?) = Review(
+        42, ReviewOrigin.IMPORTED, null, null, null, null, text, null, null, posted, null, false, ReviewState.VISIBLE, null, false, posted,
+    )
+
+    private fun isNullable(schema: String, field: String): Boolean {
+        val declared = property(schema, field)
+        val target = declared["\$ref"]?.let { schemaProperties(it.jsonPrimitive.content.removePrefix("#/components/schemas/")) } ?: declared
+        return target["nullable"] == JsonPrimitive(true)
+    }
+
+    private fun assertShape(schema: String, json: JsonObject) {
+        assertEquals(json.keys, propertyNames(schema), schema)
+        assertEquals(json.keys, requiredNames(schema), schema)
+        for ((field, value) in json) {
+            if (value == JsonNull) assertEquals(true, isNullable(schema, field), "$schema.$field is null on the wire but not nullable")
+        }
+    }
+
+    @Test
+    fun `the public review pages match their schemas, headers and nullability`() = testApplication {
+        val store = mockk<ReviewStore>()
+        val catalog = mockk<ProductCatalog>()
+        val stamp = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+        coEvery { store.publicPage(any(), any(), any()) } returns ReviewPage(listOf(rated(), bare("Fine")), ReviewCursor(posted, 41))
+        coEvery { store.aggregate(any()) } returns ReviewAggregate(2, 1, mapOf(5 to 1))
+        coEvery { store.aggregatesByProduct() } returns mapOf(aquaReviews to ReviewAggregate(2, 1, mapOf(5 to 1)))
+        coEvery { catalog.admin("aqua") } returns Product(7, "aqua", "Aqua", 55L, 66L, null, null, ProductStatus.ACTIVE, stamp, stamp, emptyList())
+        val guard = ApiRateGuard(MutableClock(), trustProxy = false, perClient = 10, total = 10)
+        application { routing { with(PublicReviewRoutes(store, catalog, guard)) { install() } } }
+
+        val all = client.get(ApiEndpoint.LIST_REVIEWS.path)
+        val one = client.get("/api/v1/products/aqua/reviews")
+        val page = Json.parseToJsonElement(all.bodyAsText()).jsonObject
+        val product = Json.parseToJsonElement(one.bodyAsText()).jsonObject
+
+        assertShape("ReviewPage", page)
+        assertShape("ProductReviewPage", product)
+        assertShape("ReviewProduct", product.getValue("product").jsonObject)
+        assertShape("ReviewProductAggregate", page.getValue("products").jsonArray.single().jsonObject)
+        for (review in page.getValue("reviews").jsonArray.map { it.jsonObject }) assertShape("Review", review)
+        val aggregate = page.getValue("aggregate").jsonObject
+        assertShape("ReviewAggregate", aggregate)
+        assertEquals(JsonPrimitive("number"), property("ReviewAggregate", "average")["type"])
+        assertEquals(false, aggregate.getValue("average").jsonPrimitive.isString)
+        assertEquals(setOf("1", "2", "3", "4", "5"), aggregate.getValue("stars").jsonObject.keys)
+        assertEquals(setOf("1", "2", "3", "4", "5"), property("ReviewAggregate", "stars").getValue("properties").jsonObject.keys)
+        assertEquals(true, isNullable("ReviewAggregate", "average"))
+        val review = page.getValue("reviews").jsonArray.first().jsonObject
+        assertEquals(Marketplace.entries.map { it.name.lowercase() }.toSet(), property("Review", "marketplace").getValue("enum").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        assertEquals(JsonPrimitive("builtbybit"), review.getValue("marketplace"))
+        assertEquals(ReviewOrigin.entries.map { JsonPrimitive(it.name) }.toSet(), property("Review", "origin").getValue("enum").jsonArray.toSet())
+
+        val cache = spec.getValue("components").jsonObject.getValue("headers").jsonObject.getValue("ReviewCacheControl").jsonObject
+        assertEquals(cache.getValue("description").jsonPrimitive.content, all.headers[HttpHeaders.CacheControl])
+        assertEquals(cache.getValue("description").jsonPrimitive.content, one.headers[HttpHeaders.CacheControl])
+        for (path in listOf("/api/v1/reviews", "/api/v1/products/{slug}/reviews")) {
+            val responses = spec.getValue("paths").jsonObject.getValue(path).jsonObject.getValue("get").jsonObject.getValue("responses").jsonObject
+            assertEquals(setOf("ETag", "Cache-Control"), responses.getValue("200").jsonObject.getValue("headers").jsonObject.keys, path)
+            assertEquals(true, "304" in responses, path)
+            assertEquals(true, "429" in responses, path)
+        }
+    }
+
+    @Test
+    fun `the staff review schemas have exactly the properties the staff wire format has and are nullable where it holds null`() {
+        val mark = ModerationMark(posted, null, "spam")
+        val full = ReviewAdminJson.review(rated(ReviewState.HIDDEN, mark))
+        val pending = ReviewAdminJson.review(bare(null))
+        val deleted = ReviewAdminJson.deleted(41, false)
+        val imported = ReviewAdminJson.imported(listOf(ReviewImportResult.Row(1, ReviewImportResult.Status.CREATED, 41)))
+        val invalid = ReviewAdminJson.invalidRows(listOf(ImportProblem(null, null, "must be 3 to 500 characters of text")))
+
+        assertShape("AdminReview", full)
+        assertShape("AdminReview", pending)
+        assertShape("ReviewModerationMark", full.getValue("moderation").jsonObject)
+        assertShape("AdminReviewPage", ReviewAdminJson.page(ReviewPage(listOf(rated()), null)))
+        assertShape("ReviewDeleted", deleted)
+        assertShape("ReviewImportResult", imported)
+        assertShape("ReviewImportRowResult", imported.getValue("rows").jsonArray.single().jsonObject)
+        assertShape("InvalidRows", invalid)
+        assertShape("ReviewImportProblem", invalid.getValue("problems").jsonArray.single().jsonObject)
+        assertEquals(true, isNullable("AdminReview", "text"))
+        assertEquals(JsonNull, ReviewJson.review(bare("x")).getValue("author"))
+        assertEnum("AdminReview", "state", ReviewState.entries)
+        assertEnum("AdminReview", "origin", ReviewOrigin.entries)
+        assertEnum("ReviewDeleted", "state", listOf(ReviewState.DELETED))
+        assertEquals(
+            ReviewImportResult.Status.entries.map { JsonPrimitive(it.name.lowercase()) }.toSet(),
+            property("ReviewImportRowResult", "status").getValue("enum").jsonArray.toSet(),
+        )
+        assertEquals(JsonArray(listOf(invalid.getValue("error"))), property("InvalidRows", "error").getValue("enum"))
+        assertEquals(JsonPrimitive(ApiError.INVALID_ROWS.code), invalid.getValue("error"))
+    }
+
+    @Test
+    fun `the review request schemas list exactly the fields the routes read`() {
+        assertEquals(ReviewAdminRoutes.FIELDS, propertyNames("ReviewSearchRequest"))
+        assertEnum("ReviewSearchRequest", "state", ReviewState.entries)
+        assertEnum("ReviewSearchRequest", "origin", ReviewOrigin.entries)
+        assertEquals(ImportRow.KEYS.toSet(), propertyNames("ReviewImportRow"))
+        assertEquals(ImportRow.REQUIRED.toSet(), requiredNames("ReviewImportRow"))
+        assertEquals(setOf("reason", "rows", "csv"), propertyNames("ReviewImportRequest"))
+        assertEquals(setOf("reason"), requiredNames("ReviewImportRequest"))
+    }
+
+    @Test
+    fun `the review errors sit on the responses with the status the API sends, and the permission is named`() {
+        val responses = spec.getValue("components").jsonObject.getValue("responses").jsonObject
+        fun documented(path: String, method: String, error: ApiError): String {
+            val declared = spec.getValue("paths").jsonObject.getValue(path).jsonObject.getValue(method).jsonObject
+                .getValue("responses").jsonObject.getValue(error.status.value.toString()).jsonObject
+            val resolved = declared["\$ref"]?.let { responses.getValue(it.jsonPrimitive.content.removePrefix("#/components/responses/")) } ?: declared
+            return resolved.toString()
+        }
+
+        val sent = listOf(
+            Triple("/api/v1/admin/reviews/{reviewId}/hide", "post", ApiError.REVIEW_DELETED),
+            Triple("/api/v1/admin/reviews/{reviewId}/restore", "post", ApiError.REVIEW_DELETED),
+            Triple("/api/v1/admin/reviews/{reviewId}", "delete", ApiError.REVIEW_VISIBLE),
+            Triple("/api/v1/admin/reviews/import", "post", ApiError.INVALID_ROWS),
+            Triple("/api/v1/admin/reviews/import", "post", ApiError.PAYLOAD_TOO_LARGE),
+            Triple("/api/v1/admin/reviews/search", "post", ApiError.NOT_FOUND),
+        )
+        for ((path, method, error) in sent) {
+            assertEquals(true, error.code in documented(path, method, error), "$method $path ${error.code}")
+        }
+        assertEquals(true, Permission.REVIEWS_MODERATE.key in responses.getValue("Forbidden").jsonObject.getValue("description").jsonPrimitive.content)
     }
 
     @Test
@@ -490,6 +656,9 @@ class OpenApiContractTest {
             ApiError.LISTING_MISSING,
             ApiError.UNAVAILABLE,
             ApiError.RATE_LIMITED,
+            ApiError.REVIEW_VISIBLE,
+            ApiError.REVIEW_DELETED,
+            ApiError.INVALID_ROWS,
         )
         for (error in codes) {
             assertEquals(true, error.code in documented, error.code)

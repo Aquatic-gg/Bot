@@ -54,17 +54,20 @@ class WriteBody private constructor(private val fields: JsonObject) {
 
         /** [allowed] excludes [REASON], which every body may carry unless [reasonAllowed] is false (a read takes none). */
         fun parse(bytes: ByteArray, allowed: Set<String>, reasonAllowed: Boolean = true): WriteBody {
-            val root = try {
-                Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true))
-            } catch (_: SerializationException) {
-                throw Invalid(ApiError.BAD_REQUEST)
-            } catch (_: CharacterCodingException) {
-                throw Invalid(ApiError.BAD_REQUEST)
-            } as? JsonObject ?: throw Invalid(ApiError.BAD_REQUEST)
+            val root = root(bytes)
             root.keys.firstOrNull { (it != REASON || !reasonAllowed) && it !in allowed }?.let {
                 throw Invalid(ApiError.INVALID_FIELD, it.take(MAX_REPORTED_FIELD))
             }
             return WriteBody(root)
         }
+
+        /** The body as a JSON object, for a route that checks its fields itself; anything else is [ApiError.BAD_REQUEST]. */
+        fun root(bytes: ByteArray): JsonObject = try {
+            Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true))
+        } catch (_: SerializationException) {
+            throw Invalid(ApiError.BAD_REQUEST)
+        } catch (_: CharacterCodingException) {
+            throw Invalid(ApiError.BAD_REQUEST)
+        } as? JsonObject ?: throw Invalid(ApiError.BAD_REQUEST)
     }
 }

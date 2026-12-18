@@ -5,25 +5,25 @@ import kotlin.test.assertEquals
 
 class ReviewFeedStartupTest {
     @Test
-    fun `without a channel the feed is off and names the channel variable, token or not`() {
-        for (hasToken in listOf(true, false)) {
+    fun `without the token nothing runs and the token is named, channel or not`() {
+        for (channel in listOf(null, 42L)) {
             assertEquals(
-                ReviewFeedStartup.Off("Review feed disabled: REVIEW_FEED_CHANNEL_ID is not set"),
-                ReviewFeedStartup.decide(null, hasToken),
+                ReviewFeedStartup.Off("Review collection and feed disabled: they need BUILTBYBIT_API_TOKEN"),
+                ReviewFeedStartup.decide(channel, hasToken = false),
             )
         }
     }
 
     @Test
-    fun `a channel without the token leaves the feed off and names the token`() {
+    fun `the token alone collects the reviews and says the feed channel is missing`() {
         assertEquals(
-            ReviewFeedStartup.Off("Review feed disabled: it needs BUILTBYBIT_API_TOKEN"),
-            ReviewFeedStartup.decide(42L, hasToken = false),
+            ReviewFeedStartup.Collect("Review feed disabled: REVIEW_FEED_CHANNEL_ID is not set; reviews are still collected"),
+            ReviewFeedStartup.decide(null, hasToken = true),
         )
     }
 
     @Test
-    fun `a channel and the token start the feed on that channel`() {
+    fun `a channel and the token also mirror the reviews into that channel`() {
         assertEquals(ReviewFeedStartup.On(42L), ReviewFeedStartup.decide(42L, hasToken = true))
     }
 }

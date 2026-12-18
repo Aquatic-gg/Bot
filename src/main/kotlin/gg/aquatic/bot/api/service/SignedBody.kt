@@ -7,19 +7,19 @@ import io.ktor.server.request.receiveChannel
 import io.ktor.utils.io.readRemaining
 import kotlinx.io.readByteArray
 
-/** Reads the body of a signed call, never more than [MAX_BYTES], before anything about the call is trusted. */
+/** Reads the body of a signed call, never more than the limit of the route, before anything about the call is trusted. */
 internal object SignedBody {
     const val MAX_BYTES = 16 * 1024
 
-    /** The body bytes, or null after a body over the limit has been answered with `payload_too_large`. */
-    suspend fun read(call: ApplicationCall): ByteArray? {
+    /** The body bytes, or null after a body over [maxBytes] has been answered with `payload_too_large`. */
+    suspend fun read(call: ApplicationCall, maxBytes: Int = MAX_BYTES): ByteArray? {
         val declared = call.request.contentLength()
-        if (declared != null && declared > MAX_BYTES) {
+        if (declared != null && declared > maxBytes) {
             ApiError.PAYLOAD_TOO_LARGE.respond(call)
             return null
         }
-        val bytes = call.receiveChannel().readRemaining(MAX_BYTES + 1L).readByteArray()
-        if (bytes.size > MAX_BYTES) {
+        val bytes = call.receiveChannel().readRemaining(maxBytes + 1L).readByteArray()
+        if (bytes.size > maxBytes) {
             ApiError.PAYLOAD_TOO_LARGE.respond(call)
             return null
         }
