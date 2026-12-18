@@ -14,7 +14,7 @@ class ReleaseTextTest {
         assertFalse(text.contains("@here"))
         assertFalse(text.contains("<@123>"))
         assertFalse(text.contains("<@&456>"))
-        assertEquals("hi @​everyone and @​here, thanks @​someone <@​123> <@​&456>", text)
+        assertEquals("hi @\u200Beveryone and @\u200Bhere, thanks @\u200Bsomeone <@\u200B123> <@\u200B&456>", text)
     }
 
     @Test
@@ -40,7 +40,7 @@ class ReleaseTextTest {
         val text = ReleaseText.bbbChangelog("@everyone <@123> <@&456> [b]@here[/b]")
 
         assertFalse(text.contains("@everyone"))
-        assertEquals("@​everyone \\<@​123\\> \\<@​&456\\> **@​here**", text)
+        assertEquals("@\u200Beveryone \\<@\u200B123\\> \\<@\u200B&456\\> **@\u200Bhere**", text)
     }
 
     @Test
@@ -63,5 +63,12 @@ class ReleaseTextTest {
         assertEquals("Crates v1.2.0", ReleaseText.title("Crates", "Release v1.2.0", "v1.2.0"))
         assertEquals("Crates v1.2.0 - Spring update", ReleaseText.title("Crates", "Spring update", "v1.2.0"))
         assertEquals(ReleaseText.MAX_TITLE, ReleaseText.title("Crates", "n".repeat(900), "v1").length)
+    }
+
+    @Test
+    fun `a release name equal to the version without its v is not repeated`() {
+        assertEquals("Crates v1.2.0", ReleaseText.title("Crates", "1.2.0", "v1.2.0"))
+        assertEquals("Crates v1.2.0", ReleaseText.title("Crates", " V1.2.0 ", "v1.2.0"))
+        assertEquals("Crates v1.2.0 - 1.2.0 beta", ReleaseText.title("Crates", "1.2.0 beta", "v1.2.0"))
     }
 }

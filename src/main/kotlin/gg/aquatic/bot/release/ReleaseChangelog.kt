@@ -17,17 +17,17 @@ import java.time.Instant
  * the claim the release is posted once without a changelog body rather than never. A product without a listing, or a bot
  * without a [client], keeps the text the claim stored.
  */
-open class ReleaseChangelog(private val client: BuiltByBitUpdateClient?) {
+class ReleaseChangelog(private val client: BuiltByBitUpdateClient?) : ChangelogResolver {
     private val logger = LoggerFactory.getLogger(ReleaseChangelog::class.java)
 
-    open suspend fun resolve(product: Product, claim: ReleaseClaim, now: Instant): ChangelogDecision {
+    override suspend fun resolve(product: Product, claim: ReleaseClaim, now: Instant): ChangelogDecision {
         val source = client
         val listings = product.listings.filter { it.marketplace == Marketplace.BUILTBYBIT }
         val refs = listings.mapNotNull { listing -> (SourceRefs.parse(listing.url) as? SourceRef.BuiltByBit)?.let { listing to it.resourceId } }
         val (listing, resourceId) = refs.firstOrNull() ?: return stored(claim)
         if (source == null) return stored(claim)
         if (refs.map { it.second }.distinct().size > 1) {
-            logger.warn("Product {} has BuiltByBit listings of different resources, the first one is used for release {}", product.slug, claim.tag)
+            logger.debug("Product {} has BuiltByBit listings of different resources, the first one is used for release {}", product.slug, claim.tag)
         }
         val reason = when (val update = find(source, resourceId, claim.tag)) {
             is Found -> return ChangelogDecision.Post(

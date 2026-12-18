@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
@@ -30,7 +31,7 @@ class ReleaseAnnouncer(
     private val products: suspend () -> List<Product>,
     private val recordRelease: suspend (productId: Long, tag: String, at: Instant) -> Unit,
     private val refreshShowcase: suspend (productId: Long) -> Unit,
-    private val changelog: ReleaseChangelog,
+    private val changelog: ChangelogResolver,
     private val clock: Clock,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : Service {
@@ -75,7 +76,7 @@ class ReleaseAnnouncer(
             val claim = claims.find(queued.productId, tag)?.takeIf { it.status == ReleaseClaimStatus.PENDING } ?: return
             val product = products().firstOrNull { it.id == claim.productId }
             if (product == null || product.status != ProductStatus.ACTIVE) {
-                claims.markDropped(claim.productId, tag)
+                claims.markDropped(claim.productId, claim.tag)
                 logger.info("Release {} of product {} is not announced, the product is gone or archived", tag, claim.productId)
                 return
             }
@@ -86,18 +87,22 @@ class ReleaseAnnouncer(
             val problems = channel.problems()
             if (problems.isNotEmpty()) {
                 logger.warn("Release {} of {} is not posted: {}", tag, product.slug, problems.joinToString("; "))
-                failed(claim.productId, tag)
+                failed(claim.productId, claim.tag)
                 return
             }
             val post = when (val decision = changelog.resolve(product, claim, clock.instant())) {
                 is ChangelogDecision.Wait -> {
-                    logger.info("Release {} of {} waits for its BuiltByBit update: {}", tag, product.slug, decision.reason)
+                    if (Duration.between(claim.claimedAt, clock.instant()) < FIRST_HOLD) {
+                        logger.info("Release {} of {} waits for its BuiltByBit update: {}", tag, product.slug, decision.reason)
+                    } else {
+                        logger.debug("Release {} of {} still waits for its BuiltByBit update: {}", tag, product.slug, decision.reason)
+                    }
                     return
                 }
                 is ChangelogDecision.Post -> decision
             }
             val messageId = channel.post(ReleaseAnnouncement(post.title, post.body, post.url, product.pingRoleId))
-            claims.markPosted(claim.productId, tag, messageId, clock.instant())
+            claims.markPosted(claim.productId, claim.tag, messageId, clock.instant())
             logger.info("Release {} of {} announced", tag, product.slug)
             afterPost(claim)
         } catch (cancelled: CancellationException) {
@@ -135,10 +140,13 @@ class ReleaseAnnouncer(
         }
     }
 
-    private fun key(claim: ReleaseClaim) = "${claim.productId}:${claim.tag}"
+    private fun key(claim: ReleaseClaim) = "${claim.productId}:${ReleaseTag.bare(claim.tag)}"
 
     private companion object {
         const val QUEUE_SIZE = 32
         val STOP_GRACE = 2.seconds
+
+        /** The retry pass only takes claims older than this, so a hold seen within it is the first one. */
+        val FIRST_HOLD: Duration = Duration.ofMinutes(1)
     }
 }

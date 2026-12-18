@@ -23,10 +23,46 @@ class ChangelogMatchTest {
     }
 
     @Test
-    fun `tag 1_2_0 does not match a title 1_2_0_1 or 11_2_0`() {
-        for (title in listOf("1.2.0.1", "11.2.0", "1.2.01", "x1.2.0")) {
+    fun `tag 1_2_0 does not match a title that names another version or a pre-release`() {
+        for (title in listOf("1.2.0.1", "11.2.0", "1.2.01", "x1.2.0", "1.2.0-beta.1", "v1.2.0-rc1", "1.2.0+build5", "1.2.0_b")) {
             assertNull(ChangelogMatch.pick("1.2.0", emptyList(), listOf(update(1, title, 10))), title)
         }
+    }
+
+    @Test
+    fun `a title that ends the version with punctuation or a space still matches`() {
+        for (title in listOf("Crates 1.2.0: fixes", "1.2.0 - Spring", "(v1.2.0)", "Release 1.2.0.")) {
+            assertEquals(1L, ChangelogMatch.pick("1.2.0", emptyList(), listOf(update(1, title, 10)))?.updateId, title)
+        }
+    }
+
+    @Test
+    fun `an update posted nearer to the next version belongs to that version, not to 1_2_0`() {
+        val versions = listOf(version("1.2.0", 1_000), version("1.2.1", 1_300))
+        val updates = listOf(update(7, "Hotfix", 1_290))
+
+        assertNull(ChangelogMatch.pick("1.2.0", versions, updates))
+        assertEquals(7L, ChangelogMatch.pick("1.2.1", versions, updates)?.updateId)
+    }
+
+    @Test
+    fun `the update of 1_2_0 is found beside the update of a later version`() {
+        val versions = listOf(version("1.2.0", 1_000), version("1.2.1", 1_300))
+        val updates = listOf(update(7, "Hotfix", 1_290), update(6, "Spring", 1_020))
+
+        assertEquals(6L, ChangelogMatch.pick("1.2.0", versions, updates)?.updateId)
+    }
+
+    @Test
+    fun `an update equally near to two versions belongs to neither`() {
+        val versions = listOf(version("1.2.0", 1_000), version("1.2.1", 1_100))
+        assertNull(ChangelogMatch.pick("1.2.0", versions, listOf(update(1, "Spring", 1_050))))
+    }
+
+    @Test
+    fun `a pre-release version does not give its update to the release tag`() {
+        val versions = listOf(version("1.2.0-beta.1", 1_000))
+        assertNull(ChangelogMatch.pick("1.2.0", versions, listOf(update(1, "Beta", 1_010))))
     }
 
     @Test

@@ -35,7 +35,8 @@ internal object ReleaseText {
     }
 
     fun title(productName: String, releaseName: String?, tag: String): String {
-        val label = releaseName?.trim()?.takeIf { it.isNotEmpty() && !it.contains(tag, ignoreCase = true) }
+        val bare = ChangelogMatch.normalise(tag)
+        val label = releaseName?.trim()?.takeIf { it.isNotEmpty() && !it.contains(tag, ignoreCase = true) && !it.equals(bare, ignoreCase = true) }
         val text = listOfNotNull(productName, tag, label?.let { "- $it" }).joinToString(" ")
         return LineCut.cut(text.filter { !Character.isISOControl(it) }, MAX_TITLE)
     }

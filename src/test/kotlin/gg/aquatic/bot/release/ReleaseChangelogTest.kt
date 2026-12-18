@@ -83,6 +83,6 @@ class ReleaseChangelogTest {
     fun `mentions and links in the update text are neutralised`() {
         val decision = assertIs<ChangelogDecision.Post>(resolve(fetcher("builtbybit-updates-mentions.json")))
 
-        assertEquals("@​everyone \\<@​123\\> \\<@​&456\\> [hi](https://evil.example/x)", decision.body)
+        assertEquals("@\u200Beveryone \\<@\u200B123\\> \\<@\u200B&456\\> [hi](https://evil.example/x)", decision.body)
     }
 }

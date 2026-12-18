@@ -59,19 +59,20 @@ class BuiltByBitUpdateClientTest {
     }
 
     @Test
-    fun `a second page is read from the last page`() {
+    fun `with three pages the first and the last are read, not the one after the first`() {
         fun row(id: Int, date: Int) = """{"update_id":$id,"resource_id":42,"title":"t$id","message":"m","update_date":$date}"""
         fun page(page: Int, rows: String) = """{"result":"success","data":{"updates":[$rows],
-            "stats":{"total":101,"page":$page,"per_page":100,"max_page":2}}}"""
+            "stats":{"total":201,"page":$page,"per_page":100,"max_page":3}}}"""
         val first = (1..100).joinToString(",") { row(it, 1700000000 + it) }
         val fetcher = FakeFetcher()
             .answerJson(url("updates", 1), page(1, first))
-            .answerJson(url("updates", 2), page(2, row(101, 1700000101)))
+            .answerJson(url("updates", 3), page(3, row(201, 1700000201)))
 
         val result = assertIs<ProviderResult.Ok<List<BuiltByBitUpdate>>>(updates(fetcher))
 
         assertEquals(101, result.value.size)
-        assertEquals(listOf(url("updates", 1), url("updates", 2)), fetcher.requests.map { it.url })
+        assertEquals(201L, result.value.last().updateId)
+        assertEquals(listOf(url("updates", 1), url("updates", 3)), fetcher.requests.map { it.url })
     }
 
     @Test

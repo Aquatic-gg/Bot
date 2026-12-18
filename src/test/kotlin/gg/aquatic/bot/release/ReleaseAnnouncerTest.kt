@@ -4,9 +4,8 @@ import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.showcase.ShowcaseFixtures.product
 import gg.aquatic.bot.testkit.MutableClock
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -26,18 +25,13 @@ class ReleaseAnnouncerTest {
     private var refreshFails = false
     private val published = Instant.parse("2026-03-01T12:00:00Z")
 
-    private class StubChangelog : ReleaseChangelog(null) {
-        @Volatile
-        var decision: ChangelogDecision? = null
-        val asked = AtomicInteger()
+    private var decision: ChangelogDecision? = null
+    private val asked = AtomicInteger()
 
-        override suspend fun resolve(product: Product, claim: ReleaseClaim, now: Instant): ChangelogDecision {
-            asked.incrementAndGet()
-            return decision ?: super.resolve(product, claim, now)
-        }
+    private val changelog = ChangelogResolver { _, claim, _ ->
+        asked.incrementAndGet()
+        decision ?: ChangelogDecision.Post(claim.title, claim.body, claim.url)
     }
-
-    private val changelog = StubChangelog()
 
     private val announcer = ReleaseAnnouncer(
         claims,
@@ -50,6 +44,7 @@ class ReleaseAnnouncerTest {
         },
         changelog,
         clock,
+        UnconfinedTestDispatcher(),
     )
 
     @AfterTest
@@ -63,16 +58,15 @@ class ReleaseAnnouncerTest {
         announcer.enqueue(claim)
     }
 
-    private fun await(condition: () -> Boolean) = runBlocking {
-        withTimeout(5_000) { while (!condition()) delay(5) }
-    }
+    // The announcer runs on an unconfined test dispatcher, so everything has happened when enqueue returns.
+    private fun settled(condition: () -> Boolean) = assertTrue(condition(), "the announcer has not settled")
 
     @Test
     fun `a claim is posted once with its ping role, then recorded and the showcase refreshed`() {
         runBlocking { announcer.start() }
 
         submit(claim())
-        await { refreshed.isNotEmpty() }
+        settled { refreshed.isNotEmpty() }
 
         assertEquals(listOf(ReleaseAnnouncement("Crates v1.2.0", "- faster", "https://github.com/aquatic-gg/crates/releases/tag/v1.2.0", 900L)), channel.posts)
         assertEquals(listOf(Triple(1L, "v1.2.0", published)), recorded)
@@ -87,7 +81,7 @@ class ReleaseAnnouncerTest {
         runBlocking { announcer.start() }
 
         submit(claim())
-        await { channel.posts.isNotEmpty() }
+        settled { channel.posts.isNotEmpty() }
 
         assertEquals(null, channel.posts.single().pingRoleId)
     }
@@ -99,15 +93,14 @@ class ReleaseAnnouncerTest {
 
     @Test
     fun `a claim without its update waits with no attempt counted and nothing posted`() {
-        changelog.decision = waiting
+        decision = waiting
         runBlocking { announcer.start() }
         val queued = claim()
         runBlocking { claims.claim(queued) }
 
         repeat(ReleaseRetryJob.MAX_ATTEMPTS + 2) {
             announcer.enqueue(queued)
-            await { changelog.asked.get() == it + 1 }
-            runBlocking { delay(20) }
+            settled { asked.get() == it + 1 }
         }
 
         assertTrue(channel.posts.isEmpty())
@@ -118,16 +111,15 @@ class ReleaseAnnouncerTest {
 
     @Test
     fun `a held claim posts once the update appears`() {
-        changelog.decision = waiting
+        decision = waiting
         runBlocking { announcer.start() }
         val queued = claim()
         submit(queued)
-        await { changelog.asked.get() == 1 }
-        runBlocking { delay(30) }
+        settled { asked.get() == 1 }
 
-        changelog.decision = bbbPost
+        decision = bbbPost
         announcer.enqueue(queued)
-        await { refreshed.isNotEmpty() }
+        settled { refreshed.isNotEmpty() }
 
         assertEquals(listOf(ReleaseAnnouncement(bbbPost.title, bbbPost.body, bbbPost.url, 900L)), channel.posts)
         assertEquals(ReleaseClaimStatus.POSTED, runBlocking { claims.find(1, "v1.2.0") }?.status)
@@ -135,42 +127,18 @@ class ReleaseAnnouncerTest {
 
     @Test
     fun `a held claim queued twice posts once`() {
-        changelog.decision = waiting
+        decision = waiting
         runBlocking { announcer.start() }
         val queued = claim()
         submit(queued)
-        await { changelog.asked.get() == 1 }
-        runBlocking { delay(30) }
+        settled { asked.get() == 1 }
 
-        changelog.decision = bbbPost
+        decision = bbbPost
         announcer.enqueue(queued)
         announcer.enqueue(queued)
-        await { refreshed.isNotEmpty() }
-        runBlocking { delay(50) }
+        settled { refreshed.isNotEmpty() }
 
         assertEquals(1, channel.posts.size)
-    }
-
-    @Test
-    fun `the release is posted without a changelog when the decision after the hold says so`() {
-        changelog.decision = ChangelogDecision.Post("Crates v1.2.0", ReleaseText.NO_BBB_CHANGELOG, "https://builtbybit.com/resources/crates.1/")
-        runBlocking { announcer.start() }
-
-        submit(claim())
-        await { refreshed.isNotEmpty() }
-
-        assertEquals(ReleaseText.NO_BBB_CHANGELOG, channel.posts.single().description)
-    }
-
-    @Test
-    fun `a product without a BuiltByBit listing posts the stored body`() {
-        runBlocking { announcer.start() }
-
-        submit(claim())
-        await { refreshed.isNotEmpty() }
-
-        assertEquals("- faster", channel.posts.single().description)
-        assertEquals("https://github.com/aquatic-gg/crates/releases/tag/v1.2.0", channel.posts.single().url)
     }
 
     @Test
@@ -179,7 +147,7 @@ class ReleaseAnnouncerTest {
         runBlocking { announcer.start() }
 
         submit(claim())
-        await { runBlocking { claims.find(1, "v1.2.0") }?.attempts == 1 }
+        settled { runBlocking { claims.find(1, "v1.2.0") }?.attempts == 1 }
 
         assertTrue(channel.posts.isEmpty())
         assertEquals(ReleaseClaimStatus.PENDING, runBlocking { claims.find(1, "v1.2.0") }?.status)
@@ -192,14 +160,12 @@ class ReleaseAnnouncerTest {
         runBlocking { announcer.start() }
         val queued = claim()
         submit(queued)
-        await { runBlocking { claims.find(1, "v1.2.0") }?.attempts == 1 }
+        settled { runBlocking { claims.find(1, "v1.2.0") }?.attempts == 1 }
 
-        runBlocking { delay(30) }
 
         announcer.enqueue(queued)
         announcer.enqueue(queued)
-        await { refreshed.isNotEmpty() }
-        runBlocking { delay(50) }
+        settled { refreshed.isNotEmpty() }
 
         assertEquals(1, channel.posts.size)
         assertEquals(ReleaseClaimStatus.POSTED, runBlocking { claims.find(1, "v1.2.0") }?.status)
@@ -213,8 +179,7 @@ class ReleaseAnnouncerTest {
         val first = announcer.enqueue(queued)
         val second = announcer.enqueue(queued)
         runBlocking { announcer.start() }
-        await { refreshed.isNotEmpty() }
-        runBlocking { delay(50) }
+        settled { refreshed.isNotEmpty() }
 
         assertTrue(first)
         assertFalse(second)
@@ -227,8 +192,7 @@ class ReleaseAnnouncerTest {
         runBlocking { announcer.start() }
 
         submit(claim())
-        await { recorded.isNotEmpty() }
-        runBlocking { delay(50) }
+        settled { recorded.isNotEmpty() }
 
         assertEquals(1, channel.posts.size)
         assertEquals(ReleaseClaimStatus.POSTED, runBlocking { claims.find(1, "v1.2.0") }?.status)
@@ -240,7 +204,7 @@ class ReleaseAnnouncerTest {
         runBlocking { announcer.start() }
 
         submit(claim())
-        await { runBlocking { claims.find(1, "v1.2.0") }?.status == ReleaseClaimStatus.DROPPED }
+        settled { runBlocking { claims.find(1, "v1.2.0") }?.status == ReleaseClaimStatus.DROPPED }
 
         assertTrue(channel.posts.isEmpty())
     }
@@ -252,11 +216,9 @@ class ReleaseAnnouncerTest {
         val queued = claim()
 
         submit(queued)
-        runBlocking { delay(100) }
         channel.available = true
-        runBlocking { delay(30) }
         announcer.enqueue(queued)
-        await { refreshed.isNotEmpty() }
+        settled { refreshed.isNotEmpty() }
 
         assertEquals(0, runBlocking { claims.find(1, "v1.2.0") }?.attempts)
         assertEquals(1, channel.posts.size)
@@ -271,7 +233,6 @@ class ReleaseAnnouncerTest {
 
         repeat(ReleaseRetryJob.MAX_ATTEMPTS + 1) {
             announcer.enqueue(queued)
-            runBlocking { delay(30) }
         }
 
         assertEquals(0, runBlocking { claims.find(1, "v1.2.0") }?.attempts)
@@ -287,8 +248,7 @@ class ReleaseAnnouncerTest {
 
         repeat(ReleaseRetryJob.MAX_ATTEMPTS) {
             announcer.enqueue(queued)
-            await { runBlocking { claims.find(1, "v1.2.0") }?.attempts == it + 1 }
-            runBlocking { delay(30) }
+            settled { runBlocking { claims.find(1, "v1.2.0") }?.attempts == it + 1 }
         }
 
         assertEquals(ReleaseRetryJob.MAX_ATTEMPTS, runBlocking { claims.find(1, "v1.2.0") }?.attempts)
@@ -301,7 +261,7 @@ class ReleaseAnnouncerTest {
         runBlocking { announcer.start() }
 
         submit(claim())
-        await { runBlocking { claims.find(1, "v1.2.0") }?.attempts == 1 }
+        settled { runBlocking { claims.find(1, "v1.2.0") }?.attempts == 1 }
 
         assertTrue(channel.posts.isEmpty())
     }
