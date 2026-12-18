@@ -8,6 +8,7 @@ import gg.aquatic.bot.api.service.ReplayGuard
 import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.ServiceAuth
 import gg.aquatic.bot.api.service.StaffAuthorizer
+import gg.aquatic.bot.api.write.PathParams
 import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.audit.AuditFilter
 import gg.aquatic.bot.audit.AuditLog

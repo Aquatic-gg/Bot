@@ -34,6 +34,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -167,6 +170,42 @@ class ListingVersionRoutesTest {
     }
 
     @Test
+    fun `two simultaneous refreshes of one listing read once and the other is 429 with Retry-After`() = testApplication {
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        serve(
+            versions(mapOf(Marketplace.POLYMART to VersionReader { reads.incrementAndGet(); entered.complete(Unit); gate.await(); VersionRead.Found("2.0", null) })),
+        )
+
+        coroutineScope {
+            val first = async { refresh() }
+            entered.await()
+            clock.advance(Duration.ofSeconds(1))
+            val second = refresh()
+            gate.complete(Unit)
+
+            assertEquals(HttpStatusCode.TooManyRequests, second.status)
+            assertEquals("59", second.headers[HttpHeaders.RetryAfter])
+            assertEquals(HttpStatusCode.OK, first.await().status)
+        }
+        assertEquals(1, reads.get())
+    }
+
+    @Test
+    fun `a refresh that fails before it completes does not start the cooldown`() = testApplication {
+        var broken = true
+        serve(MarketplaceVersionService(mapOf(Marketplace.POLYMART to VersionReader { VersionRead.Found("2.0", null) }), records, { if (broken) error("db down") else listOf(product) }, {}, clock))
+
+        val failed = refresh()
+        broken = false
+        clock.advance(Duration.ofSeconds(1))
+        val retried = refresh()
+
+        assertEquals(HttpStatusCode.InternalServerError, failed.status)
+        assertEquals(HttpStatusCode.OK, retried.status)
+    }
+
+    @Test
     fun `without a configured marketplace the answer is 503`() = testApplication {
         serve(service = null)
 
@@ -202,7 +241,7 @@ class ListingVersionRoutesTest {
         assertEquals(answer.getValue("marketplaceVersion").jsonObject.keys, propertyNames("MarketplaceVersionState"))
         val event = trail.of(StaffAuditAction.LISTING_VERSION_REFRESH).single()
         assertEquals(STAFF, event.actorId)
-        assertEquals("polymart:updated", event.detail)
+        assertEquals("aqua:polymart:updated", event.detail)
         assertNull(event.subjectId)
     }
 

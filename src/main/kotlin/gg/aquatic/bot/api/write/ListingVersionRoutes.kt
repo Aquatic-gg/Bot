@@ -9,7 +9,6 @@ import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.ServiceAuth
 import gg.aquatic.bot.api.service.StaffAuthorizer
 import gg.aquatic.bot.api.service.StaffCaller
-import gg.aquatic.bot.api.staff.PathParams
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.marketplace.version.MarketplaceVersion
 import gg.aquatic.bot.marketplace.version.MarketplaceVersionService
@@ -75,21 +74,28 @@ class ListingVersionRoutes(
             val slug = PathParams.slug(call, SLUG)
             val marketplace = PathParams.marketplace(call, MARKETPLACE)
             val service = versions ?: return ApiError.UNAVAILABLE.respond(call)
-            val wait = cooldownLeft(slug, marketplace)
+            val key = slug to marketplace
+            val reservedAt = clock.instant()
+            val wait = reserve(key, reservedAt)
             if (wait != null) {
                 call.response.header(HttpHeaders.RetryAfter, wait.toString())
                 return ApiError.RATE_LIMITED.respond(call)
             }
-            when (val result = service.refresh(slug, marketplace)) {
-                RefreshResult.UnknownProduct -> ApiError.NOT_FOUND.respond(call)
-                RefreshResult.NoListing -> ApiError.LISTING_MISSING.respond(call)
-                RefreshResult.Unavailable -> ApiError.UNAVAILABLE.respond(call)
-                is RefreshResult.Done -> {
-                    lastRefresh[slug to marketplace] = clock.instant()
-                    record(caller, marketplace, result.outcome)
-                    call.response.header(HttpHeaders.CacheControl, "no-store")
-                    call.respondText(answer(result).toString(), ContentType.Application.Json, HttpStatusCode.OK)
+            var kept = false
+            try {
+                when (val result = service.refresh(slug, marketplace)) {
+                    RefreshResult.UnknownProduct -> ApiError.NOT_FOUND.respond(call)
+                    RefreshResult.NoListing -> ApiError.LISTING_MISSING.respond(call)
+                    RefreshResult.Unavailable -> ApiError.UNAVAILABLE.respond(call)
+                    is RefreshResult.Done -> {
+                        kept = true
+                        record(caller, slug, marketplace, result.outcome)
+                        call.response.header(HttpHeaders.CacheControl, "no-store")
+                        call.respondText(answer(result).toString(), ContentType.Application.Json, HttpStatusCode.OK)
+                    }
                 }
+            } finally {
+                if (!kept) lastRefresh.remove(key, reservedAt)
             }
         } catch (invalid: WriteBody.Invalid) {
             invalid.error.respond(call, invalid.field)
@@ -101,22 +107,33 @@ class ListingVersionRoutes(
         }
     }
 
-    /** Whole seconds to wait, or null when the listing may be refreshed. Entries past the cooldown are dropped, so the map stays small. */
-    private fun cooldownLeft(slug: String, marketplace: Marketplace): Long? {
-        val now = clock.instant()
+    /**
+     * Takes the listing's slot at [now] in one step, so two simultaneous calls cannot both pass; returns null when taken, else
+     * the whole seconds to wait. A slot whose refresh did not complete is released by the caller. Entries past the cooldown
+     * are dropped, so the map stays small.
+     */
+    private fun reserve(key: Pair<String, Marketplace>, now: Instant): Long? {
         lastRefresh.values.removeIf { Duration.between(it, now) >= COOLDOWN }
-        val last = lastRefresh[slug to marketplace] ?: return null
-        val left = COOLDOWN - Duration.between(last, now)
-        return if (left.isNegative || left.isZero) null else (left.toMillis() + MILLIS - 1) / MILLIS
+        var wait: Long? = null
+        lastRefresh.compute(key) { _, last ->
+            val left = last?.let { COOLDOWN - Duration.between(it, now) }
+            if (left != null && !left.isNegative && !left.isZero) {
+                wait = (left.toMillis() + MILLIS - 1) / MILLIS
+                last
+            } else {
+                now
+            }
+        }
+        return wait
     }
 
-    private suspend fun record(caller: StaffCaller, marketplace: Marketplace, outcome: RefreshResult.Done.Outcome) {
+    private suspend fun record(caller: StaffCaller, slug: String, marketplace: Marketplace, outcome: RefreshResult.Done.Outcome) {
         try {
             trail.record(
                 StaffAuditEvent.of(
                     clock.instant(), caller.actor.discordUserId, caller.roleIds, StaffAuditAction.LISTING_VERSION_REFRESH,
                     StaffAuditOutcome.SUCCEEDED, ApiEndpoint.REFRESH_LISTING_VERSION.path,
-                    detail = "${marketplace.name.lowercase()}:${outcome.name.lowercase()}",
+                    detail = "$slug:${marketplace.name.lowercase()}:${outcome.name.lowercase()}",
                 ),
             )
         } catch (cancelled: CancellationException) {

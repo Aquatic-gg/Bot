@@ -1,7 +1,6 @@
-package gg.aquatic.bot.api.staff
+package gg.aquatic.bot.api.write
 
 import gg.aquatic.bot.api.ApiError
-import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.Validation
