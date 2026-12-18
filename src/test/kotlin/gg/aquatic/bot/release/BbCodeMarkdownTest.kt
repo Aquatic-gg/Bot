@@ -44,8 +44,29 @@ class BbCodeMarkdownTest {
 
     @Test
     fun `a raw markdown link in plain text does not render`() {
-        assertEquals("\\[a\\](https://evil.example)", BbCodeMarkdown.convert("[a](https://evil.example)"))
-        assertEquals("\\<https://evil.example\\>", BbCodeMarkdown.convert("<https://evil.example>"))
+        assertEquals("\\[a\\](https:/\u200B/evil.example)", BbCodeMarkdown.convert("[a](https://evil.example)"))
+        assertEquals("\\<https:/\u200B/evil.example\\>", BbCodeMarkdown.convert("<https://evil.example>"))
+    }
+
+    @Test
+    fun `a bare url in the text gets no scheme Discord could link`() {
+        val out = BbCodeMarkdown.convert("see https://a.example and http://b.example/x")
+        assertEquals("see https:/\u200B/a.example and http:/\u200B/b.example/x", out)
+        assertFalse(out.contains("://"))
+    }
+
+    @Test
+    fun `bare urls over the link cap and unsafe urls in url tags do not link`() {
+        val text = (1..11).joinToString(" ") { "[url]https://example.com/$it[/url]" } + " [url]http://plain.example[/url]"
+        val out = BbCodeMarkdown.convert(text)
+        assertEquals(BbCodeMarkdown.MAX_LINKS, Regex("<https://").findAll(out).count())
+        assertEquals(2, Regex(":/\u200B/").findAll(out).count())
+        assertFalse(Regex("(?<!<)https?://").containsMatchIn(out))
+    }
+
+    @Test
+    fun `a url written as the label of a link does not link by itself`() {
+        assertEquals("[https:/\u200B/a.example](https://b.example/x)", BbCodeMarkdown.convert("[url=https://b.example/x]https://a.example[/url]"))
     }
 
     @Test

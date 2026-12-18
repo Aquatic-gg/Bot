@@ -6,7 +6,8 @@ import java.util.Locale
  * Converts the BBCode of a BuiltByBit update, which any account that can edit the resource controls, to Discord markdown.
  * One forward pass with a bounded stack of open tags, so the time is linear in the input and nesting is capped. Only a
  * link whose target is a short https address with no whitespace, parentheses, angle brackets or `@` becomes a link, at
- * most [MAX_LINKS] of them; every other bracket in the text is escaped so raw markdown links cannot render.
+ * most [MAX_LINKS] of them; every other bracket in the text is escaped so raw markdown links cannot render, and a bare
+ * `scheme://` in the text gets an invisible space so Discord does not turn it into a link outside that cap.
  */
 internal object BbCodeMarkdown {
     const val MAX_LINKS = 10
@@ -15,6 +16,7 @@ internal object BbCodeMarkdown {
     private const val MAX_TAG = 300
     private const val MAX_URL = 300
     private const val FENCE = "```"
+    private const val NEUTRAL_SCHEME = ":/\u200B/"
     private val DROPPED = setOf("img", "media", "attach", "video")
     private val STRIPPED = setOf(
         "size", "color", "font", "align", "center", "left", "right", "indent", "table", "tr", "td", "th", "highlight", "hr", "php", "html",
@@ -32,6 +34,7 @@ internal object BbCodeMarkdown {
         var links = 0
         var quotes = 0
         var dropping = 0
+        var bareUrls = 0
         var codeUnclosed = false
         var inlineUnclosed = false
         var i = 0
@@ -47,11 +50,14 @@ internal object BbCodeMarkdown {
 
         fun closeEntry(entry: Open) {
             if (entry.name == "url" && entry.urlStart >= 0) {
+                bareUrls--
                 val candidate = out.substring(entry.urlStart)
+                out.setLength(entry.urlStart)
                 if (links < MAX_LINKS && safeUrl(candidate)) {
                     links++
-                    out.setLength(entry.urlStart)
                     out.append('<').append(candidate).append('>')
+                } else {
+                    out.append(neutralise(candidate))
                 }
             } else {
                 out.append(entry.close)
@@ -110,7 +116,7 @@ internal object BbCodeMarkdown {
                                 when (name) {
                                     "quote" -> quotes++
                                     in DROPPED -> dropping++
-                                    "url" -> if (entry.close.startsWith("](")) links++
+                                    "url" -> if (entry.close.startsWith("](")) links++ else if (entry.urlStart >= 0) bareUrls++
                                 }
                                 Unit
                             }
@@ -126,7 +132,7 @@ internal object BbCodeMarkdown {
                 i++
                 continue
             }
-            i = plain(text, i, out, ::newline)
+            i = plain(text, i, out, bareUrls > 0, ::newline)
         }
         while (stack.isNotEmpty()) closeEntry(stack.removeAt(stack.size - 1))
         return out.toString().trim()
@@ -185,8 +191,12 @@ internal object BbCodeMarkdown {
     }
 
     /** Appends the character at [at], decoded and escaped, and returns the next index. */
-    private fun plain(text: String, at: Int, out: StringBuilder, newline: () -> Unit): Int {
+    private fun plain(text: String, at: Int, out: StringBuilder, insideBareUrl: Boolean, newline: () -> Unit): Int {
         val c = text[at]
+        if (c == ':' && !insideBareUrl && text.startsWith("://", at)) {
+            out.append(NEUTRAL_SCHEME)
+            return at + 3
+        }
         if (c == '&') {
             for ((entity, value) in ENTITIES) {
                 if (text.startsWith(entity, at, ignoreCase = true)) {
@@ -203,6 +213,8 @@ internal object BbCodeMarkdown {
         if (c == '[' || c == ']' || c == '<' || c == '>' || c == '\\') out.append('\\')
         out.append(c)
     }
+
+    private fun neutralise(text: String): String = text.replace("://", NEUTRAL_SCHEME)
 
     private fun decode(value: String): String {
         var result = value

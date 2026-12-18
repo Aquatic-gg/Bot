@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,6 +26,19 @@ class ReleaseAnnouncerTest {
     private var refreshFails = false
     private val published = Instant.parse("2026-03-01T12:00:00Z")
 
+    private class StubChangelog : ReleaseChangelog(null) {
+        @Volatile
+        var decision: ChangelogDecision? = null
+        val asked = AtomicInteger()
+
+        override suspend fun resolve(product: Product, claim: ReleaseClaim, now: Instant): ChangelogDecision {
+            asked.incrementAndGet()
+            return decision ?: super.resolve(product, claim, now)
+        }
+    }
+
+    private val changelog = StubChangelog()
+
     private val announcer = ReleaseAnnouncer(
         claims,
         channel,
@@ -34,6 +48,7 @@ class ReleaseAnnouncerTest {
             if (refreshFails) throw IllegalStateException("showcase down")
             refreshed += id
         },
+        changelog,
         clock,
     )
 
@@ -75,6 +90,87 @@ class ReleaseAnnouncerTest {
         await { channel.posts.isNotEmpty() }
 
         assertEquals(null, channel.posts.single().pingRoleId)
+    }
+
+    private val waiting = ChangelogDecision.Wait("no BuiltByBit update for this version")
+    private val bbbPost = ChangelogDecision.Post("Crates v1.2.0 - Faster", "converted text", "https://builtbybit.com/resources/crates.1/")
+
+    private fun pendingCount() = runBlocking { claims.pending(clock.instant().plusSeconds(60), ReleaseRetryJob.MAX_ATTEMPTS) }.size
+
+    @Test
+    fun `a claim without its update waits with no attempt counted and nothing posted`() {
+        changelog.decision = waiting
+        runBlocking { announcer.start() }
+        val queued = claim()
+        runBlocking { claims.claim(queued) }
+
+        repeat(ReleaseRetryJob.MAX_ATTEMPTS + 2) {
+            announcer.enqueue(queued)
+            await { changelog.asked.get() == it + 1 }
+            runBlocking { delay(20) }
+        }
+
+        assertTrue(channel.posts.isEmpty())
+        assertEquals(0, runBlocking { claims.find(1, "v1.2.0") }?.attempts)
+        assertEquals(1, pendingCount())
+        assertTrue(refreshed.isEmpty())
+    }
+
+    @Test
+    fun `a held claim posts once the update appears`() {
+        changelog.decision = waiting
+        runBlocking { announcer.start() }
+        val queued = claim()
+        submit(queued)
+        await { changelog.asked.get() == 1 }
+        runBlocking { delay(30) }
+
+        changelog.decision = bbbPost
+        announcer.enqueue(queued)
+        await { refreshed.isNotEmpty() }
+
+        assertEquals(listOf(ReleaseAnnouncement(bbbPost.title, bbbPost.body, bbbPost.url, 900L)), channel.posts)
+        assertEquals(ReleaseClaimStatus.POSTED, runBlocking { claims.find(1, "v1.2.0") }?.status)
+    }
+
+    @Test
+    fun `a held claim queued twice posts once`() {
+        changelog.decision = waiting
+        runBlocking { announcer.start() }
+        val queued = claim()
+        submit(queued)
+        await { changelog.asked.get() == 1 }
+        runBlocking { delay(30) }
+
+        changelog.decision = bbbPost
+        announcer.enqueue(queued)
+        announcer.enqueue(queued)
+        await { refreshed.isNotEmpty() }
+        runBlocking { delay(50) }
+
+        assertEquals(1, channel.posts.size)
+    }
+
+    @Test
+    fun `the release is posted without a changelog when the decision after the hold says so`() {
+        changelog.decision = ChangelogDecision.Post("Crates v1.2.0", ReleaseText.NO_BBB_CHANGELOG, "https://builtbybit.com/resources/crates.1/")
+        runBlocking { announcer.start() }
+
+        submit(claim())
+        await { refreshed.isNotEmpty() }
+
+        assertEquals(ReleaseText.NO_BBB_CHANGELOG, channel.posts.single().description)
+    }
+
+    @Test
+    fun `a product without a BuiltByBit listing posts the stored body`() {
+        runBlocking { announcer.start() }
+
+        submit(claim())
+        await { refreshed.isNotEmpty() }
+
+        assertEquals("- faster", channel.posts.single().description)
+        assertEquals("https://github.com/aquatic-gg/crates/releases/tag/v1.2.0", channel.posts.single().url)
     }
 
     @Test

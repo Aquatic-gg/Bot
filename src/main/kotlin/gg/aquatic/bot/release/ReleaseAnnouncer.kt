@@ -21,7 +21,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Posts the claimed releases one at a time, so the channel receives them in order and a claim is never in two posts at
  * once. A claim that cannot be queued or posted stays PENDING and is picked up by [ReleaseRetryJob]. Delivery is
- * at-least-once: when the process dies between the post and the stored mark, the retry posts the release again.
+ * at-least-once: when the process dies between the post and the stored mark, the retry posts the release again. The text
+ * comes from [changelog] at post time; a claim whose BuiltByBit update does not exist yet waits without an attempt counted.
  */
 class ReleaseAnnouncer(
     private val claims: ReleaseClaims,
@@ -29,6 +30,7 @@ class ReleaseAnnouncer(
     private val products: suspend () -> List<Product>,
     private val recordRelease: suspend (productId: Long, tag: String, at: Instant) -> Unit,
     private val refreshShowcase: suspend (productId: Long) -> Unit,
+    private val changelog: ReleaseChangelog,
     private val clock: Clock,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : Service {
@@ -87,9 +89,14 @@ class ReleaseAnnouncer(
                 failed(claim.productId, tag)
                 return
             }
-            val messageId = channel.post(
-                ReleaseAnnouncement(claim.title, claim.body, claim.url, product.pingRoleId),
-            )
+            val post = when (val decision = changelog.resolve(product, claim, clock.instant())) {
+                is ChangelogDecision.Wait -> {
+                    logger.info("Release {} of {} waits for its BuiltByBit update: {}", tag, product.slug, decision.reason)
+                    return
+                }
+                is ChangelogDecision.Post -> decision
+            }
+            val messageId = channel.post(ReleaseAnnouncement(post.title, post.body, post.url, product.pingRoleId))
             claims.markPosted(claim.productId, tag, messageId, clock.instant())
             logger.info("Release {} of {} announced", tag, product.slug)
             afterPost(claim)

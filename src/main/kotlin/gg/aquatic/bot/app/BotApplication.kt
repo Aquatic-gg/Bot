@@ -44,6 +44,7 @@ import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitReviewProvider
+import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitUpdateClient
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
 import gg.aquatic.bot.verify.VerifyModule
 import gg.aquatic.bot.verify.review.ReviewOtherClaims
@@ -79,6 +80,7 @@ import gg.aquatic.bot.reconcile.RoleReconciler
 import gg.aquatic.bot.release.DatabaseReleaseClaims
 import gg.aquatic.bot.release.JdaReleaseChannel
 import gg.aquatic.bot.release.ReleaseAnnouncer
+import gg.aquatic.bot.release.ReleaseChangelog
 import gg.aquatic.bot.release.ReleaseRetryJob
 import gg.aquatic.bot.release.ReleaseWebhookRoutes
 import gg.aquatic.bot.reviewfeed.BuyerBadges
@@ -274,6 +276,9 @@ class BotApplication(private val config: BotConfig) {
             { productCatalog.adminList() },
             stats.refresher::recordRelease,
             { productId -> showcase?.refresh(productId) },
+            ReleaseChangelog(
+                config.stats.builtByBitToken?.let { BuiltByBitUpdateClient(stats.fetcher, it, config.marketplace.authScheme) },
+            ),
             clock,
         )
     }
@@ -460,6 +465,9 @@ class BotApplication(private val config: BotConfig) {
 
     init {
         if (config.stats.builtByBitToken == null) logger.info("BuiltByBit verification disabled")
+        if (config.release != null && config.stats.builtByBitToken == null) {
+            logger.info("Release changelogs come from GitHub: BUILTBYBIT_API_TOKEN is not set")
+        }
         if (verify == null) logger.info("Verification disabled: VERIFY_REVIEW_CHANNEL_ID is not set")
         (reviewFeedStartup as? ReviewFeedStartup.Off)?.let { logger.info(it.reason) }
     }
