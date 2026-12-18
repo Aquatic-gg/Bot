@@ -11,7 +11,7 @@ import net.dv8tion.jda.api.interactions.commands.build.OptionData
 import net.dv8tion.jda.api.interactions.commands.build.SlashCommandData
 import net.dv8tion.jda.api.interactions.commands.build.SubcommandData
 
-/** Staff query of the audit history of a product, a license or a user. Always ephemeral. */
+/** Staff query of the audit history of a product, a license, a review or a user. Always ephemeral. */
 class AuditCommand(private val log: AuditLog, private val products: ProductCatalog) : SlashCommand {
     override val data: SlashCommandData = StaffGate.restrict(
         Commands.slash("audit", "Shows the recorded changes of a product, license or user").addSubcommands(
@@ -20,6 +20,7 @@ class AuditCommand(private val log: AuditLog, private val products: ProductCatal
             SubcommandData("license", "Changes of a license").addOptions(idOption("id", "The license id")),
             SubcommandData("user", "Changes of a user and changes that affected them")
                 .addOption(OptionType.USER, "user", "The member", true),
+            SubcommandData("review", "Changes of a review").addOptions(idOption("id", "The review id")),
         ),
     )
 
@@ -39,6 +40,7 @@ class AuditCommand(private val log: AuditLog, private val products: ProductCatal
         }
         val page = when (event.subcommandName) {
             "license" -> idOf(event)?.let { log.page(AuditTarget(AuditTargetKind.LICENSE, it)) }
+            "review" -> idOf(event)?.let { log.page(AuditTarget(AuditTargetKind.REVIEW, it)) }
             "user" -> event.getOption("user")?.asUser?.let { log.pageOfUser(it.idLong) }
             else -> null
         }

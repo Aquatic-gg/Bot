@@ -931,7 +931,7 @@
           "userId": { "type": "string", "description": "The Discord user id that was asked about" },
           "permissions": {
             "type": "array",
-            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read"] },
+            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read", "reviews.moderate"] },
             "description": "Permission keys in a fixed order"
           }
         }
