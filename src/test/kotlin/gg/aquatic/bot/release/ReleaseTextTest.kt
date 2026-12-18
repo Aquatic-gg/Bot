@@ -36,6 +36,28 @@ class ReleaseTextTest {
     }
 
     @Test
+    fun `everyone, user and role mentions in a BuiltByBit message cannot mention`() {
+        val text = ReleaseText.bbbChangelog("@everyone <@123> <@&456> [b]@here[/b]")
+
+        assertFalse(text.contains("@everyone"))
+        assertEquals("@​everyone \\<@​123\\> \\<@​&456\\> **@​here**", text)
+    }
+
+    @Test
+    fun `a BuiltByBit message over the limit is cut to 3500 with a closed code fence`() {
+        val text = ReleaseText.bbbChangelog("[code]" + "x".repeat(10_000) + "[/code]")
+
+        assertTrue(text.length <= ReleaseText.MAX_CHANGELOG)
+        assertTrue(text.endsWith("\n```"))
+        assertEquals(1, text.split("```").size % 2)
+    }
+
+    @Test
+    fun `an empty BuiltByBit message says where the changelog is`() {
+        assertEquals(ReleaseText.NO_BBB_CHANGELOG, ReleaseText.bbbChangelog("[img]https://x.example/a.png[/img]"))
+    }
+
+    @Test
     fun `the title is product and tag, with the release name when it adds something`() {
         assertEquals("Crates v1.2.0", ReleaseText.title("Crates", null, "v1.2.0"))
         assertEquals("Crates v1.2.0", ReleaseText.title("Crates", "Release v1.2.0", "v1.2.0"))

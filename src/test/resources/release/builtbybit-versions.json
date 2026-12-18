@@ -1,0 +1,4 @@
+{"result":"success","data":{"versions":[
+{"version_id":11,"resource_id":42,"name":"1.2.0","release_date":1700000000},
+{"version_id":10,"resource_id":42,"name":"1.1.0","release_date":1690000000}],
+"stats":{"total":2,"page":1,"per_page":100,"max_page":1}}}
