@@ -40,7 +40,14 @@ class ReleaseTextTest {
         val text = ReleaseText.bbbChangelog("@everyone <@123> <@&456> [b]@here[/b]")
 
         assertFalse(text.contains("@everyone"))
-        assertEquals("@\u200Beveryone \\<@\u200B123\\> \\<@\u200B&456\\> **@\u200Bhere**", text)
+        assertEquals("@\u200Beveryone \\<\u200B@\u200B123\\> \\<\u200B@\u200B&456\\> **@\u200Bhere**", text)
+    }
+
+    @Test
+    fun `a BuiltByBit message cut inside inline code ends the span after an ellipsis`() {
+        val text = ReleaseText.bbbChangelog("a".repeat(3_494) + "[icode][a](http://evil.example) <#123>[/icode] tail")
+
+        assertEquals("a".repeat(3_494) + "`[a]\u2026`", text)
     }
 
     @Test

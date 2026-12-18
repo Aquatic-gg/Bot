@@ -3,6 +3,7 @@ package gg.aquatic.bot.release
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.time.Duration
 import kotlin.random.Random
 import kotlin.test.Test
@@ -49,7 +50,85 @@ class BbCodeMarkdownTest {
     @Test
     fun `a raw markdown link in plain text does not render`() {
         assertEquals("\\[a\\]\u200B(https:\u200B//evil.example)", BbCodeMarkdown.convert("[a](https://evil.example)"))
-        assertEquals("\\<https:\u200B//evil.example\\>", BbCodeMarkdown.convert("<https://evil.example>"))
+        assertEquals("\\<\u200Bhttps:\u200B//evil.example\\>", BbCodeMarkdown.convert("<https://evil.example>"))
+    }
+
+    @Test
+    fun `emphasis and spoiler characters of the text are escaped`() {
+        assertEquals("2 \\* 3 \\*\\*x\\*\\* snake\\_case \\~\\~y\\~\\~ \\|\\|z\\|\\|", BbCodeMarkdown.convert("2 * 3 **x** snake_case ~~y~~ ||z||"))
+    }
+
+    @Test
+    fun `a link address is written without the characters markdown pairs or starts an address with`() {
+        assertEquals(
+            "[l](https://ok.example/%2A%2Ahttp%3A//evil.example)",
+            BbCodeMarkdown.convert("[url=https://ok.example/**http://evil.example]l[/url]"),
+        )
+        assertEquals("<https://ok.example/a%5Fb%7Ec%27d>", BbCodeMarkdown.convert("[url]https://ok.example/a_b~c'd[/url]"))
+        assertEquals("[l](https://ok.example/%C3%A9?q=%F0%9F%98%80)", BbCodeMarkdown.convert("[url=https://ok.example/\u00E9?q=\uD83D\uDE00]l[/url]"))
+    }
+
+    @Test
+    fun `an emphasis opener before a link finds no partner inside its address`() {
+        assertEquals(
+            "\\*\\*[l](https://ok.example/%2A%2A%5F%5Fhttp%3A//a.example/%5F%5F%7E%7Ehttp%3A//b.example/%7E%7E)",
+            BbCodeMarkdown.convert("**[url=https://ok.example/**__http://a.example/__~~http://b.example/~~]l[/url]"),
+        )
+        assertEquals("**<https://ok.example/%2A%2Ax>**", BbCodeMarkdown.convert("[b][url]https://ok.example/**x[/url][/b]"))
+    }
+
+    @Test
+    fun `a link address without a path gets the slash that ends its host`() {
+        assertEquals("[docs](https://example.com/)", BbCodeMarkdown.convert("[url=https://example.com]docs[/url]"))
+        assertEquals("<https://example.com/?a=1>", BbCodeMarkdown.convert("[url]https://example.com?a=1[/url]"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "https://ok.example:8443/x", "https://user@ok.example/x", "https://ok_.example/x", "https://*.example/x", "https://ok.example~x/",
+            "https:///ok.example", "https://.ok.example/", "HTTPS://ok.example/x", "https://ok.example/a b", "https://ok.example/a\\b",
+            "https://ok.example/a|b", "https://ok.example/a\"b", "https://ok.example/a`b", "https://ok.example/<b>",
+        ],
+    )
+    fun `an address whose host is no plain name or that holds a refused character stays text`(address: String) {
+        assertEquals("l", BbCodeMarkdown.convert("[url=$address]l[/url]"))
+    }
+
+    @Test
+    fun `an address that passes 300 characters once encoded stays text`() {
+        val fits = "https://ok.example/ab" + "_".repeat(93)
+        val grows = "https://ok.example/abc" + "_".repeat(93)
+
+        assertEquals("[l](https://ok.example/ab" + "%5F".repeat(93) + ")", BbCodeMarkdown.convert("[url=$fits]l[/url]"))
+        assertEquals("l", BbCodeMarkdown.convert("[url=$grows]l[/url]"))
+    }
+
+    @Test
+    fun `mention, timestamp and command forms inside code get an invisible space after the angle bracket`() {
+        assertEquals("`<\u200B#123> <\u200Bt:1700000000:R>`", BbCodeMarkdown.convert("[icode]<#123> <t:1700000000:R>[/icode]"))
+        assertEquals("```\n<\u200B/ban:123> <\u200B@\u200B&456> <\u200B:e:1>\n```", BbCodeMarkdown.convert("[code]</ban:123> <@&456> <:e:1>[/code]"))
+    }
+
+    @Test
+    fun `a link is not written while an angle bracket of the input is open before it`() {
+        assertEquals("`<\u200Bx`l\\>", BbCodeMarkdown.convert("[icode]<x[/icode][url=https://ok.example/1]l[/url]&gt;"))
+        assertEquals("`<\u200Bx`https:\u200B//ok.example/1", BbCodeMarkdown.convert("[icode]<x[/icode][url]https://ok.example/1[/url]"))
+        assertEquals("`<\u200Bx` [l](https://ok.example/1)", BbCodeMarkdown.convert("[icode]<x[/icode] [url=https://ok.example/1]l[/url]"))
+        assertEquals("`<\u200Bx>`[l](https://ok.example/1)", BbCodeMarkdown.convert("[icode]<x>[/icode][url=https://ok.example/1]l[/url]"))
+    }
+
+    @Test
+    fun `a link whose label leaves an angle bracket open ends as text in brackets`() {
+        assertEquals("[`<\u200Bb`]\\>", BbCodeMarkdown.convert("[url=https://ok.example/1][icode]<b[/icode][/url]&gt;"))
+        assertEquals("[a\\<\u200B3]", BbCodeMarkdown.convert("[url=https://ok.example/1]a<3[/url]"))
+        assertEquals("[a \\<\u200B3 you](https://ok.example/1)", BbCodeMarkdown.convert("[url=https://ok.example/1]a <3 you[/url]"))
+    }
+
+    @Test
+    fun `an emphasis opener that pairs inside inline code exposes no mention form`() {
+        assertEquals("\\*\\*`a** <\u200B#123> `", BbCodeMarkdown.convert("**[icode]a** <#123> [/icode]"))
+        assertEquals("**`a** <\u200B#123>`**", BbCodeMarkdown.convert("[b][icode]a** <#123>[/icode][/b]"))
     }
 
     @Test
@@ -191,43 +270,20 @@ class BbCodeMarkdownTest {
     }
 
     /**
-     * What every input has to come out as. In the whole post, whatever Discord takes for code: at most 3500 characters,
-     * at most ten links, no control character, and outside the allowed links no `:/`, no `](` and no `@` without its
-     * invisible space, so no address, masked link or mention can form. In what Discord renders outside code: no angle
-     * bracket and no square bracket but those of the allowed links.
+     * What every input has to come out as, read from the characters of the post alone, with no guess at which delimiters
+     * Discord pairs or what it takes for code: at most 3500 characters and at most ten links, each to the one host the
+     * rows may link, with an address of letters, digits and `-./?#=&%+,;!$` only. Everywhere else no control character,
+     * no `:/`, no `](`, and no `@` or `<` without its invisible space, so no address, masked link or mention can form
+     * there whatever the text around it does. And no `<` of the input reaches the `:/` of a link without a space or a
+     * `>` between them, which Discord would take for an address in angle brackets.
      */
     private fun assertHarmless(raw: String) {
         val posted = ReleaseText.bbbChangelog(raw)
-        val rendered = rendered(posted)
-        val shown = ALLOWED.replace(rendered, " ")
 
         assertTrue(posted.length <= ReleaseText.MAX_CHANGELOG, raw)
         assertTrue(ALLOWED.findAll(posted).count() <= BbCodeMarkdown.MAX_LINKS, raw)
-        assertFalse(posted.any { it.isISOControl() && it != '\n' && it != '\t' }, raw)
-        assertNull(LINK_PART.find(ALLOWED.replace(posted, " ")), raw)
-        assertFalse(shown.any { it == '<' || it == ']' }, raw)
-        assertEquals(MASKED.findAll(rendered).count(), shown.count { it == '[' }, raw)
-    }
-
-    /**
-     * The part of a post Discord renders as markdown, by the rules of its parser at each position: a backslash before a
-     * character that is no letter, digit or space escapes it; a fence is code when it holds a character other than a line
-     * break before the next fence; backticks are inline code up to the same run of backticks that follows a character
-     * other than a backtick and is not followed by one. Code and escaped characters are left out; a delimiter without a
-     * partner stays text, so what follows it counts as rendered.
-     */
-    private fun rendered(posted: String): String {
-        val text = StringBuilder()
-        var at = 0
-        while (at < posted.length) {
-            val code = if (posted[at] == '`') FENCE.matchAt(posted, at) ?: SPAN.matchAt(posted, at) else null
-            when {
-                code != null -> at = code.range.last + 1
-                posted[at] == '\\' && ESCAPE.matchesAt(posted, at) -> at += 2
-                else -> text.append(posted[at++])
-            }
-        }
-        return text.toString()
+        assertNull(UNSAFE.find(ALLOWED.replace(posted, " "))?.let { "${it.value} at ${it.range.first}" }, raw)
+        assertNull(SPANNED.find(posted)?.value, raw)
     }
 
     private fun tokens(random: Random): String = (1..random.nextInt(1, 30)).joinToString("") { ALPHABET[random.nextInt(ALPHABET.size)] }
@@ -235,14 +291,12 @@ class BbCodeMarkdownTest {
     companion object {
         private const val FUZZ_SEED = 65
         private const val FUZZ_CASES = 10_000
+        private const val TARGET = """https://ok\.example/[0-9A-Za-z\-./?#=&%+,;!$]*"""
 
-        /** The only targets a post may link to: `[url]` tags with a safe https address, which the rows give one host. */
-        private val ALLOWED = Regex("""\]\(https://ok\.example/[^\s()<>\[\]]*\)|<https://ok\.example/[^\s()<>\[\]]*>""")
-        private val MASKED = Regex("""\]\(https://ok\.example/[^\s()<>\[\]]*\)""")
-        private val LINK_PART = Regex(""":/|\]\(|@(?!\u200B)""")
-        private val ESCAPE = Regex("""\\[^0-9A-Za-z\s]""")
-        private val FENCE = Regex("""```(?:[a-z0-9_+\-.#]+?\n)?\n*[^\n][\s\S]*?\n*```""", RegexOption.IGNORE_CASE)
-        private val SPAN = Regex("""(`+)[\s\S]*?[^`]\1(?!`)""")
+        /** The only links a post may hold: those of `[url]` tags with a safe https address, which the rows give one host. */
+        private val ALLOWED = Regex("""\]\($TARGET\)|<$TARGET>""")
+        private val UNSAFE = Regex(""":/|\]\(|[@<](?!\u200B)|[\p{Cc}&&[^\n\t]]""")
+        private val SPANNED = Regex("""<\u200B[^ >]*:/""")
 
         /** Pieces of everything the converter reads or writes, and of what Discord would link, to draw random input from. */
         private val ALPHABET = listOf(
@@ -254,10 +308,36 @@ class BbCodeMarkdownTest {
             "\n", "\n\n", " ", "\t", "\r", "\r\n", "&amp;", "&lt;", "&gt;", "&", "@", "@everyone", "<@123>", "<#1>", "> ", "# ",
             "*", "**", "_", "__", "~~", "||", "evil.example", "[a](http://evil.example)", "<http://evil.example>", "a", "1", ".", "-",
             "\u0001", "\u0085", "\u007F", "\u0130", "\u200B", "\uE000", "\uD83D", "\uD83D\uDE00",
+            "[url=https://ok.example/**http://evil.example]", "[url=https://ok.example/a_b~c/__http://evil.example/__]", "[url=https://ok.example]",
+            "[url=https://ok.example:1/x]", "[url=https://evil_.example/x]", "[url=https://ok.example/x@evil.example]", "~", "|", "%", "?", "#", "'",
+            "<t:1700000000:R>", "</ban:123>", "<:e:1>", "<a:e:1>", "<@&1>", "<@!1>", "<id:browse>", "&lt;#1&gt;", "&lt;@1&gt;", "- ", "-# ",
         )
 
         @JvmStatic
         fun hostile(): List<String> = listOf(
+            "**[icode]a** <#123> [/icode]",
+            "[b][icode]a** <#123>[/icode][/b]",
+            "**a\n[code]b** <#123>\nc[/code]",
+            "[i][icode]a* <t:1700000000:R> [/icode][/i]",
+            "__[icode]a__ </ban:123> [/icode]",
+            "||[icode]a|| <#123> [/icode]",
+            "- a\n[code]- b <#123>[/code]",
+            "[icode]<:e:1> <a:e:1> <id:browse> <@!1> &lt;#1&gt;[/icode] &lt;#1&gt; &lt;@&amp;1&gt;",
+            "**[url=https://ok.example/**http://evil.example]label[/url]",
+            "[b][url=https://ok.example/**http://evil.example]label[/url][/b]",
+            "**[url]https://ok.example/**http://evil.example[/url]",
+            "||[url=https://ok.example/||http://evil.example]label[/url]",
+            "[s][url=https://ok.example/~~http://evil.example]label[/url][/s]",
+            "**[url=https://ok.example/**__http://a.example/__~~http://b.example/~~__http://c.example/__~~http://d.example/~~]label[/url]",
+            "_[url=https://ok.example/a_/http://evil.example]l[/url]",
+            "**[url]https://ok.example/**__http://a.example/__~~http://b.example/~~[/url]",
+            "see [b]this[/b] **[url=https://ok.example/x**]l[/url] and more ** text",
+            "[b]x[url=https://ok.example][icode]**[/icode][/url].evil.example/login[/b]",
+            "[url=https://ok.example/x:y@evil.example]l[/url] [url]https://ok.example/x://evil.example[/url]",
+            "[b]y[icode]**<x[/icode][url=https://ok.example/1]l[/url]&gt;",
+            "[code]<x[/code][url]https://ok.example/1[/url]&gt; &lt;[url=https://ok.example/1]l[/url]>",
+            "a".repeat(3_494) + "[icode][a](http://evil.example) <#123>[/icode]",
+            "a".repeat(3_493) + "[code][a](http://evil.example) <#123>[/code]",
             "see https:\u0001//evil.example",
             "http:/\u0085/evil.example",
             "https:\u0001//evil.example ".repeat(12),

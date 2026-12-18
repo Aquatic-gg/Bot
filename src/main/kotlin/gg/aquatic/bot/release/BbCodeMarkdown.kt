@@ -8,12 +8,14 @@ import java.util.Locale
  * the output through [Output], the one place that decides what Discord may read as markup; nothing rewrites the output
  * afterwards. One forward pass with a bounded stack of open tags, so the time is linear in the input and nesting is capped.
  *
- * Only a link whose target is a short https address with no whitespace, parentheses, angle brackets or `@` becomes a
- * link, at most [MAX_LINKS] of them. Everywhere else, code included, an invisible space stands between `:` and `/`,
- * between `]` and `(` and after `@`, so no address, masked link or mention forms there however Discord pairs the rest;
- * brackets, backslashes and backticks of the text are escaped. A code tag that would show nothing emits nothing, inline
- * code holds no backtick (it becomes `'`) and keeps apart from the span before it, and a cut closes what is open, so no
- * code delimiter pairs with one the converter did not mean.
+ * What is posted is safe whichever delimiters Discord pairs, because nothing in it depends on the pairing. Everything
+ * somebody else wrote, in text and in code alike, gets an invisible space between `:` and `/`, between `]` and `(`, after
+ * `@` and after `<`, so no address, masked link or mention forms from it, as code or as text. The only addresses without
+ * that space are the targets of at most [MAX_LINKS] links, each rebuilt by [linkTarget] from characters that pair with
+ * nothing and start no second address, and none is written while a `<` of the input could still take it in. On top of
+ * that the text has its brackets, backslashes, backticks and emphasis characters escaped, a code tag that would show
+ * nothing emits nothing, inline code holds no backtick (it becomes `'`) and keeps apart from the span before it, and a
+ * cut closes what is open, so the post also reads as it was written.
  */
 internal object BbCodeMarkdown {
     const val MAX_LINKS = 10
@@ -26,9 +28,16 @@ internal object BbCodeMarkdown {
     private const val GAP = '\u200B'
     private const val ELLIPSIS = '\u2026'
 
-    /** The widest piece written at once: a surrogate pair, or a character with its escape or its gap. */
+    /** The widest piece of a code body, where nothing is escaped: a surrogate pair, or a character with its gap. */
     private const val PIECE = 2
-    private const val ESCAPED = "[]<>\\`"
+    private const val ESCAPED = "[]<>\\`*_~|"
+    private const val HTTPS = "https://"
+
+    /** What an address holds as it is after its host; [URL_REFUSED] refuses the link and the rest is percent-encoded. */
+    private const val URL_PLAIN = "-./?#=&%+,;!$"
+    private const val URL_REFUSED = "()<>[]\\@\"|`"
+    private const val HEX = "0123456789ABCDEF"
+    private const val DELETE = 0x7F
     private val DROPPED = setOf("img", "media", "attach", "video")
     private val STRIPPED = setOf(
         "size", "color", "font", "align", "center", "left", "right", "indent", "table", "tr", "td", "th", "highlight", "hr", "php", "html",
@@ -66,6 +75,7 @@ internal object BbCodeMarkdown {
                     out.endQuote()
                 }
                 in DROPPED -> dropping--
+                "url" -> if (entry.close.isNotEmpty()) out.endLink(entry.close)
                 else -> out.close(entry.close)
             }
         }
@@ -109,15 +119,16 @@ internal object BbCodeMarkdown {
                 }
                 dropping > 0 || stack.size >= MAX_DEPTH -> Unit
                 tag.name == "url" -> {
-                    val target = tag.arg?.let(::decode)
-                    val stop = if (target == null && links < MAX_LINKS) bareUrlEnd(text, i) else -1
-                    val bare = if (stop >= 0) decode(text.substring(i, stop)).takeIf(::safeUrl) else null
+                    val room = links < MAX_LINKS && !out.angle
+                    val stop = if (tag.arg == null && room) bareUrlEnd(text, i) else -1
+                    val bare = if (stop >= 0) linkTarget(decode(text.substring(i, stop))) else null
+                    val target = if (room) tag.arg?.let { linkTarget(decode(it)) } else null
                     when {
                         bare != null -> {
                             if (out.markup("<$bare>")) links++
                             i = stop + URL_END.length
                         }
-                        target != null && links < MAX_LINKS && safeUrl(target) && out.open("[", "]($target)") -> {
+                        target != null && out.open("[", "]($target)") -> {
                             links++
                             stack += Open(tag.name, "]($target)")
                         }
@@ -150,6 +161,13 @@ internal object BbCodeMarkdown {
         var full = false
             private set
 
+        /**
+         * Whether a `<` somebody else wrote has no space and no `>` after it yet. Discord takes `<`, anything without
+         * those two, `:/`, anything, `>` for an address, so a link written now would lend that bracket its `:/`.
+         */
+        var angle = false
+            private set
+
         private fun fits(length: Int): Boolean {
             if (!full && text.length + length + held <= max) return true
             full = true
@@ -170,6 +188,12 @@ internal object BbCodeMarkdown {
         fun close(closer: String) {
             held -= closer.length
             text.append(closer)
+        }
+
+        /** Ends a link with [closer], which holds its address, or as text in brackets when its label left a `<` open ([angle]). */
+        fun endLink(closer: String) {
+            held -= closer.length
+            text.append(if (angle) "]" else closer)
         }
 
         /** Ends a quote: its last line when that holds something, else the prefix of the line it never used. */
@@ -254,18 +278,20 @@ internal object BbCodeMarkdown {
             (from until to).all { source[it].isWhitespace() || source[it].category == CharCategory.FORMAT }
 
         /**
-         * The only way a character somebody else wrote reaches the output. The gaps go in here, as the character is
-         * written, so no tag that emits nothing and no later step can bring `:` and `/` or `]` and `(` together.
+         * The only way a character somebody else wrote reaches the output, in text and in code. The gaps go in here, as
+         * the character is written, so no tag that emits nothing and no later step can bring `:` and `/` or `]` and `(`
+         * together, and `@` and `<` never stand before what would make them a mention, a timestamp or a command.
          */
         private fun put(point: Int, escape: Boolean = false, gapAfter: Boolean = false): Boolean {
             val gapBefore = (point == '/'.code && text.endsWith(':')) || (point == '('.code && text.endsWith(']'))
-            val gapBehind = gapAfter || point == '@'.code
+            val gapBehind = gapAfter || point == '@'.code || point == '<'.code
             val extra = (if (gapBefore) 1 else 0) + (if (escape) 1 else 0) + (if (gapBehind) 1 else 0)
             if (!fits(Character.charCount(point) + extra)) return false
             if (gapBefore) text.append(GAP)
             if (escape) text.append('\\')
             text.appendCodePoint(point)
             if (gapBehind) text.append(GAP)
+            if (point == '<'.code) angle = true else if (point == ' '.code || point == '>'.code) angle = false
             return true
         }
 
@@ -341,7 +367,32 @@ internal object BbCodeMarkdown {
         return result
     }
 
-    private fun safeUrl(url: String): Boolean =
-        url.length in 9..MAX_URL && url.startsWith("https://") &&
-            url.none { it.isWhitespace() || Character.isISOControl(it) || it in "()<>[]\\@\"|`" }
+    /**
+     * The address a link to [url] is written with, or null when [url] may not be linked. It is https, a host of letters,
+     * digits, dots and hyphens without a port, a slash, and after that only letters, digits and [URL_PLAIN]: `*`, `_`,
+     * `~`, `:` and everything else are percent-encoded. So a delimiter next to the link finds no partner inside it, no
+     * second address starts in it, and text that follows a link Discord did not read as one cannot reach the host.
+     */
+    private fun linkTarget(url: String): String? {
+        if (url.length !in HTTPS.length + 1..MAX_URL || !url.startsWith(HTTPS) || !alphanumeric(url[HTTPS.length].code)) return null
+        var at = HTTPS.length
+        while (at < url.length && (alphanumeric(url[at].code) || url[at] == '.' || url[at] == '-')) at++
+        if (at < url.length && url[at] !in "/?#") return null
+        val target = StringBuilder(url.length + 1).append(url, 0, at)
+        if (at == url.length || url[at] != '/') target.append('/')
+        while (at < url.length && target.length <= MAX_URL) {
+            val point = url.codePointAt(at)
+            at += Character.charCount(point)
+            when {
+                point <= ' '.code || point == DELETE || (point < DELETE && point.toChar() in URL_REFUSED) -> return null
+                alphanumeric(point) || (point < DELETE && point.toChar() in URL_PLAIN) -> target.appendCodePoint(point)
+                else -> for (byte in String(Character.toChars(point)).toByteArray(Charsets.UTF_8)) {
+                    target.append('%').append(HEX[(byte.toInt() shr 4) and 0xF]).append(HEX[byte.toInt() and 0xF])
+                }
+            }
+        }
+        return target.toString().takeIf { it.length <= MAX_URL }
+    }
+
+    private fun alphanumeric(point: Int): Boolean = point in 'a'.code..'z'.code || point in 'A'.code..'Z'.code || point in '0'.code..'9'.code
 }
