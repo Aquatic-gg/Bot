@@ -103,7 +103,11 @@ class BbCodeMarkdownTest {
 
     @Test
     fun `bold and italic after a list bullet pair on their own`() {
-        assertEquals("- **Fixed***\u200B crash*", BbCodeMarkdown.convert("[*][B]Fixed[/B][I] crash[/I]"))
+        assertEquals("- **Fixed**\u200B*\u200B crash*", BbCodeMarkdown.convert("[*][B]Fixed[/B][I] crash[/I]"))
+        assertEquals("**a**\u200B**b**", BbCodeMarkdown.convert("[B]a[/B][B]b[/B]"))
+        assertEquals("__a__\u200B__b__", BbCodeMarkdown.convert("[U]a[/U][U]b[/U]"))
+        assertEquals("__a__*b*", BbCodeMarkdown.convert("[U]a[/U][I]b[/I]"))
+        assertEquals("*a*\u200B**b**", BbCodeMarkdown.convert("[I]a[/I][B]b[/B]"))
     }
 
     @Test

@@ -52,7 +52,7 @@ internal object BbCodeMarkdown {
         "heading" to ("**" to "**\n"), "list" to ("" to "\n"), "quote" to ("> " to "\n"),
     )
     private val EMPHASIS = setOf("b", "i", "u", "s", "spoiler", "heading")
-    private val OWN_LINE =setOf("heading", "list", "quote")
+    private val OWN_LINE = setOf("heading", "list", "quote")
     private val ENTITIES = listOf("&amp;" to "&", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#039;" to "'")
 
     /** [at] is where the output stood after the delimiters of an emphasis tag, or -1 for any other. */
@@ -168,6 +168,9 @@ internal object BbCodeMarkdown {
         private var held = 1
         private var cut = false
 
+        /** Where the last invisible space before an emphasis opener stands, so an emphasis left empty takes it along. */
+        private var gapAt = -1
+
         /** Whether the last thing written is the opening delimiter of an emphasis, which whitespace right after it would stop. */
         private var afterDelimiter = false
         var full = false
@@ -202,7 +205,12 @@ internal object BbCodeMarkdown {
          */
         fun open(opener: String, closer: String, emphasis: Boolean = false): Boolean {
             val extra = if (emphasis) 1 else 0
-            if (!fits(opener.length + closer.length + extra)) return false
+            val apart = emphasis && opener.isNotEmpty() && text.isNotEmpty() && text.last() == opener.first()
+            if (!fits(opener.length + closer.length + extra + (if (apart) 1 else 0))) return false
+            if (apart) {
+                gapAt = text.length
+                text.append(GAP)
+            }
             text.append(opener)
             held += closer.length + extra
             afterDelimiter = emphasis && opener.isNotEmpty()
@@ -220,7 +228,8 @@ internal object BbCodeMarkdown {
             held -= delimiters.second.length + 1
             afterDelimiter = false
             if (text.length == at) {
-                text.setLength(at - delimiters.first.length)
+                val start = at - delimiters.first.length
+                text.setLength(if (gapAt >= 0 && gapAt == start - 1) gapAt else start)
                 return
             }
             if (text.last().isWhitespace()) text.append(GAP)
