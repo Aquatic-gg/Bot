@@ -2,6 +2,7 @@ package gg.aquatic.bot.marketplace.builtbybit
 
 import gg.aquatic.bot.config.MarketplaceConfig
 import gg.aquatic.bot.marketplace.ProviderResult
+import gg.aquatic.bot.reviews.ReviewText
 import gg.aquatic.bot.stats.fetch.FetchRequest
 import gg.aquatic.bot.stats.fetch.FetchResult
 import gg.aquatic.bot.stats.fetch.Fetcher
@@ -135,10 +136,42 @@ class BuiltByBitClient(
         perPage: Int = PER_PAGE,
         probe: Boolean = false,
     ): ProviderResult<Page<T>> {
-        val url = "$BASE/$endpoint?$query&page=$page&per_page=$perPage"
+        val body = when (val result = get("$BASE/$endpoint?$query&page=$page&per_page=$perPage")) {
+            is ProviderResult.Ok -> result.value
+            is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
+            is ProviderResult.Failed -> return result
+            ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
+        }
+        return parse(body, endpoint, noun, page, reader, perPage, probe)
+    }
+
+    /**
+     * The display name of member [memberId], or Ok(null) when the answer has none that fits 1 to 64 characters without controls.
+     *
+     * NOT_VERIFIED (no token, no live call): `GET /v1/members/{id}` with `data.username`; any other shape reads as no name.
+     */
+    suspend fun memberName(memberId: Long): ProviderResult<String?> {
+        if (memberId < 1) return ProviderResult.Failed("invalid id")
+        val body = when (val result = get("$MEMBERS/$memberId")) {
+            is ProviderResult.Ok -> result.value
+            is ProviderResult.RateLimited -> return ProviderResult.RateLimited(result.wait)
+            is ProviderResult.Failed -> return result
+            ProviderResult.InvalidClaim -> return ProviderResult.InvalidClaim
+        }
+        val root = JsonFields.parse(body) as? JsonObject ?: return ProviderResult.Failed("malformed body")
+        if (root["result"] == JsonPrimitive("error")) {
+            val code = JsonFields.member(root, "error", "code")
+            return if (RATE_LIMIT_CODES.any { code == JsonPrimitive(it) }) ProviderResult.RateLimited(clampRetry(null)) else ProviderResult.Failed("api error")
+        }
+        if (root["result"] != JsonPrimitive("success")) return ProviderResult.Failed("malformed body")
+        val name = (JsonFields.member(root, "data", "username") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return ProviderResult.Ok(name?.let(ReviewText::author))
+    }
+
+    private suspend fun get(url: String): ProviderResult<ByteArray> {
         val request = FetchRequest(url, HOSTS, headers = mapOf("Authorization" to authorization))
         return when (val result = fetcher.fetch(request)) {
-            is FetchResult.Ok -> parse(result.body, endpoint, noun, page, reader, perPage, probe)
+            is FetchResult.Ok -> ProviderResult.Ok(result.body)
             is FetchResult.Status -> when (result.code) {
                 HTTP_TOO_MANY_REQUESTS -> ProviderResult.RateLimited(clampRetry(result.retryAfter))
                 HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> ProviderResult.Failed("unauthorized")
@@ -195,6 +228,7 @@ class BuiltByBitClient(
 
         const val HOST = "api.builtbybit.com"
         private const val BASE = "https://$HOST/v2/resources/creator"
+        private const val MEMBERS = "https://$HOST/v1/members"
         private const val PER_PAGE = 100
         private const val HTTP_TOO_MANY_REQUESTS = 429
         private const val HTTP_UNAUTHORIZED = 401
