@@ -974,7 +974,7 @@
           "product": { "type": "string", "description": "Product slug, archived products too" },
           "category": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets of products that open in this ticket category" },
           "assignee": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets claimed by this staff member" },
-          "olderThan": { "type": "string", "format": "date-time", "description": "Tickets opened before this instant, between the years 2000 and 2100" },
+          "olderThan": { "type": "string", "format": "date-time", "description": "Tickets opened before this instant, between the years 2000 and 2100. Not indexed: it walks the ids of the state newest first until the page fills, so on closed a sparse olderThan alone can read many rows; product, category and assignee are indexed and bounded by the page" },
           "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 25 },
           "before": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The nextBefore of the previous page" }
         }
@@ -996,7 +996,7 @@
           "categoryId": { "type": "string", "nullable": true, "description": "The ticket category of the product, null when it has none" },
           "product": { "$ref": "#/components/schemas/LicenseProduct" },
           "state": { "type": "string", "enum": ["open", "closed"] },
-          "assignee": { "allOf": [{ "$ref": "#/components/schemas/TicketMember" }], "nullable": true, "description": "The staff member who claimed the ticket, null while unclaimed" },
+          "assignee": { "allOf": [{ "$ref": "#/components/schemas/TicketMember" }], "nullable": true, "description": "The staff member who claimed the ticket, null while unclaimed; a claimed ticket whose claimer was erased has an object with a null userId" },
           "openedAt": { "type": "string", "format": "date-time" },
           "lastActivityAt": { "type": "string", "format": "date-time" },
           "channelUrl": { "type": "string", "format": "uri", "nullable": true, "description": "Link to the ticket's channel in the guild, null once the thread is gone" }

@@ -8,6 +8,7 @@ data class TicketPage(val tickets: List<Entry>, val nextBefore: Long?) {
     /** A member as the queue shows them: [userId] is null for an erased member, [displayName] when it is resolvable now. */
     data class Member(val userId: Long?, val displayName: String?)
 
+    /** [assignee] is null while unclaimed; a claimed ticket whose claimer was erased has a [Member] with a null [Member.userId]. */
     data class Entry(
         val id: Long,
         val state: TicketStatus,
@@ -19,8 +20,4 @@ data class TicketPage(val tickets: List<Entry>, val nextBefore: Long?) {
         val lastActivityAt: Instant,
         val threadId: Long?,
     )
-
-    companion object {
-        val EMPTY = TicketPage(emptyList(), null)
-    }
 }

@@ -132,7 +132,7 @@ class TicketQueueRoutesTest {
     @Test
     fun `the filter, limit and position come from the signed body only and an empty queue answers an empty page`() = testApplication {
         serve()
-        coEvery { queue.list(any(), any(), any(), any(), any(), any()) } returns TicketPage.EMPTY
+        coEvery { queue.list(any(), any(), any(), any(), any(), any()) } returns TicketPage(emptyList(), null)
 
         val response = call(
             HttpMethod.Post, SEARCH,

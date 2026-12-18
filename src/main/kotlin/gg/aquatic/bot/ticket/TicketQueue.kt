@@ -51,10 +51,10 @@ class TicketQueue(
                 TicketPage.Entry(
                     id = row.id,
                     state = row.state,
-                    product = products[row.productId] ?: UserProfile.ProductRef(row.productId, "", ""),
+                    product = products.getValue(row.productId),
                     categoryId = row.categoryId,
                     opener = TicketPage.Member(row.openerDiscordId, row.openerDiscordId?.let(resolved::get)),
-                    assignee = row.claimerDiscordId?.let { TicketPage.Member(it, resolved[it]) },
+                    assignee = if (row.claimed) TicketPage.Member(row.claimerDiscordId, row.claimerDiscordId?.let(resolved::get)) else null,
                     openedAt = row.openedAt,
                     lastActivityAt = row.lastActivityAt,
                     threadId = row.threadId,

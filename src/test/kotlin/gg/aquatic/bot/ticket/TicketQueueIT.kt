@@ -13,7 +13,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import gg.aquatic.bot.product.ProductTable
+import org.jetbrains.exposed.v1.core.QueryBuilder
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.Tag
 import java.time.Duration
 import kotlin.test.Test
@@ -22,6 +26,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @Tag("integration")
 class TicketQueueIT {
@@ -131,20 +136,88 @@ class TicketQueueIT {
     }
 
     @Test
-    fun `the open and the closed page are planned without a sequential scan on tickets`() {
-        for (status in listOf("OPEN", "CLOSED")) {
-            val plan = runBlocking {
-                fixtures.database.transaction {
-                    exec("SELECT set_config('enable_seqscan', 'off', true)", explicitStatementType = StatementType.SELECT) { }
-                    val lines = mutableListOf<String>()
-                    exec("EXPLAIN SELECT id FROM tickets WHERE status = '$status' ORDER BY id DESC LIMIT 26", explicitStatementType = StatementType.SELECT) { rs ->
-                        while (rs.next()) lines += rs.getString(1)
-                    }
-                    lines
-                }
-            }
+    fun `an erased claimer leaves a claimed ticket with an assignee that has no user id`() {
+        val claimed = open(731L)
+        val unclaimed = open(732L)
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(612L), fixtures.reason) { store.claim(it, claimed.id, 612L) }
+            fixtures.audited.write(Actor.Staff(612L), fixtures.reason) { store.close(it, claimed.id, 612L, CloseKind.STAFF) }
+            assertEquals(ErasureResult.ERASED, erasure.confirm(erasure.request(612L), STAFF, true))
+        }
+        lookup = { mapOf(612L to "Gone") }
 
-            assertFalse(plan.any { "Seq Scan" in it }, plan.joinToString("\n"))
+        val closed = list(TicketQueueFilter(state = TicketQueueFilter.State.CLOSED))
+        val open = list()
+
+        assertEquals(TicketPage.Member(null, null), closed.tickets.single().assignee)
+        assertEquals(unclaimed.id, open.tickets.single().id)
+        assertNull(open.tickets.single().assignee)
+        val assignee = ticketRow(closed).getValue("assignee").jsonObject
+        assertEquals(JsonNull, assignee.getValue("userId"))
+        assertEquals(JsonNull, assignee.getValue("displayName"))
+        assertEquals(JsonNull, ticketRow(open).getValue("assignee"))
+    }
+
+    @Test
+    fun `a filter nothing can satisfy answers an empty page`() {
+        open(741L)
+        val other = fixtures.product("wings")
+
+        assertEquals(emptyList(), list(TicketQueueFilter(assigneeId = 999_999L)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(categoryId = 123L)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(productId = other, categoryId = 123L)).tickets)
+    }
+
+    @Test
+    fun `every indexed filter is served by its index and never by a walk of the primary key`() {
+        val rare = fixtures.product("rare")
+        val wings = fixtures.product("wings")
+        runBlocking {
+            fixtures.database.transaction {
+                ProductTable.update({ ProductTable.id eq rare }) { it[ticketCategoryId] = CATEGORY }
+                exec("INSERT INTO subjects (discord_user_id) VALUES (1), (2)", explicitStatementType = StatementType.INSERT)
+                exec(
+                    """
+                    INSERT INTO tickets (opener_subject, product_id, status, priority, mc_version, server_software, plugin_version,
+                                         opened_at, last_activity_at, claimed_by_subject)
+                    SELECT (SELECT id FROM subjects WHERE discord_user_id = 1),
+                           CASE WHEN n % 50 = 0 THEN $rare WHEN n % 2 = 0 THEN $crates ELSE $wings END,
+                           CASE WHEN n % 60 = 0 THEN 'OPEN' ELSE 'CLOSED' END,
+                           'NORMAL', '1.21.4', 'Paper', '4.2.0',
+                           now() - n * interval '1 minute', now() - n * interval '1 minute',
+                           CASE WHEN n % 50 = 1 THEN (SELECT id FROM subjects WHERE discord_user_id = 2) END
+                    FROM generate_series(1, 6000) n
+                    """.trimIndent(),
+                    explicitStatementType = StatementType.INSERT,
+                )
+                exec("ANALYZE tickets", explicitStatementType = StatementType.OTHER)
+            }
+        }
+        val cases = mapOf(
+            "open" to (TicketQueueFilter() to listOf("tickets_activity", "tickets_open_by_opener")),
+            "closed and product" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, productId = rare) to listOf("tickets_status_product")),
+            "closed and category" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = CATEGORY) to listOf("tickets_status_product")),
+            "closed and assignee" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, assigneeId = 2L) to listOf("tickets_status_claimer")),
+        )
+
+        for ((name, case) in cases) {
+            val (filter, indexes) = case
+            val plan = explain(filter)
+
+            assertTrue(indexes.any { it in plan }, "$name should use one of $indexes:\n$plan")
+            assertFalse("tickets_pkey" in plan, "$name walks the primary key:\n$plan")
+            assertFalse("Seq Scan on tickets" in plan, "$name scans the table:\n$plan")
+        }
+    }
+
+    private fun explain(filter: TicketQueueFilter): String = runBlocking {
+        fixtures.database.transaction {
+            val query = assertNotNull(TicketStore.queueQuery(this, filter, null, 26))
+            val lines = mutableListOf<String>()
+            exec("EXPLAIN ${query.prepareSQL(QueryBuilder(false))}", explicitStatementType = StatementType.SELECT) { rs ->
+                while (rs.next()) lines += rs.getString(1)
+            }
+            lines.joinToString("\n")
         }
     }
 
@@ -163,6 +236,7 @@ class TicketQueueIT {
     private companion object {
         const val STAFF = 500L
         const val GUILD = 77L
+        const val CATEGORY = 5151L
         const val PATH = "/api/v1/admin/tickets/search"
     }
 }

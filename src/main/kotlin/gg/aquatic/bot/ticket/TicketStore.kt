@@ -27,6 +27,7 @@ import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
@@ -303,6 +304,7 @@ class TicketStore(
         val ACTIVE = listOf(TicketStatus.PENDING.name, TicketStatus.OPEN.name)
         val CLAIM = AuditAction("ticket.claim")
         val CLOSE = AuditAction("ticket.close")
+        private val CLAIMER = SubjectTable.alias("claimer")
 
         /**
          * The newest [limit] tickets [discordUserId] opened, newest first, read in the caller's transaction. It joins the
@@ -323,27 +325,10 @@ class TicketStore(
          * read in the caller's transaction. PENDING tickets are never listed. It selects ids, times and Discord ids only,
          * so no message, transcript or log link leaves the table.
          */
-        fun queuePage(tx: JdbcTransaction, filter: TicketQueueFilter, before: Long?, limit: Int): List<QueueRow> = tx.run {
-            val claimer = SubjectTable.alias("claimer")
-            val conditions = mutableListOf<Op<Boolean>>(TicketTable.status eq filter.state.status.name)
-            filter.productId?.let { conditions += TicketTable.productId eq it }
-            filter.categoryId?.let { conditions += ProductTable.ticketCategoryId eq it }
-            filter.assigneeId?.let { conditions += claimer[SubjectTable.discordUserId] eq it }
-            filter.openedBefore?.let { conditions += TicketTable.openedAt less it.utc() }
-            before?.let { conditions += TicketTable.id less it }
-            TicketTable
-                .join(SubjectTable, JoinType.INNER, TicketTable.openerSubject, SubjectTable.id)
-                .join(claimer, JoinType.LEFT, TicketTable.claimedBySubject, claimer[SubjectTable.id])
-                .join(ProductTable, JoinType.INNER, TicketTable.productId, ProductTable.id)
-                .select(
-                    TicketTable.id, TicketTable.status, TicketTable.productId, ProductTable.ticketCategoryId, TicketTable.openedAt,
-                    TicketTable.lastActivityAt, TicketTable.threadId, SubjectTable.discordUserId, TicketTable.claimedBySubject,
-                    claimer[SubjectTable.discordUserId],
-                )
-                .where(conditions.reduce { all, next -> all and next })
-                .orderBy(TicketTable.id, SortOrder.DESC)
-                .limit(limit)
-                .map { row ->
+        fun queuePage(tx: JdbcTransaction, filter: TicketQueueFilter, before: Long?, limit: Int): List<QueueRow> {
+            val query = queueQuery(tx, filter, before, limit) ?: return emptyList()
+            return tx.run {
+                query.map { row ->
                     QueueRow(
                         id = row[TicketTable.id],
                         state = TicketStatus.valueOf(row[TicketTable.status]),
@@ -353,11 +338,53 @@ class TicketStore(
                         lastActivityAt = row[TicketTable.lastActivityAt].toInstant(),
                         threadId = row[TicketTable.threadId],
                         openerDiscordId = row[SubjectTable.discordUserId],
-                        claimerDiscordId = row[claimer[SubjectTable.discordUserId]],
+                        claimerDiscordId = row[CLAIMER[SubjectTable.discordUserId]],
                         claimed = row[TicketTable.claimedBySubject] != null,
                     )
                 }
+            }
         }
+
+        /**
+         * The statement behind [queuePage], or null when the filter cannot match anything (an assignee the bot has never seen,
+         * a category or product pair no product satisfies). A category and an assignee are resolved to product and subject ids
+         * first, so every filter lands on `tickets_status_product` or `tickets_status_claimer`; only `olderThan` is not indexed
+         * and walks the ids of its state newest first until the page fills.
+         */
+        fun queueQuery(tx: JdbcTransaction, filter: TicketQueueFilter, before: Long?, limit: Int): Query? =
+            tx.run {
+                val inCategory = filter.categoryId?.let { category ->
+                    ProductTable.select(ProductTable.id).where { ProductTable.ticketCategoryId eq category }
+                        .map { it[ProductTable.id] }.toSet()
+                }
+                val products = when {
+                    inCategory == null -> filter.productId?.let { setOf(it) }
+                    filter.productId == null -> inCategory
+                    else -> inCategory.intersect(setOf(filter.productId))
+                }
+                if (products != null && products.isEmpty()) return@run null
+                val claimerSubject = filter.assigneeId?.let { discordId ->
+                    SubjectTable.select(SubjectTable.id).where { SubjectTable.discordUserId eq discordId }
+                        .singleOrNull()?.get(SubjectTable.id) ?: return@run null
+                }
+                val conditions = mutableListOf<Op<Boolean>>(TicketTable.status eq filter.state.status.name)
+                products?.let { conditions += if (it.size == 1) TicketTable.productId eq it.first() else TicketTable.productId inList it }
+                claimerSubject?.let { conditions += TicketTable.claimedBySubject eq it }
+                filter.openedBefore?.let { conditions += TicketTable.openedAt less it.utc() }
+                before?.let { conditions += TicketTable.id less it }
+                TicketTable
+                    .join(SubjectTable, JoinType.INNER, TicketTable.openerSubject, SubjectTable.id)
+                    .join(CLAIMER, JoinType.LEFT, TicketTable.claimedBySubject, CLAIMER[SubjectTable.id])
+                    .join(ProductTable, JoinType.INNER, TicketTable.productId, ProductTable.id)
+                    .select(
+                        TicketTable.id, TicketTable.status, TicketTable.productId, ProductTable.ticketCategoryId, TicketTable.openedAt,
+                        TicketTable.lastActivityAt, TicketTable.threadId, SubjectTable.discordUserId, TicketTable.claimedBySubject,
+                        CLAIMER[SubjectTable.discordUserId],
+                    )
+                    .where(conditions.reduce { all, next -> all and next })
+                    .orderBy(TicketTable.id, SortOrder.DESC)
+                    .limit(limit)
+            }
 
         private fun Instant.utc(): OffsetDateTime = atOffset(ZoneOffset.UTC)
 
