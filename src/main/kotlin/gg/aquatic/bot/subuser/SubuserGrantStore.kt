@@ -7,17 +7,24 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.Snapshot
 import gg.aquatic.bot.reconcile.SubuserGrant
 import gg.aquatic.bot.reconcile.SubuserGrants
+import gg.aquatic.bot.license.LicenseTable
+import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNotNull
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Clock
@@ -117,6 +124,42 @@ class SubuserGrantStore(private val clock: Clock = Clock.systemUTC()) : SubuserG
     fun countOpen(tx: JdbcTransaction, licenseIds: Collection<Long>, freshAfter: Instant): Long = tx.run {
         if (licenseIds.isEmpty()) return@run 0L
         SubuserGrantTable.selectAll().where { (SubuserGrantTable.licenseId inList licenseIds) and open(freshAfter) }.count()
+    }
+
+    /** How many open grants (as [countOpen]) each of [licenseIds] has; a license with none has no entry. One grouped read. */
+    fun countOpenByLicense(tx: JdbcTransaction, licenseIds: Collection<Long>, freshAfter: Instant): Map<Long, Long> = tx.run {
+        if (licenseIds.isEmpty()) return@run emptyMap()
+        val count = SubuserGrantTable.id.count()
+        SubuserGrantTable.select(SubuserGrantTable.licenseId, count)
+            .where { (SubuserGrantTable.licenseId inList licenseIds) and open(freshAfter) }
+            .groupBy(SubuserGrantTable.licenseId)
+            .associate { it[SubuserGrantTable.licenseId] to it[count] }
+    }
+
+    /**
+     * Up to [limit] open grants (as [sharedOn]) matching [filter], newest first, those with an id below [before] when it
+     * is given. A grant whose grantee was erased is not listed.
+     */
+    fun openPage(tx: JdbcTransaction, filter: SubuserGrantFilter, before: Long?, limit: Int, freshAfter: Instant): List<ListedGrant> = tx.run {
+        require(limit > 0) { "limit must be positive: $limit" }
+        openPageQuery(filter, before, freshAfter).limit(limit).map { row ->
+            ListedGrant(row.toGrant(), row[LicenseTable.productId], row[LicenseTable.holderDiscordId])
+        }
+    }
+
+    internal fun openPageQuery(filter: SubuserGrantFilter, before: Long?, freshAfter: Instant): Query {
+        val terms = listOfNotNull(
+            open(freshAfter),
+            SubuserGrantTable.subuserDiscordId.isNotNull(),
+            filter.holderDiscordId?.let { LicenseTable.holderDiscordId eq it },
+            filter.granteeDiscordId?.let { SubuserGrantTable.subuserDiscordId eq it },
+            filter.productId?.let { LicenseTable.productId eq it },
+            before?.let { SubuserGrantTable.id less it },
+        )
+        return SubuserGrantTable.join(LicenseTable, JoinType.INNER, SubuserGrantTable.licenseId, LicenseTable.id)
+            .selectAll()
+            .where { terms.reduce { all, next -> all and next } }
+            .orderBy(SubuserGrantTable.id, SortOrder.DESC)
     }
 
     /** How many grants of [licenseIds] the holder removed after [since]; invitations withdrawn before an accept never had access and do not count. */

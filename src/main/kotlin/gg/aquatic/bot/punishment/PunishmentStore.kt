@@ -3,11 +3,13 @@ package gg.aquatic.bot.punishment
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditAction
 import gg.aquatic.bot.audit.AuditScope
+import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.AuditTarget
 import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
+import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.license.AccessPolicyStore
 import gg.aquatic.bot.license.License
 import gg.aquatic.bot.license.LicenseStore
@@ -16,18 +18,22 @@ import gg.aquatic.bot.product.ProductTable
 import gg.aquatic.bot.reconcile.AccessBlock
 import gg.aquatic.bot.reconcile.AccessBlocks
 import gg.aquatic.bot.subuser.SubuserGrantStore
+import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.VarCharColumnType
+import org.jetbrains.exposed.v1.core.alias
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -105,6 +111,55 @@ class PunishmentStore(
             .where { (PunishmentTable.userDiscordId eq userId) and active(clock.instant()) }
             .orderBy(PunishmentTable.id)
             .map { it.toPunishment() }
+    }
+
+    /** Up to [limit] punishments active now, newest first, those with an id below [before] when it is given; the same term as the /punish duplicate check. */
+    fun activePage(tx: JdbcTransaction, before: Long?, limit: Int): List<ActivePunishment> = tx.run {
+        require(limit > 0) { "limit must be positive: $limit" }
+        activePageQuery(before).limit(limit).map { ActivePunishment(it.toPunishment(), it[PunishmentTable.erasedSubject]) }
+    }
+
+    internal fun activePageQuery(before: Long?): Query =
+        PunishmentTable.selectAll()
+            .where { active(clock.instant()) and (if (before == null) Op.TRUE else PunishmentTable.id less before) }
+            .orderBy(PunishmentTable.id, SortOrder.DESC)
+
+    /**
+     * The reason and issuer of each of [punishments] that still has its `punishment.create` entry, by punishment id, in
+     * one read of the audit log however many there are. A purged entry leaves the punishment out of the map.
+     */
+    fun createEntries(tx: JdbcTransaction, punishments: Collection<ActivePunishment>): Map<Long, PunishmentIssue> = tx.run {
+        if (punishments.isEmpty()) return@run emptyMap()
+        val live = punishments.filter { it.erasedSubject == null }.map { it.punishment.userId }.toSet()
+        val subjectOfMember = if (live.isEmpty()) emptyMap() else {
+            SubjectTable.selectAll().where { SubjectTable.discordUserId inList live }
+                .associate { checkNotNull(it[SubjectTable.discordUserId]) to it[SubjectTable.id] }
+        }
+        val wanted = punishments.mapNotNull { p ->
+            (p.erasedSubject ?: subjectOfMember[p.punishment.userId])?.let { p.punishment.id to it }
+        }.toMap()
+        if (wanted.isEmpty()) return@run emptyMap()
+        val ids = wanted.keys.map { it.toString() }.toSet()
+        val staff = SubjectTable.alias("staff")
+        val issues = HashMap<Long, PunishmentIssue>()
+        AuditTable
+            .join(staff, JoinType.LEFT, AuditTable.actorSubject, staff[SubjectTable.id])
+            .selectAll()
+            .where {
+                (AuditTable.targetKind eq AuditTargetKind.USER.name) and (AuditTable.targetId inList wanted.values.toSet()) and
+                    (AuditTable.action eq CREATE.value)
+            }
+            .orderBy(AuditTable.id, SortOrder.DESC)
+            .forEach { row ->
+                val created = row[AuditTable.afterState]?.let(Snapshot::fromJson)?.values?.get("id")
+                if (created == null || created !in ids) return@forEach
+                val id = created.toLong()
+                if (id in issues || wanted[id] != row[AuditTable.targetId]) return@forEach
+                val actor = row[AuditTable.actorSource]?.let { Actor.System(it) }
+                    ?: row[staff[SubjectTable.discordUserId]]?.let { Actor.Staff(it) }
+                issues[id] = PunishmentIssue(row[AuditTable.reason], actor)
+            }
+        issues
     }
 
     /**

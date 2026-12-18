@@ -679,6 +679,95 @@
         }
       }
     },
+    "/api/v1/admin/licenses/search": {
+      "post": {
+        "operationId": "searchLicenses",
+        "summary": "One page of licenses across all members; needs licenses.read. Filters, sort and paging come from the signed body only (a query string has no effect). state is evaluated at the time of the call: active gives access, suspended is the license's own staff suspension, expired is past its expiry and not suspended; the three partition the ACTIVE licenses, revoked and refunded licenses appear only without a state filter. expiresBefore excludes licenses without an expiry, which sort last under sort=expiry. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. The read is recorded as a staff access (staff.license_list) that names the filter kinds, never the ids. Each state, holder and product filter has an index, so a page reads entries of its own filter and stops at limit, except that sort=expiry of a suspended, revoked or refunded state sorts all licenses of that state first; a combination is served by its most selective index and the others are checked on those rows, so a rare combination can read more rows than the page holds",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LicenseSearchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The page; nextCursor is the cursor of the next page, null on the last one",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LicensePage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/subusers/search": {
+      "post": {
+        "operationId": "searchSubusers",
+        "summary": "One page of open subuser grants, newest first; needs licenses.read. Open means ACTIVE, or PENDING and still within the invitation lifetime, the same grants /lookup counts. Filters and paging come from the signed body only (a query string has no effect). A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. The read is recorded as a staff access (staff.subuser_list) that names the filter kinds, never the ids",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SubuserSearchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The page; nextBefore is the cursor of the next older page, null on the last one",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SubuserPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/punishments/search": {
+      "post": {
+        "operationId": "searchActivePunishments",
+        "summary": "One page of active punishments of all members, newest first; needs licenses.read. Active means not ended and not past its expiry, the same rule /punish applies; pardoned, lapsed and expired punishments are not listed. Paging comes from the signed body only (a query string has no effect). A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. The read is recorded as a staff access (staff.active_punishment_list). reason and issuer come from the entry written when the punishment was imposed and are null when that entry is gone",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ActivePunishmentSearchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The page; nextBefore is the cursor of the next older page, null on the last one",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ActivePunishmentPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/v1/admin/products/{slug}": {
       "patch": {
         "operationId": "updateProduct",
@@ -1555,6 +1644,104 @@
         "properties": {
           "entries": { "type": "array", "items": { "$ref": "#/components/schemas/AuditRow" } },
           "nextBefore": { "type": "string", "nullable": true, "description": "Pass as before for the next older page; null on the last page" }
+        }
+      },
+      "LicenseSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional; an empty body lists all licenses, newest first. No reason is accepted",
+        "properties": {
+          "product": { "type": "string", "description": "Product slug, archived products too" },
+          "state": { "type": "string", "enum": ["active", "suspended", "expired"] },
+          "holder": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Licenses of this member" },
+          "expiresBefore": { "type": "string", "format": "date-time", "description": "Licenses expiring before this instant (year 2000 to 2100); licenses without an expiry are excluded" },
+          "sort": { "type": "string", "enum": ["newest", "expiry"], "default": "newest", "description": "newest: by id, newest first; expiry: soonest expiry first, licenses without an expiry last" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 25 },
+          "cursor": { "type": "string", "description": "The nextCursor of the previous page, of the same sort" }
+        }
+      },
+      "LicensePage": {
+        "type": "object",
+        "required": ["licenses", "nextCursor"],
+        "properties": {
+          "licenses": { "type": "array", "items": { "$ref": "#/components/schemas/LicenseRow" } },
+          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null on the last page" }
+        }
+      },
+      "LicenseRow": {
+        "type": "object",
+        "required": ["licenseId", "holderId", "product", "source", "status", "state", "staffSuspended", "expiresAt", "openSubusers"],
+        "properties": {
+          "licenseId": { "type": "string" },
+          "holderId": { "type": "string", "nullable": true, "description": "Null once the holder was erased" },
+          "product": { "$ref": "#/components/schemas/LicenseProduct" },
+          "source": { "type": "string", "enum": ["MANUAL", "BUILTBYBIT", "SPIGOTMC", "POLYMART"] },
+          "status": { "type": "string", "enum": ["ACTIVE", "REVOKED", "REFUNDED"] },
+          "state": { "type": "string", "enum": ["active", "suspended", "expired", "revoked", "refunded"], "description": "The state the filter of the same name selects; revoked and refunded follow the status" },
+          "staffSuspended": { "type": "boolean" },
+          "expiresAt": { "type": "string", "format": "date-time", "nullable": true },
+          "openSubusers": { "type": "integer", "format": "int64", "description": "Open subuser grants on the license" }
+        }
+      },
+      "SubuserSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional. No reason is accepted",
+        "properties": {
+          "holder": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Grants on licenses of this member" },
+          "grantee": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Grants given to this member" },
+          "product": { "type": "string", "description": "Product slug, archived products too" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 25 },
+          "before": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The nextBefore of the previous page" }
+        }
+      },
+      "SubuserPage": {
+        "type": "object",
+        "required": ["grants", "nextBefore"],
+        "properties": {
+          "grants": { "type": "array", "items": { "$ref": "#/components/schemas/SubuserRow" } },
+          "nextBefore": { "type": "string", "nullable": true, "description": "Pass as before for the next older page; null on the last page" }
+        }
+      },
+      "SubuserRow": {
+        "type": "object",
+        "required": ["grantId", "licenseId", "product", "holderId", "granteeId", "status", "since"],
+        "properties": {
+          "grantId": { "type": "string" },
+          "licenseId": { "type": "string" },
+          "product": { "$ref": "#/components/schemas/LicenseProduct" },
+          "holderId": { "type": "string", "nullable": true, "description": "Null once the license holder was erased" },
+          "granteeId": { "type": "string" },
+          "status": { "type": "string", "enum": ["ACTIVE", "PENDING"] },
+          "since": { "type": "string", "format": "date-time", "description": "When the member was invited" }
+        }
+      },
+      "ActivePunishmentSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional. No reason is accepted",
+        "properties": {
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 25 },
+          "before": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The nextBefore of the previous page" }
+        }
+      },
+      "ActivePunishmentPage": {
+        "type": "object",
+        "required": ["punishments", "nextBefore"],
+        "properties": {
+          "punishments": { "type": "array", "items": { "$ref": "#/components/schemas/ActivePunishmentRow" } },
+          "nextBefore": { "type": "string", "nullable": true, "description": "Pass as before for the next older page; null on the last page" }
+        }
+      },
+      "ActivePunishmentRow": {
+        "type": "object",
+        "required": ["id", "type", "memberId", "product", "reason", "issuer", "createdAt", "expiresAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string", "enum": ["WARN", "MUTE", "TICKET_BAN", "LICENSE_SUSPEND", "BLACKLIST"] },
+          "memberId": { "type": "string", "nullable": true, "description": "Null once the member was erased" },
+          "product": { "$ref": "#/components/schemas/PunishmentProduct" },
+          "reason": { "type": "string", "nullable": true, "description": "Null when the entry written at imposition is gone" },
+          "issuer": { "$ref": "#/components/schemas/AuditActor" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time", "nullable": true }
         }
       },
       "AuditRow": {

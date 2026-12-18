@@ -7,6 +7,7 @@ import gg.aquatic.bot.punishment.MemberStandings
 import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.config.EnvConfig
 import gg.aquatic.bot.license.LicenseService
+import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.persistence.PostgresTestDatabase
 import gg.aquatic.bot.subuser.SubuserService
@@ -65,6 +66,7 @@ class StaffPermissionsIT {
             mockk<PunishmentService>(),
             mockk<MemberStandings>(),
             mockk<AuditQuery>(),
+            mockk<StaffLists>(),
             ProductCatalog(database),
             RejectionAudit(RecordingAuditTrail(), clock),
             RecordingAuditTrail(),
