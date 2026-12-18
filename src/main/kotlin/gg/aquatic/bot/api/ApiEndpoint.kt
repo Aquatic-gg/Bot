@@ -21,4 +21,7 @@ enum class ApiEndpoint(val method: String, val path: String) {
     PUNISH("POST", "/api/v1/admin/users/{userId}/punishments"),
     PARDON_PUNISHMENT("POST", "/api/v1/admin/punishments/{punishmentId}/pardon"),
     SEARCH_AUDIT("POST", "/api/v1/admin/audit/search"),
+    SEARCH_LICENSES("POST", "/api/v1/admin/licenses/search"),
+    SEARCH_SUBUSERS("POST", "/api/v1/admin/subusers/search"),
+    SEARCH_PUNISHMENTS("POST", "/api/v1/admin/punishments/search"),
 }

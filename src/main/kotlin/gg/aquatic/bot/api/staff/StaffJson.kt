@@ -8,8 +8,12 @@ import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.changedKeys
 import gg.aquatic.bot.discord.ModerationResult
 import gg.aquatic.bot.license.License
+import gg.aquatic.bot.lookup.ActivePunishmentRow
 import gg.aquatic.bot.lookup.LicenseDetail
+import gg.aquatic.bot.lookup.LicenseRow
+import gg.aquatic.bot.lookup.Page
 import gg.aquatic.bot.lookup.PunishmentHistory
+import gg.aquatic.bot.lookup.SubuserRow
 import gg.aquatic.bot.lookup.UserProfile
 import gg.aquatic.bot.punishment.Punishment
 import kotlinx.serialization.json.JsonArray
@@ -107,15 +111,85 @@ object StaffJson {
         ),
     )
 
+    fun licensePage(page: Page<LicenseRow>): JsonObject = JsonObject(
+        linkedMapOf(
+            "licenses" to JsonArray(
+                page.rows.map {
+                    JsonObject(
+                        linkedMapOf(
+                            "licenseId" to id(it.licenseId),
+                            "holderId" to (it.holderId?.let(::id) ?: JsonNull),
+                            "product" to product(it.product),
+                            "source" to JsonPrimitive(it.source.name),
+                            "status" to JsonPrimitive(it.status.name),
+                            "state" to JsonPrimitive(it.state.name.lowercase()),
+                            "staffSuspended" to JsonPrimitive(it.staffSuspended),
+                            "expiresAt" to instant(it.expiresAt),
+                            "openSubusers" to JsonPrimitive(it.openSubusers),
+                        ),
+                    )
+                },
+            ),
+            "nextCursor" to next(page),
+        ),
+    )
+
+    fun subuserPage(page: Page<SubuserRow>): JsonObject = JsonObject(
+        linkedMapOf(
+            "grants" to JsonArray(
+                page.rows.map {
+                    JsonObject(
+                        linkedMapOf(
+                            "grantId" to id(it.grantId),
+                            "licenseId" to id(it.licenseId),
+                            "product" to product(it.product),
+                            "holderId" to (it.holderId?.let(::id) ?: JsonNull),
+                            "granteeId" to id(it.granteeId),
+                            "status" to JsonPrimitive(it.status.name),
+                            "since" to JsonPrimitive(it.since.toString()),
+                        ),
+                    )
+                },
+            ),
+            "nextBefore" to next(page),
+        ),
+    )
+
+    fun activePunishmentPage(page: Page<ActivePunishmentRow>): JsonObject = JsonObject(
+        linkedMapOf(
+            "punishments" to JsonArray(
+                page.rows.map {
+                    JsonObject(
+                        linkedMapOf(
+                            "id" to id(it.id),
+                            "type" to JsonPrimitive(it.type.name),
+                            "memberId" to (it.memberId?.let(::id) ?: JsonNull),
+                            "product" to (it.product?.let(::product) ?: JsonNull),
+                            "reason" to (it.reason?.let(::JsonPrimitive) ?: JsonNull),
+                            "issuer" to actor(it.issuer),
+                            "createdAt" to JsonPrimitive(it.createdAt.toString()),
+                            "expiresAt" to instant(it.expiresAt),
+                        ),
+                    )
+                },
+            ),
+            "nextBefore" to next(page),
+        ),
+    )
+
+    private fun next(page: Page<*>): JsonElement = page.next?.let(::JsonPrimitive) ?: JsonNull
+
+    private fun actor(actor: Actor?): JsonElement = when (actor) {
+        is Actor.Staff -> JsonObject(linkedMapOf("kind" to JsonPrimitive("staff"), "userId" to id(actor.discordUserId)))
+        is Actor.System -> JsonObject(linkedMapOf("kind" to JsonPrimitive("system"), "source" to JsonPrimitive(actor.source)))
+        null -> JsonNull
+    }
+
     private fun auditRow(entry: AuditEntry, slice: AuditSlice): JsonObject = JsonObject(
         linkedMapOf(
             "id" to id(entry.id),
             "occurredAt" to JsonPrimitive(entry.occurredAt.toInstant().toString()),
-            "actor" to when (val actor = entry.actor) {
-                is Actor.Staff -> JsonObject(linkedMapOf("kind" to JsonPrimitive("staff"), "userId" to id(actor.discordUserId)))
-                is Actor.System -> JsonObject(linkedMapOf("kind" to JsonPrimitive("system"), "source" to JsonPrimitive(actor.source)))
-                null -> JsonNull
-            },
+            "actor" to actor(entry.actor),
             "action" to JsonPrimitive(entry.action.value),
             "reason" to JsonPrimitive(entry.reason),
             "changedKeys" to JsonArray(entry.changedKeys().map(::JsonPrimitive)),

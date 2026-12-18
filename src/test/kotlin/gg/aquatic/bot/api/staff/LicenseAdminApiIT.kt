@@ -20,6 +20,7 @@ import gg.aquatic.bot.license.LicenseInactiveListener
 import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.license.ReconcileTrigger
+import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductService
@@ -124,6 +125,7 @@ class LicenseAdminApiIT {
             mockk<PunishmentService>(),
             mockk<MemberStandings>(),
             mockk<AuditQuery>(),
+            mockk<StaffLists>(),
             ProductCatalog(fixture.database),
             RejectionAudit(staffTrail, apiClock),
             trustProxy = false,

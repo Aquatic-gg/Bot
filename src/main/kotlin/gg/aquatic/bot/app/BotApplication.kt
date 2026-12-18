@@ -40,6 +40,7 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.lookup.LookupCommand
+import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
@@ -326,6 +327,9 @@ class BotApplication(private val config: BotConfig) {
     private val userLookup: UserLookup? =
         staffAuditTrail?.let { UserLookup(database, LicenseStore(database), subuserGrants, punishments, accessPolicies, it, clock) }
 
+    private val staffLists: StaffLists? =
+        staffAuditTrail?.let { StaffLists(database, LicenseStore(database), subuserGrants, punishments, it, clock) }
+
     // The signed API needs the service keys and the staff mapping.
     private val serviceRoutes: List<HttpRoutes> = config.api.serviceKeys?.let { keys ->
         ServiceRoutes.create(
@@ -339,6 +343,7 @@ class BotApplication(private val config: BotConfig) {
             punishmentService,
             JdaMemberStandings { discord.guild() },
             AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),
+            checkNotNull(staffLists),
             productCatalog,
             checkNotNull(rejectionAudit),
             config.api.trustProxy,

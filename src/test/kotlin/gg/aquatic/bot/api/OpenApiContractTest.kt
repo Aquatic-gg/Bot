@@ -15,6 +15,7 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseSource
 import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.lookup.LicenseDetail
+import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.lookup.UserProfile
 import gg.aquatic.bot.product.ProductCatalog
@@ -107,6 +108,7 @@ class OpenApiContractTest {
         mockk<PunishmentService>(),
         mockk<MemberStandings>(),
         mockk<AuditQuery>(),
+        mockk<StaffLists>(),
         mockk<ProductCatalog>(),
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         trustProxy = false,
