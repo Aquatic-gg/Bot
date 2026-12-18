@@ -87,6 +87,10 @@ class ListingVersionRoutes(
                     RefreshResult.UnknownProduct -> ApiError.NOT_FOUND.respond(call)
                     RefreshResult.NoListing -> ApiError.LISTING_MISSING.respond(call)
                     RefreshResult.Unavailable -> ApiError.UNAVAILABLE.respond(call)
+                    RefreshResult.StoreFailed -> {
+                        record(caller, slug, marketplace, RefreshResult.Done.Outcome.FAILED)
+                        ApiError.INTERNAL.respond(call)
+                    }
                     is RefreshResult.Done -> {
                         kept = true
                         record(caller, slug, marketplace, result.outcome)

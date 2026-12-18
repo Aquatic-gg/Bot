@@ -74,9 +74,10 @@ class MarketplaceVersionService(
         val outcome = readOne(target)
         val after = records.all().firstOrNull { it.productId == target.key.first && it.marketplace == marketplace }
         if (outcome == Outcome.STORED) onChange()
+        if (outcome == Outcome.STORE_FAILED) return RefreshResult.StoreFailed
         val result = when (outcome) {
             Outcome.RATE_LIMITED -> RefreshResult.Done.Outcome.RATE_LIMITED
-            Outcome.STORED, Outcome.DROPPED, Outcome.SKIPPED ->
+            Outcome.STORED, Outcome.DROPPED, Outcome.SKIPPED, Outcome.STORE_FAILED ->
                 if (after?.failure != null) RefreshResult.Done.Outcome.FAILED
                 else if (after != null && same(before, after)) RefreshResult.Done.Outcome.UNCHANGED
                 else RefreshResult.Done.Outcome.UPDATED
@@ -128,10 +129,10 @@ class MarketplaceVersionService(
         throw cancelled
     } catch (failure: Exception) {
         logger.warn("Storing the {} version of {} failed: {}", target.marketplace, target.product.slug, failure.javaClass.simpleName)
-        Outcome.DROPPED
+        Outcome.STORE_FAILED
     }
 
-    private enum class Outcome { STORED, DROPPED, SKIPPED, RATE_LIMITED }
+    private enum class Outcome { STORED, DROPPED, SKIPPED, RATE_LIMITED, STORE_FAILED }
 
     private class Target(val product: Product, val marketplace: Marketplace, val resourceId: String) {
         val key: Pair<Long, Marketplace> = product.id to marketplace

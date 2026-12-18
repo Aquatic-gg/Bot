@@ -206,6 +206,21 @@ class ListingVersionRoutesTest {
     }
 
     @Test
+    fun `a refresh whose write the store rejects is 500, is recorded as failed and does not start the cooldown`() = testApplication {
+        records.unwritable += 1L
+        serve()
+
+        val failed = refresh()
+        records.unwritable.clear()
+        clock.advance(Duration.ofSeconds(1))
+        val retried = refresh()
+
+        assertEquals(HttpStatusCode.InternalServerError, failed.status)
+        assertEquals(HttpStatusCode.OK, retried.status)
+        assertEquals(listOf("aqua:polymart:failed", "aqua:polymart:updated"), trail.of(StaffAuditAction.LISTING_VERSION_REFRESH).map { it.detail })
+    }
+
+    @Test
     fun `without a configured marketplace the answer is 503`() = testApplication {
         serve(service = null)
 

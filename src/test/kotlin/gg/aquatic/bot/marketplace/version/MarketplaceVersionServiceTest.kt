@@ -181,6 +181,41 @@ class MarketplaceVersionServiceTest {
     }
 
     @Test
+    fun `a refresh whose write the store rejects reports the store failure, with or without a stored row`() = runBlocking {
+        val service = service(mapOf(Marketplace.BUILTBYBIT to VersionReader { found }), product(1, bbb(5)))
+        records.unwritable += 1L
+
+        assertEquals(RefreshResult.StoreFailed, service.refresh("p1", Marketplace.BUILTBYBIT))
+
+        records.unwritable.clear()
+        assertIs<RefreshResult.Done>(service.refresh("p1", Marketplace.BUILTBYBIT))
+        records.unwritable += 1L
+        assertEquals(RefreshResult.StoreFailed, service.refresh("p1", Marketplace.BUILTBYBIT))
+    }
+
+    @Test
+    fun `a refresh that waited behind a read whose write failed reports the store failure`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        records.unwritable += 1L
+        val service = service(
+            mapOf(Marketplace.BUILTBYBIT to VersionReader { calls.incrementAndGet(); gate.await(); found }),
+            product(1, bbb(5)),
+        )
+        val pass = launch { service.pass() }
+        yield()
+        var refreshed: RefreshResult? = null
+        val refresh = launch { refreshed = service.refresh("p1", Marketplace.BUILTBYBIT) }
+        yield()
+        gate.complete(Unit)
+        pass.join()
+        refresh.join()
+
+        assertEquals(1, calls.get())
+        assertEquals(RefreshResult.StoreFailed, refreshed)
+    }
+
+    @Test
     fun `a refresh answers updated, unchanged and failed, and names what cannot be refreshed`() = runBlocking {
         var next: VersionRead = found
         val service = service(mapOf(Marketplace.BUILTBYBIT to VersionReader { next }), product(1, bbb(5), voxel(7)))

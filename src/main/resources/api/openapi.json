@@ -767,7 +767,7 @@
     "/api/v1/admin/products/{slug}/listings/{marketplace}/refresh": {
       "post": {
         "operationId": "refreshListingVersion",
-        "summary": "Read the latest version of one listing from its marketplace now; the body is an empty object. One refresh per listing every 60 seconds, a call inside that is 429 with Retry-After and asks no marketplace. 503 when the marketplace is not read (its key is not configured).",
+        "summary": "Read the latest version of one listing from its marketplace now; the body is an empty object. One refresh per listing every 60 seconds, a call inside that is 429 with Retry-After and asks no marketplace. 503 when the marketplace is not read (its key is not configured). 500 when the read could not be stored; that call does not start the 60 second wait.",
         "parameters": [
           { "$ref": "#/components/parameters/Slug" },
           { "$ref": "#/components/parameters/Marketplace" },
