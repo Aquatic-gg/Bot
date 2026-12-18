@@ -14,6 +14,11 @@ import gg.aquatic.bot.marketplace.link.PurchaseLinker
 import gg.aquatic.bot.marketplace.poll.PurchasePollJob
 import gg.aquatic.bot.marketplace.poll.PurchasePoller
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
+import gg.aquatic.bot.marketplace.version.BuiltByBitVersionReader
+import gg.aquatic.bot.marketplace.version.MarketplaceVersionJob
+import gg.aquatic.bot.marketplace.version.MarketplaceVersionService
+import gg.aquatic.bot.marketplace.version.VersionRecords
+import gg.aquatic.bot.marketplace.version.VoxelVersionReader
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
@@ -26,8 +31,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Purchase verification built from its configuration so [gg.aquatic.bot.app.BotApplication] lists it once: the providers,
- * the stored purchases, the linker a member's claim goes through, and the job that keeps linked licenses in step with the
- * marketplace. Only built when a marketplace token is configured.
+ * the stored purchases, the linker a member's claim goes through, the job that keeps linked licenses in step with the
+ * marketplace, and the job that reads the latest version of every listing. Only built when a BuiltByBit token or a Voxel key is configured.
  */
 class MarketplaceModule(
     config: MarketplaceConfig,
@@ -41,6 +46,8 @@ class MarketplaceModule(
     products: suspend () -> List<Product>,
     clock: Clock = Clock.systemUTC(),
     otherClaims: OtherClaims = OtherClaims.None,
+    versionRecords: VersionRecords,
+    onVersionsChanged: () -> Unit,
 ) : Service {
     override val name = "marketplace"
     private val listings = ListingRefs(products)
@@ -74,6 +81,20 @@ class MarketplaceModule(
             clock,
         )
     }
+
+    /** Latest versions of the listings; a marketplace without its key is not read. */
+    val versions = MarketplaceVersionService(
+        listOfNotNull(
+            token?.let { Marketplace.BUILTBYBIT to BuiltByBitVersionReader(fetcher, it, clock) },
+            voxel?.let { Marketplace.POLYMART to VoxelVersionReader(it, clock) },
+        ).toMap(),
+        versionRecords,
+        products,
+        onVersionsChanged,
+        clock,
+    )
+
+    val versionJob = MarketplaceVersionJob(versions, config.pollMinutes.minutes)
 
     /** The listings of [marketplace] the provider can look purchases up for; BOT-16 passes them to [MarketplaceProvider.lookup]. */
     suspend fun listingRefs(marketplace: Marketplace): List<ListingRef> = listings.of(marketplace)

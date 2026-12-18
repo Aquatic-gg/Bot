@@ -130,6 +130,8 @@ class LicenseAdminApiIT {
             mockk<StaffLists>(),
             ProductCatalog(fixture.database),
             RejectionAudit(staffTrail, apiClock),
+            staffTrail,
+            null,
             trustProxy = false,
             clock = apiClock,
         )

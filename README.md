@@ -31,9 +31,9 @@ Environment variables only. A missing or invalid value stops the start with exit
 | `RECONCILE_INTERVAL_MINUTES` | no | Minutes between full role reconciliation passes, 5 to 1440, default `60`; anything else stops the start |
 | `STATS_REFRESH_MINUTES` | no | Minutes between refreshes of a product's marketplace and bStats numbers, 30 to 1440, default `60`; anything else stops the start (see Product stats) |
 | `GITHUB_API_TOKEN` | no | Token that lifts the GitHub rate limit for release lookups; printable ASCII, at most 256 characters; never logged |
-| `VOXEL_API_KEY` | no | Voxel.shop creator API key for purchase checks. Keep in the secret store. Works independently of BuiltByBit. |
+| `VOXEL_API_KEY` | no | Voxel.shop creator API key for purchase checks and to enable the Voxel version read (the key is not sent with that public request). Keep in the secret store. Works independently of BuiltByBit. |
 | `BUILTBYBIT_API_TOKEN` | no | BuiltByBit API token; without it BuiltByBit products are not refreshed (see Product stats) and BuiltByBit purchases are not verified (see Marketplace verification); never logged |
-| `BUILTBYBIT_POLL_MINUTES` | no | Minutes between checks of the linked BuiltByBit purchases, 5 to 1440, default `15`; anything else stops the start (see Marketplace verification) |
+| `BUILTBYBIT_POLL_MINUTES` | no | Minutes between checks of the linked BuiltByBit purchases, 5 to 1440, default `15`; anything else stops the start (see Marketplace verification). It also paces the marketplace version job and sets its stale age (see Marketplace versions) |
 | `BUILTBYBIT_AUTH_SCHEME` | no | Set `Token` for the v2 creator API. The compatibility default is `Private`. Only 1 to 20 letters are accepted. This setting does not affect v1 product stats. |
 | `BUILTBYBIT_CLIENT_ID`, `BUILTBYBIT_CLIENT_SECRET`, `BUILTBYBIT_REDIRECT_URI` | no | Set all three for Connect BuiltByBit. Requires `BUILTBYBIT_API_TOKEN` and `VERIFY_REVIEW_CHANNEL_ID`. |
 | `CUSTOMER_ROLE_ID` | no | Role every license holder gets besides the product role; empty means no customer role, otherwise a positive role id |
@@ -241,8 +241,8 @@ Read-only, unauthenticated, no personal or license data. Only active products; a
 
 - `GET /api/v1/products`: `{"products":[P]}` ordered by slug.
 - `GET /api/v1/products/{slug}`: one `P`.
-- `P` is `{"slug","name","versions":{"supported","source"},"listings":[{"marketplace","url","price":{"amountMinor","currency"}}]}`; `versions` values may be `null`, listings are sorted by the lower-case marketplace key, prices are minor units.
-- **Caching**: strong `ETag` (SHA-256 of the body); `If-None-Match` answers `304`. `Cache-Control: public, max-age=60, stale-if-error=86400`. The bot keeps the rendered catalog for 60 seconds and drops it at once on a product write.
+- `P` is `{"slug","name","versions":{"supported","source"},"listings":[{"marketplace","url","price":{"amountMinor","currency"}}],"marketplaceVersions":[{"marketplace","version","releasedAt","url","checkedAt","stale"}]}`; `versions` values may be `null`, listings are sorted by the lower-case marketplace key, prices are minor units. `marketplaceVersions` is the latest version a marketplace reported for a listing (see Marketplace versions): sorted by marketplace key, empty when none was read, `releasedAt` is `null` when the marketplace gave no date, `url` is always the listing page, `stale` is true when the last good read is older than three poll intervals. A website that rejects unknown fields has to accept `marketplaceVersions` first.
+- **Caching**: strong `ETag` (SHA-256 of the body); `If-None-Match` answers `304`. `Cache-Control: public, max-age=60, stale-if-error=86400`. The bot keeps the rendered catalog for 60 seconds and drops it at once on a product write and after each version pass or refresh that stored something. The body carries each version's `checkedAt`, so the `ETag` changes with every poll that reads a listing, not only when a version changes.
 - **Rate limit**: 120 requests per minute per client and 3000 in total, then `429` with `Retry-After`. Behind a reverse proxy set `API_TRUST_PROXY=true`, otherwise every client counts as the proxy. The setting trusts exactly one proxy hop, the last `X-Forwarded-For` entry, so the proxy must overwrite or append to that header, and `HTTP_PORT` must be reachable from the proxy only (`HTTP_HOST` defaults to `0.0.0.0`; bind it to the proxy's network or firewall the port), otherwise a client could send the header itself. IPv6 clients are limited per /64.
 - The shape stays compatible once released: fields are only added, never renamed or removed.
 
@@ -383,6 +383,10 @@ Writes:
 
 Audit: every write is recorded like its Discord command with the staff member as actor and the given reason (`license.create`, `license.revoke`, `license.set_expiry`, `subuser.end`). Every lookup writes a `staff.user_lookup` or `staff.license_view` access entry (a failing audit does not refuse the answer, it is logged), and a read refused for the permission writes `api.read_denied`, and a read refused for its signature, key, timestamp, actor or a replay writes `api.read_rejected`. Answers carry `Cache-Control: no-store`.
 
+#### Listing version refresh
+
+`POST /api/v1/admin/products/{slug}/listings/{marketplace}/refresh` (permission `products.manage`, signed like the routes above, body `{}`) reads the latest version of one listing from its marketplace now instead of waiting for the next pass of the `marketplace-versions` job. The answer is `200 {"outcome":"updated|unchanged|failed|rate_limited","marketplaceVersion":{"marketplace","version","releasedAt","checkedAt","attemptedAt","failure"}|null}`: the stored state after the read, where `failure` is a fixed code (`unauthorized`, `missing`, `unavailable`, ...) when the latest try failed and `version` still holds the last good value. Codes: `404 not_found` (unknown or archived product), `404 listing_missing`, `400 invalid_field` (unknown marketplace or body field), `503 unavailable` (the marketplace is not read: `BUILTBYBIT_API_TOKEN` or `VOXEL_API_KEY` is not set, or SpigotMC), and `429 rate_limited` with `Retry-After` when the same listing was refreshed less than 60 seconds ago; that answer is given before any marketplace is asked, so staff cannot spend the marketplace's rate limit. Two simultaneous calls for one listing cannot both pass (one is `429`), and a call that fails before a refresh completes does not start the cooldown. A refresh while the job reads the same listing reports the outcome of that read. Every refresh is recorded as the staff access `staff.listing_version_refresh` (detail `<slug>:<marketplace>:<outcome>`); a failing audit does not refuse the answer.
+
 #### Punishments and audit
 
 Signed like the routes above (same headers, recipe, replay memory, error shapes and budgets); the permission is checked in Discord for the `X-Bot-Actor` on every call. Ids in a path are digits, 1 to 19 characters, above zero. The website decides with the same rules and the same service (`PunishmentService`) as `/punish` and `/pardon`, so a punishment imposed here is refused exactly where the command refuses it, and writes nothing when refused.
@@ -475,6 +479,18 @@ A job refreshes, for every active product, the latest version, supported Minecra
 
 **BuiltByBit is NOT_VERIFIED.** Its API documentation was not reachable when this was written, so the endpoints (`/v1/resources/{id}` and `.../versions/latest`), the `Authorization: Private <token>` header and the field names are unconfirmed against the live service. It is off unless `BUILTBYBIT_API_TOKEN` is set, and a response of an unexpected shape is recorded as a failed refresh rather than guessed at. Verify it against a real token before relying on it.
 
+## Marketplace versions
+
+The latest version of every listing of an active product is read from its marketplace and shown as `marketplaceVersions` in the public product (see Public API). One job (`marketplace-versions`, every `BUILTBYBIT_POLL_MINUTES`, first run 3 minutes after start plus up to a minute of jitter) reads at most 200 listings a pass, the least recently tried first, one request each, through the same per-host pacing as the other marketplace calls. The value is stored in `marketplace_versions` (migration `V23`), one row per listing.
+
+- **Sources.** BuiltByBit (`GET /v1/resources/{id}/versions/latest`, only with `BUILTBYBIT_API_TOKEN`; the product stats use the same request, which is read with a 64 KiB cap on purpose: the answer is a few fields) and Voxel.shop (`getResourceInfo`, only with `VOXEL_API_KEY` configured). SpigotMC is not read here. A marketplace without its key is skipped, its listings show no version.
+- **What a paid resource returns.** Both APIs give the version name and the release time. The download link of a paid resource is not public: BuiltByBit's needs the token and Voxel's `getDownloadURL` needs a buyer's token and expires. So the bot never stores or returns an address a marketplace sent; `url` is the listing page staff registered for the product.
+- **Voxel key.** `getResourceInfo` is public data, so the request is sent without `api_key`; the key stays with the purchase checks.
+- **Last good value and stale rule.** A failed read keeps the stored version and records the failure code; a rate limit writes nothing and stops that marketplace for the pass. An entry is `stale: true` when its last good read is older than three poll intervals (`3 x BUILTBYBIT_POLL_MINUTES`, no new setting); the value is kept. A version read for another resource than the listing names now (the URL changed) is not shown.
+- **Failure isolation.** One listing or marketplace failing never stops the others, and a store that cannot be read gives a catalog without versions, not an error.
+- **BuiltByBit is NOT_VERIFIED.** The `versions/latest` endpoint, its `data.name` and `release_date` fields and the `Authorization: Private <token>` header are unconfirmed against the live service (no token was used when this was written); an answer of another shape is recorded as a failed read. The token is never logged.
+- **No new environment variables.**
+
 ## Showcase
 
 With `SHOWCASE_CHANNEL_ID` set the bot keeps one message in that channel for every active product: an embed with the title, the latest version, the supported Minecraft versions, the rating and the server and player counts, and a link button for every buy link (SpigotMC, BuiltByBit, Polymart, with the price). The numbers come from the stored product stats.
@@ -536,7 +552,7 @@ src/main/kotlin/gg/aquatic/bot
   reconcile/         role projection: DesiredRoles, RoleReconciler, GuildRoleGateway, JDA gateway
   license/           licenses: LicenseStore
   punishment/        punishments: PunishmentStore (the reconciler's access blocks), VerificationGuard, ChargebackHook, PunishCommand
-  marketplace/       purchase verification: MarketplaceModule, MarketplaceProvider; link/ (PurchaseLinker), store/ (PurchaseLinks), poll/ (PurchasePoller, PurchasePollJob), builtbybit/ (client, provider, license mapper)
+  marketplace/       purchase verification: MarketplaceModule, MarketplaceProvider; link/ (PurchaseLinker), store/ (PurchaseLinks), poll/ (PurchasePoller, PurchasePollJob), builtbybit/ (client, provider, license mapper), version/ (MarketplaceVersionService, job, store, readers)
   verify/            /verify: VerifyService, VerifyCommand, VerifyModals, VerifyButtons, AttemptLimiter, ClaimFlags, VerifyModule; review/ (ReviewService, ReviewStore, ReviewChannel, JdaReviewChannel, CheckedReviewChannel, ReviewOtherClaims)
   subuser/           shared licenses: SubuserService, SubuserGrantStore, SubuserCommand, SubuserButtons
   command/           SlashCommand, CommandRegistry, ButtonRegistry, SelectRegistry, StaffGate, HealthCommand
@@ -588,7 +604,7 @@ Staff events without a staff member (a refused API call) are written to the audi
 
 Schema changes are SQL files in `src/main/resources/db/migration`, named `V<n>__<description>.sql` and applied at startup by [exposed-shift](https://github.com/MrLarkyy/exposed-shift). A merged migration is immutable (checksums are verified). The bot refuses to start against a database that holds a migration newer than the build. `V16` adds `marketplace_purchases` and `marketplace_poll_state` (additive; see Marketplace verification). `V17` adds `verification_reviews` (additive; see Verification). `V18` adds `review_feed_entries` and `review_feed_sources` (additive; see Review feed).
 `V19` adds a nullable reminder attempt time, a pending review age index and the `EXPIRED` review status.
-`V20` adds erasure requests, payment digests and temporary cutoffs for transcripts. It allows historical licenses and grants to be detached from a member. `V21` adds per-message transcript storage. Existing transcript bodies remain readable and require manual review for third-party removal.
+`V20` adds erasure requests, payment digests and temporary cutoffs for transcripts. It allows historical licenses and grants to be detached from a member. `V21` adds per-message transcript storage. Existing transcript bodies remain readable and require manual review for third-party removal. `V22` lets an active restriction keep the Discord ID for enforcement until pardon or the expiry sweep (see Erasure). `V23` adds `marketplace_versions`, the last good version of each listing (additive; see Marketplace versions).
 
 ### Database roles and upgrade
 

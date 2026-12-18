@@ -69,6 +69,8 @@ class StaffPermissionsIT {
             mockk<StaffLists>(),
             ProductCatalog(database),
             RejectionAudit(RecordingAuditTrail(), clock),
+            RecordingAuditTrail(),
+            null,
             config.api.trustProxy,
             clock,
         )
