@@ -2,6 +2,8 @@ package gg.aquatic.bot.ticket
 
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.product.ProductTable
+import gg.aquatic.bot.staff.MemberNames
+import gg.aquatic.bot.testkit.RecordingAuditTrail
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.update
@@ -112,6 +114,52 @@ class TicketQueuePageIT {
 
         assertEquals(all.take(2), first.map { it.id })
         assertEquals(all.drop(2), second.map { it.id })
+    }
+
+    private class Seeded(val ticket: Ticket, val claimed: Boolean) {
+        val id get() = ticket.id
+        val product get() = ticket.productId
+    }
+
+    private fun walk(filter: TicketQueueFilter, limit: Int = 2): List<List<Long>> {
+        val queue = TicketQueue(fixtures.database, RecordingAuditTrail(), fixtures.clock, MemberNames { emptyMap() }, 1L)
+        val pages = mutableListOf<List<Long>>()
+        var before: Long? = null
+        do {
+            val page = runBlocking { queue.list(Actor.Staff(STAFF), setOf(1L), filter, before, limit, "/tickets") }
+            pages += page.tickets.map { it.id }
+            before = page.nextBefore
+        } while (before != null)
+        return pages
+    }
+
+    @Test
+    fun `a category of several products pages through the exact newest first sequence of all of them`() {
+        runBlocking { fixtures.database.transaction { ProductTable.update({ ProductTable.id eq wings }) { it[ticketCategoryId] = CATEGORY } } }
+        val rails = fixtures.product("rails")
+        val order = listOf(crates, wings, rails, wings, crates, wings, rails, crates, crates, wings, wings, rails, crates, wings, crates)
+        val seeded = order.mapIndexed { index, product ->
+            val ticket = open(product)
+            val claimed = index % 3 == 0
+            if (claimed) claim(ticket, STAFF)
+            Seeded(ticket, claimed)
+        }
+        val inCategory = seeded.filter { it.product != rails }
+        val cutoff = seeded[10].ticket.openedAt
+
+        fun expected(matching: List<Seeded>) = matching.map { it.id }.sortedDescending().chunked(2)
+
+        val category = TicketQueueFilter(categoryId = CATEGORY)
+        assertEquals(expected(inCategory), walk(category))
+        assertEquals(expected(inCategory.filter { it.claimed }), walk(TicketQueueFilter(categoryId = CATEGORY, assigneeId = STAFF)))
+        assertEquals(
+            expected(inCategory.filter { it.ticket.openedAt < cutoff }),
+            walk(TicketQueueFilter(categoryId = CATEGORY, openedBefore = cutoff)),
+        )
+        assertEquals(
+            expected(inCategory.filter { it.claimed && it.ticket.openedAt < cutoff }),
+            walk(TicketQueueFilter(categoryId = CATEGORY, assigneeId = STAFF, openedBefore = cutoff)),
+        )
     }
 
     private companion object {

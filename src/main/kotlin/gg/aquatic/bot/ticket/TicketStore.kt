@@ -351,6 +351,7 @@ class TicketStore(
          * first, so every filter lands on `tickets_status_product` or `tickets_status_claimer`; only `olderThan` is not indexed
          * and walks the ids of its state newest first until the page fills. A category of several products reads the newest
          * [limit] ids of each product ([productStreams]) and the page is those ids' rows, so the cost is that many index reads.
+         * The caller passes its page size plus one, so that is the page size plus one entry per product.
          */
         fun queueQuery(tx: JdbcTransaction, filter: TicketQueueFilter, before: Long?, limit: Int): Query? =
             tx.run {
