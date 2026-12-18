@@ -55,8 +55,11 @@ internal object BbCodeMarkdown {
     private val OWN_LINE = setOf("heading", "list", "quote")
     private val ENTITIES = listOf("&amp;" to "&", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&#039;" to "'")
 
-    /** [at] is where the output stood after the delimiters of an emphasis tag, or -1 for any other. */
-    private class Open(val name: String, val close: String, val at: Int = -1)
+    /**
+     * [from] and [at] are where the output stood before and after what an emphasis tag wrote (its delimiter and the gap
+     * before it), or -1 for any other tag; [afterDelimiter] is what the output held of it at [from].
+     */
+    private class Open(val name: String, val close: String, val from: Int = -1, val at: Int = -1, val afterDelimiter: Boolean = false)
 
     private class Tag(val name: String, val arg: String?, val closing: Boolean)
 
@@ -80,7 +83,7 @@ internal object BbCodeMarkdown {
                 }
                 in DROPPED -> dropping--
                 "url" -> if (entry.close.isNotEmpty()) out.endLink(entry.close)
-                else -> if (entry.at >= 0) out.closeEmphasis(MARKUP.getValue(entry.name), entry.at) else out.close(entry.close)
+                else -> if (entry.at >= 0) out.closeEmphasis(MARKUP.getValue(entry.name).second, entry) else out.close(entry.close)
             }
         }
 
@@ -146,8 +149,10 @@ internal object BbCodeMarkdown {
                         stack += Open(tag.name, "")
                     } else {
                         if (tag.name in OWN_LINE) out.lineStart(quotes > 0)
+                        val from = out.length
+                        val afterDelimiter = out.afterDelimiter
                         if (out.open(opener, closer, emphasis)) {
-                            stack += Open(tag.name, closer, if (emphasis) out.length else -1)
+                            stack += if (emphasis) Open(tag.name, closer, from, out.length, afterDelimiter) else Open(tag.name, closer)
                             if (tag.name == "quote") quotes++
                         }
                     }
@@ -168,11 +173,9 @@ internal object BbCodeMarkdown {
         private var held = 1
         private var cut = false
 
-        /** Where the last invisible space before an emphasis opener stands, so an emphasis left empty takes it along. */
-        private var gapAt = -1
-
         /** Whether the last thing written is the opening delimiter of an emphasis, which whitespace right after it would stop. */
-        private var afterDelimiter = false
+        var afterDelimiter = false
+            private set
         var full = false
             private set
 
@@ -207,10 +210,7 @@ internal object BbCodeMarkdown {
             val extra = if (emphasis) 1 else 0
             val apart = emphasis && opener.isNotEmpty() && text.isNotEmpty() && text.last() == opener.first()
             if (!fits(opener.length + closer.length + extra + (if (apart) 1 else 0))) return false
-            if (apart) {
-                gapAt = text.length
-                text.append(GAP)
-            }
+            if (apart) text.append(GAP)
             text.append(opener)
             held += closer.length + extra
             afterDelimiter = emphasis && opener.isNotEmpty()
@@ -221,19 +221,21 @@ internal object BbCodeMarkdown {
         val length: Int get() = text.length
 
         /**
-         * Ends an emphasis tag opened when the output stood at [at]: nothing at all when it holds nothing, else its closer,
-         * parted by a gap from whitespace before it, which Discord would not take for the end of the emphasis.
+         * Ends the emphasis [entry] with [closer], parted by a gap from whitespace before it, which Discord would not take
+         * for the end of the emphasis. One that holds nothing takes back exactly what its opening wrote, from [Open.from]
+         * to [Open.at], and nothing else: the output can only stand at [Open.at] again when nothing was written since,
+         * because what an inner tag takes back never reaches below where that tag opened, after [Open.at].
          */
-        fun closeEmphasis(delimiters: Pair<String, String>, at: Int) {
-            held -= delimiters.second.length + 1
-            afterDelimiter = false
-            if (text.length == at) {
-                val start = at - delimiters.first.length
-                text.setLength(if (gapAt >= 0 && gapAt == start - 1) gapAt else start)
+        fun closeEmphasis(closer: String, entry: Open) {
+            held -= closer.length + 1
+            if (text.length == entry.at) {
+                text.setLength(entry.from)
+                afterDelimiter = entry.afterDelimiter
                 return
             }
+            afterDelimiter = false
             if (text.last().isWhitespace()) text.append(GAP)
-            text.append(delimiters.second)
+            text.append(closer)
         }
 
         fun close(closer: String) {

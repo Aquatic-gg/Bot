@@ -124,6 +124,30 @@ class BbCodeMarkdownTest {
         assertEquals("x", BbCodeMarkdown.convert("[spoiler][/spoiler]x[heading][/heading]"))
     }
 
+    @Test
+    fun `an empty emphasis takes back only its own delimiter and the invisible space before it`() {
+        assertEquals("**a**xy", BbCodeMarkdown.convert("[B]a[/B][B][/B]x[I][/I]y"))
+        assertEquals("**https:**//evil.example", BbCodeMarkdown.convert("[B]https:[/B][B][/B]/[I][/I]/evil.example"))
+        assertEquals("**a**c", BbCodeMarkdown.convert("[B]a[/B][I][B][/B][/I]c"))
+        assertEquals("**a**c", BbCodeMarkdown.convert("[B]a[/B][B][I][/I][/B]c"))
+    }
+
+    @Test
+    fun `whitespace after an emptied emphasis is still parted from the delimiter before it`() {
+        assertEquals("**\u200B x**", BbCodeMarkdown.convert("[B][I][/I] x[/B]"))
+    }
+
+    @Test
+    fun `random emphasis tags keep every character of the text`() {
+        val random = Random(FUZZ_SEED)
+        repeat(FUZZ_CASES) {
+            val raw = (1..random.nextInt(1, 30)).joinToString("") { EMPHASIS_ALPHABET[random.nextInt(EMPHASIS_ALPHABET.size)] }
+            val text = raw.replace(Regex("""\[/?[a-z]+]"""), "")
+
+            assertEquals(text, BbCodeMarkdown.convert(raw).replace(Regex("""[\u200B*_~|]"""), ""), raw)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(
         strings = [
@@ -352,6 +376,11 @@ class BbCodeMarkdownTest {
             "[url=https://ok.example/**http://evil.example]", "[url=https://ok.example/a_b~c/__http://evil.example/__]", "[url=https://ok.example]",
             "[url=https://ok.example:1/x]", "[url=https://evil_.example/x]", "[url=https://ok.example/x@evil.example]", "~", "|", "%", "?", "#", "'",
             "<t:1700000000:R>", "</ban:123>", "<:e:1>", "<a:e:1>", "<@&1>", "<@!1>", "<id:browse>", "&lt;#1&gt;", "&lt;@1&gt;", "- ", "-# ",
+        )
+
+        /** Emphasis tags and characters no markdown escapes, so the text of a post is the text of its input. */
+        private val EMPHASIS_ALPHABET = listOf(
+            "[b]", "[/b]", "[i]", "[/i]", "[u]", "[/u]", "[s]", "[/s]", "[spoiler]", "[/spoiler]", "a", "x", ":", "/", ".",
         )
 
         @JvmStatic
