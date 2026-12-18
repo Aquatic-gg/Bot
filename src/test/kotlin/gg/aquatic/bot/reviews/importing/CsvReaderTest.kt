@@ -36,6 +36,15 @@ class CsvReaderTest {
     }
 
     @Test
+    fun `the source_url header is read as the sourceUrl column`() {
+        assertEquals(
+            listOf(mapOf("author" to "A", "text" to "B", "sourceUrl" to "https://example.com/r")),
+            rows("author,text,source_url\nA,B,https://example.com/r"),
+        )
+        assertEquals(listOf("column 'sourceUrl' appears twice"), problems("author,text,source_url,sourceUrl\nA,B,C,D").map { it.problem })
+    }
+
+    @Test
     fun `an unknown, repeated or missing column fails the whole batch`() {
         assertEquals(listOf("unknown column 'stars'"), problems("author,text,stars\nA,B,5").map { it.problem })
         assertEquals(listOf("column 'text' is missing"), problems("author\nA").map { it.problem })

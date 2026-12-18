@@ -10,7 +10,7 @@ object CsvReader {
             is Split.Records -> split.records
         }
         if (records.isEmpty()) return CsvParse.Invalid(listOf(ImportProblem(null, "csv", "the header line is missing")))
-        val header = records.first().map { it.trim() }
+        val header = records.first().map { it.trim().let { name -> if (name == SOURCE_URL_COLUMN) ImportRow.SOURCE_URL else name } }
         val headerProblems = headerProblems(header)
         if (headerProblems.isNotEmpty()) return CsvParse.Invalid(headerProblems)
 
@@ -89,4 +89,7 @@ object CsvReader {
     }
 
     private const val BOM = "\uFEFF"
+
+    /** The spreadsheet spelling of the `sourceUrl` column. */
+    private const val SOURCE_URL_COLUMN = "source_url"
 }

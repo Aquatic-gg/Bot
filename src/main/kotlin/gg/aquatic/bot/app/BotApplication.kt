@@ -11,6 +11,7 @@ import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.hook.RebuildHook
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
+import gg.aquatic.bot.api.read.PublicReviewRoutes
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditQuery
@@ -90,6 +91,9 @@ import gg.aquatic.bot.reviewfeed.ReviewFeedStartup
 import gg.aquatic.bot.reviewfeed.channel.JdaReviewFeedChannel
 import gg.aquatic.bot.reviewfeed.store.DatabaseReviewFeedStore
 import gg.aquatic.bot.reviews.ReviewArchive
+import gg.aquatic.bot.reviews.importing.ReviewImporter
+import gg.aquatic.bot.reviews.moderation.ReviewModeration
+import gg.aquatic.bot.reviews.moderation.ReviewSearch
 import gg.aquatic.bot.reviews.store.DatabaseReviewStore
 import gg.aquatic.bot.showcase.DatabaseShowcaseMessageStore
 import gg.aquatic.bot.showcase.JdaShowcaseChannel
@@ -281,6 +285,7 @@ class BotApplication(private val config: BotConfig) {
     }
 
     // Collects reviews into the review store whenever BUILTBYBIT_API_TOKEN is set; mirrors them into Discord only with REVIEW_FEED_CHANNEL_ID too. Its own stateless client shares the stats fetcher, so api.builtbybit.com is still paced once.
+    private val storedReviews = DatabaseReviewStore(database)
     private val reviewFeedStartup = ReviewFeedStartup.decide(config.reviewFeed?.channelId, config.stats.builtByBitToken != null)
     private val reviewFeed: ReviewFeedService? = config.stats.builtByBitToken?.takeUnless { reviewFeedStartup is ReviewFeedStartup.Off }?.let { token ->
         val feed = (reviewFeedStartup as? ReviewFeedStartup.On)?.let { on ->
@@ -291,7 +296,7 @@ class BotApplication(private val config: BotConfig) {
         ReviewFeedService(
             listOf(BuiltByBitReviewProvider(BuiltByBitClient(stats.fetcher, token, config.marketplace.authScheme))),
             { productCatalog.adminList() },
-            ReviewArchive(DatabaseReviewStore(database), BuyerBadges(database)),
+            ReviewArchive(storedReviews, BuyerBadges(database)),
             feed,
         )
     }
@@ -341,6 +346,9 @@ class BotApplication(private val config: BotConfig) {
             punishmentService,
             JdaMemberStandings { discord.guild() },
             AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),
+            ReviewSearch(storedReviews, checkNotNull(staffAuditTrail), clock),
+            ReviewModeration(AuditedTransactions(database), storedReviews, clock),
+            ReviewImporter(AuditedTransactions(database), storedReviews, productCatalog, clock),
             productCatalog,
             checkNotNull(rejectionAudit),
             config.api.trustProxy,
@@ -353,6 +361,7 @@ class BotApplication(private val config: BotConfig) {
         HealthRoutes(healthCheck),
         verify?.routes,
         PublicProductRoutes(catalogCache, apiGuard),
+        PublicReviewRoutes(storedReviews, productCatalog, apiGuard),
         OpenApiRoutes(apiGuard),
         releaseAnnouncer?.let { announcer ->
             ReleaseWebhookRoutes(

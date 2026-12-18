@@ -3,6 +3,7 @@ package gg.aquatic.bot.api
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
+import gg.aquatic.bot.api.read.PublicReviewRoutes
 import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.staff.AuditRoutes
 import gg.aquatic.bot.api.staff.PunishmentRoutes
@@ -32,6 +33,10 @@ import gg.aquatic.bot.punishment.PunishmentEndKind
 import gg.aquatic.bot.punishment.MemberStandings
 import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentType
+import gg.aquatic.bot.reviews.importing.ReviewImporter
+import gg.aquatic.bot.reviews.moderation.ReviewModeration
+import gg.aquatic.bot.reviews.moderation.ReviewSearch
+import gg.aquatic.bot.reviews.store.ReviewStore
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.subuser.SubuserStatus
 import gg.aquatic.bot.ticket.TicketPriority
@@ -107,6 +112,9 @@ class OpenApiContractTest {
         mockk<PunishmentService>(),
         mockk<MemberStandings>(),
         mockk<AuditQuery>(),
+        mockk<ReviewSearch>(),
+        mockk<ReviewModeration>(),
+        mockk<ReviewImporter>(),
         mockk<ProductCatalog>(),
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         trustProxy = false,
@@ -152,6 +160,7 @@ class OpenApiContractTest {
         application {
             val root = routing {
                 with(PublicProductRoutes(cache, guard)) { install() }
+                with(PublicReviewRoutes(mockk<ReviewStore>(), mockk<ProductCatalog>(), guard)) { install() }
                 with(OpenApiRoutes(guard)) { install() }
                 serviceRoutes().forEach { with(it) { install() } }
             }

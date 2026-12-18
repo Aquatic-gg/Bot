@@ -21,4 +21,11 @@ enum class ApiEndpoint(val method: String, val path: String) {
     PUNISH("POST", "/api/v1/admin/users/{userId}/punishments"),
     PARDON_PUNISHMENT("POST", "/api/v1/admin/punishments/{punishmentId}/pardon"),
     SEARCH_AUDIT("POST", "/api/v1/admin/audit/search"),
+    LIST_REVIEWS("GET", "/api/v1/reviews"),
+    PRODUCT_REVIEWS("GET", "/api/v1/products/{slug}/reviews"),
+    SEARCH_REVIEWS("POST", "/api/v1/admin/reviews/search"),
+    HIDE_REVIEW("POST", "/api/v1/admin/reviews/{reviewId}/hide"),
+    RESTORE_REVIEW("POST", "/api/v1/admin/reviews/{reviewId}/restore"),
+    DELETE_REVIEW("DELETE", "/api/v1/admin/reviews/{reviewId}"),
+    IMPORT_REVIEWS("POST", "/api/v1/admin/reviews/import"),
 }

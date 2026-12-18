@@ -649,6 +649,183 @@
         }
       }
     },
+    "/api/v1/reviews": {
+      "get": {
+        "operationId": "listReviews",
+        "summary": "Visible reviews of active products, newest first, with the overall and per-product aggregates. limit 1 to 50 (default 20) and an opaque cursor; anything else is 400 invalid_field. text and author are untrusted plain text",
+        "parameters": [
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 } },
+          { "name": "cursor", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/IfNoneMatch" }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of reviews",
+            "headers": {
+              "ETag": { "$ref": "#/components/headers/ETag" },
+              "Cache-Control": { "description": "public, max-age=60", "schema": { "type": "string" } }
+            },
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "304": { "description": "The If-None-Match tag still matches" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/products/{slug}/reviews": {
+      "get": {
+        "operationId": "listProductReviews",
+        "summary": "Visible reviews of one active product, newest first, with its aggregate; an archived or unknown slug answers 404",
+        "parameters": [
+          { "$ref": "#/components/parameters/Slug" },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 } },
+          { "name": "cursor", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/IfNoneMatch" }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of reviews",
+            "headers": {
+              "ETag": { "$ref": "#/components/headers/ETag" },
+              "Cache-Control": { "description": "public, max-age=60", "schema": { "type": "string" } }
+            },
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "304": { "description": "The If-None-Match tag still matches" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/api/v1/admin/reviews/search": {
+      "post": {
+        "operationId": "searchReviews",
+        "summary": "One page of stored reviews of any state, newest first; needs reviews.moderate. Filters (product, rating, state, origin, limit 1 to 50, cursor) come from the signed body only and the body takes no reason. The read is recorded as a staff access (staff.review_list) that names the filter kinds only",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": {
+          "200": { "description": "The page", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/reviews/{reviewId}/hide": {
+      "post": {
+        "operationId": "hideReview",
+        "summary": "Take a review off the website and the Discord feed; needs reviews.moderate and a reason. Hiding a hidden review changes nothing and answers 200; a deleted review answers 409 review_deleted",
+        "parameters": [
+          { "name": "reviewId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" } },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
+        "responses": {
+          "200": { "description": "The review after the call", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "description": "not_found (unknown review)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "review_deleted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/reviews/{reviewId}/restore": {
+      "post": {
+        "operationId": "restoreReview",
+        "summary": "Make a hidden review visible again; needs reviews.moderate and a reason. Restoring a visible review changes nothing and answers 200; a deleted review answers 409 review_deleted",
+        "parameters": [
+          { "name": "reviewId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" } },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
+        "responses": {
+          "200": { "description": "The review after the call", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "description": "not_found (unknown review)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "review_deleted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/reviews/{reviewId}": {
+      "delete": {
+        "operationId": "deleteReview",
+        "summary": "Delete a hidden or imported review for good: its text, author, rating and link are erased and later polls or uploads never bring it back; the audit entry keeps a copy. A visible marketplace review answers 409 review_visible (hide it first); deleting a deleted review answers 200 with alreadyDeleted. Needs reviews.moderate and a reason in the body",
+        "parameters": [
+          { "name": "reviewId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" } },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
+        "responses": {
+          "200": { "description": "The review is deleted", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "description": "not_found (unknown review)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "review_visible", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/reviews/import": {
+      "post": {
+        "operationId": "importReviews",
+        "summary": "Store 1 to 100 staff-supplied reviews, given as rows or as CSV text with the same rules, in a body of at most 512 KiB (every other signed route keeps 16 KiB); needs reviews.moderate and a reason. Every row is checked first: any problem answers 400 invalid_rows listing row, field and problem, and nothing is written. Each row answers created, existing or deleted",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": {
+          "200": { "description": "One result per uploaded row", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "400": { "description": "bad_request, invalid_field or invalid_rows (problems lists at most 100 of row, field, problem)", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "description": "payload_too_large: the body is over 512 KiB", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/v1/admin/products/{slug}": {
       "patch": {
         "operationId": "updateProduct",
