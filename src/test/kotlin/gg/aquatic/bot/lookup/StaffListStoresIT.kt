@@ -360,15 +360,19 @@ class StaffListStoresIT {
             val product = products[3]
             fun case(label: String, query: Query, vararg indexes: String) {
                 val text = plan(query.limit(50))
-                val walksKey = Regex("""using (licenses|subuser_grants|punishments)_pkey on \w+\s*\n(?!\s*Index Cond: \(id = )""").containsMatchIn(text)
+                val walksKey = Regex("""using (licenses|subuser_grants|punishments)_pkey on \w+( \w+)?\s*\n(?!\s*Index Cond: \(id = )""").containsMatchIn(text)
                 val unfit = Regex("Seq Scan on (licenses|subuser_grants|punishments)").containsMatchIn(text) || (walksKey && "_pkey" !in indexes.joinToString())
                 if (unfit || indexes.none { it in text }) failures += "$label, expected ${indexes.joinToString(" or ")}\n$text"
             }
-            fun licensePages(label: String, filter: LicenseFilter, newest: Array<String>, expiry: Array<String>, nulls: Array<String> = newest) {
+            fun licensePages(label: String, filter: LicenseFilter, newest: Array<String>, expiry: Array<String>, nulls: Array<String> = newest, startsAtNow: Boolean = false) {
                 case("$label newest", licenses.pageQueries(filter, LicenseSort.NEWEST, null, now).single(), *newest)
                 case("$label newest after a cursor", licenses.pageQueries(filter, LicenseSort.NEWEST, LicenseCursor.Newest(licenseCursor), now).single(), *newest)
                 val first = licenses.pageQueries(filter, LicenseSort.EXPIRY, null, now)
                 case("$label expiry, dated", first.first(), *expiry)
+                if (startsAtNow) {
+                    val text = plan(first.first().limit(50))
+                    if (!Regex("""Index Cond:[^\n]*expires_at > """).containsMatchIn(text)) failures += "$label expiry, dated, expected the walk to start at now\n$text"
+                }
                 case("$label expiry, undated", first.last(), *nulls)
                 val after = licenses.pageQueries(filter, LicenseSort.EXPIRY, LicenseCursor.Expiry(now.plus(Duration.ofDays(30)), 3L), now)
                 case("$label expiry after a dated cursor", after.first(), *expiry)
@@ -376,7 +380,7 @@ class StaffListStoresIT {
             licensePages("no filter", LicenseFilter(), arrayOf("licenses_pkey"), arrayOf("licenses_expiry_order"), arrayOf("licenses_pkey"))
             licensePages("product", LicenseFilter(productId = product), arrayOf("licenses_product"), arrayOf("licenses_product"))
             licensePages("holder", LicenseFilter(holderDiscordId = 7L), arrayOf("licenses_holder"), arrayOf("licenses_holder"))
-            licensePages("active", LicenseFilter(state = LicenseState.ACTIVE), arrayOf("licenses_live_newest"), arrayOf("licenses_expiry_order", "licenses_expiry"), arrayOf("licenses_live_newest"))
+            licensePages("active", LicenseFilter(state = LicenseState.ACTIVE), arrayOf("licenses_live_newest"), arrayOf("licenses_expiry_order", "licenses_expiry"), arrayOf("licenses_live_newest"), startsAtNow = true)
             licensePages("suspended", LicenseFilter(state = LicenseState.SUSPENDED), arrayOf("licenses_suspended_newest"), arrayOf("licenses_suspended_newest"))
             licensePages("expired", LicenseFilter(state = LicenseState.EXPIRED), arrayOf("licenses_dated_newest"), arrayOf("licenses_expiry_order", "licenses_expiry"), arrayOf("licenses_expiry_order", "licenses_expiry"))
             licensePages("revoked", LicenseFilter(state = LicenseState.REVOKED), arrayOf("licenses_closed_newest"), arrayOf("licenses_closed_newest"))
@@ -402,6 +406,6 @@ class StaffListStoresIT {
 
     private fun JdbcTransaction.plan(query: Query): String {
         val sql = query.prepareSQL(this, false)
-        return exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.orEmpty().joinToString("\n") + "\n-- $sql"
+        return exec("EXPLAIN (COSTS OFF) $sql", explicitStatementType = StatementType.SELECT) { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.orEmpty().joinToString("\n") + "\n-- $sql"
     }
 }

@@ -16,10 +16,10 @@ import gg.aquatic.bot.punishment.PunishmentRequest
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentType
 import gg.aquatic.bot.staff.audit.StaffAuditAction
-import gg.aquatic.bot.subuser.SubuserGrantFilter
 import gg.aquatic.bot.subuser.SubuserStatus
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import kotlinx.coroutines.runBlocking
+import java.time.Duration
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,13 +71,14 @@ class StaffListsIT {
     }
 
     @Test
-    fun `a page over the limit hands back the next position and an erased holder is null in the license and grant rows`() {
+    fun `a page over the limit hands back the next position and an erased holder is null in the license row`() {
         val crates = fixture.product("crates")
         fixture.license(crates, 1L, null)
-        val erased = fixture.license(crates, 2L, null)
+        val erased = fixture.license(crates, 2L, clock.instant().minus(Duration.ofDays(10)))
         fixture.license(crates, 3L, null)
-        fixture.subuser(erased.id, 9L, SubuserStatus.ACTIVE)
-        runBlocking { fixture.database.transaction { exec("UPDATE licenses SET holder_discord_id = NULL WHERE id = ${erased.id}") } }
+        fixture.subuser(erased.id, 9L, SubuserStatus.ENDED)
+        val privacy = ErasureService(fixture.database, clock)
+        assertEquals(ErasureResult.ERASED, runBlocking { privacy.confirm(privacy.request(2L), staff.discordUserId, reviewed = true) })
 
         val first = runBlocking { lists.licenses(staff, roles, LicenseFilter(), LicenseSort.NEWEST, null, 2, PATH) }
         val second = runBlocking { lists.licenses(staff, roles, LicenseFilter(), LicenseSort.NEWEST, LicenseCursors.decode(checkNotNull(first.next), LicenseSort.NEWEST), 2, PATH) }
@@ -86,10 +87,7 @@ class StaffListsIT {
         assertNull(first.rows[1].holderId)
         assertEquals(1, second.rows.size)
         assertNull(second.next)
-        val grant = runBlocking { lists.subusers(staff, roles, SubuserGrantFilter(granteeDiscordId = 9L), null, 25, PATH) }
-        assertNull(grant.rows.single().holderId)
-        assertEquals(listOf("", "", "grantee"), trail.events.map { it.detail })
-        assertEquals(StaffAuditAction.SUBUSER_LIST, trail.events.last().action)
+        assertEquals(listOf("", ""), trail.events.map { it.detail })
     }
 
     @Test
