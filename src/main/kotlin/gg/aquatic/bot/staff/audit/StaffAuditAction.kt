@@ -11,4 +11,5 @@ enum class StaffAuditAction(val key: String) {
     LICENSE_VIEW("staff.license_view"),
     PUNISHMENT_LIST("staff.punishment_list"),
     AUDIT_READ("staff.audit_read"),
+    LISTING_VERSION_REFRESH("staff.listing_version_refresh"),
 }

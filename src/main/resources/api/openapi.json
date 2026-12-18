@@ -793,6 +793,38 @@
           "503": { "$ref": "#/components/responses/Unavailable" }
         }
       }
+    },
+    "/api/v1/admin/products/{slug}/listings/{marketplace}/refresh": {
+      "post": {
+        "operationId": "refreshListingVersion",
+        "summary": "Read the latest version of one listing from its marketplace now; the body is an empty object. One refresh per listing every 60 seconds, a call inside that is 429 with Retry-After and asks no marketplace. 503 when the marketplace is not read (its key is not configured). 500 when the read could not be stored; that call does not start the 60 second wait.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Slug" },
+          { "$ref": "#/components/parameters/Marketplace" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "reason": { "type": "string" } } } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The outcome of the read and the stored state of the listing",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListingVersionRefresh" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundWrite" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
     }
   },
   "components": {
@@ -1583,7 +1615,44 @@
           "slug": { "type": "string" },
           "name": { "type": "string" },
           "versions": { "$ref": "#/components/schemas/Versions" },
-          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/Listing" } }
+          "listings": { "type": "array", "items": { "$ref": "#/components/schemas/Listing" } },
+          "marketplaceVersions": {
+            "type": "array",
+            "description": "The latest version each marketplace reported for a listing, kept from the last good read. Empty when none was read yet or the marketplace is not read.",
+            "items": { "$ref": "#/components/schemas/MarketplaceVersion" }
+          }
+        }
+      },
+      "MarketplaceVersion": {
+        "type": "object",
+        "required": ["marketplace", "version", "releasedAt", "url", "checkedAt", "stale"],
+        "properties": {
+          "marketplace": { "type": "string", "description": "Lower-case marketplace key, for example polymart" },
+          "version": { "type": "string", "description": "The version name as the marketplace gives it, at most 64 characters" },
+          "releasedAt": { "type": "string", "format": "date-time", "nullable": true, "description": "When the marketplace released it, null when it did not say" },
+          "url": { "type": "string", "description": "The listing page of the product on that marketplace, never a download link" },
+          "checkedAt": { "type": "string", "format": "date-time", "description": "When the version was last read successfully" },
+          "stale": { "type": "boolean", "description": "True when the last successful read is older than three poll intervals; the value is kept" }
+        }
+      },
+      "MarketplaceVersionState": {
+        "type": "object",
+        "required": ["marketplace", "version", "releasedAt", "checkedAt", "attemptedAt", "failure"],
+        "properties": {
+          "marketplace": { "type": "string" },
+          "version": { "type": "string", "nullable": true, "description": "The last good version, null before the first one" },
+          "releasedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "checkedAt": { "type": "string", "format": "date-time", "nullable": true, "description": "The last successful read" },
+          "attemptedAt": { "type": "string", "format": "date-time", "description": "The latest try, successful or not" },
+          "failure": { "type": "string", "nullable": true, "description": "A fixed code such as unauthorized, missing or unavailable when the latest try failed" }
+        }
+      },
+      "ListingVersionRefresh": {
+        "type": "object",
+        "required": ["outcome", "marketplaceVersion"],
+        "properties": {
+          "outcome": { "type": "string", "enum": ["updated", "unchanged", "failed", "rate_limited"] },
+          "marketplaceVersion": { "nullable": true, "allOf": [{ "$ref": "#/components/schemas/MarketplaceVersionState" }] }
         }
       },
       "Versions": {

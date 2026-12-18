@@ -45,6 +45,8 @@ import gg.aquatic.bot.marketplace.MarketplaceModule
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitReviewProvider
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
+import gg.aquatic.bot.marketplace.version.MarketplaceVersionStore
+import gg.aquatic.bot.marketplace.version.MarketplaceVersionViews
 import gg.aquatic.bot.verify.VerifyModule
 import gg.aquatic.bot.verify.review.ReviewOtherClaims
 import gg.aquatic.bot.verify.review.ReviewStore
@@ -136,7 +138,11 @@ class BotApplication(private val config: BotConfig) {
 
     private val clock: Clock = Clock.systemUTC()
 
-    private val productCatalog = ProductCatalog(database)
+    private val marketplaceVersions = MarketplaceVersionStore(database)
+    private val productCatalog = ProductCatalog(
+        database,
+        MarketplaceVersionViews(marketplaceVersions, MarketplaceVersionViews.staleAfter(config.marketplace.pollMinutes)),
+    )
     private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
     private val rebuildHook = config.api.rebuildHook?.let { RebuildHook(it, KtorHookTransport(), Clock.systemUTC()) }
 
@@ -230,6 +236,8 @@ class BotApplication(private val config: BotConfig) {
             { productCatalog.adminList() },
             clock,
             otherClaims = ReviewOtherClaims(reviewStore),
+            versionRecords = marketplaceVersions,
+            onVersionsChanged = catalogCache::invalidate,
         )
     }
 
@@ -343,6 +351,8 @@ class BotApplication(private val config: BotConfig) {
             AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),
             productCatalog,
             checkNotNull(rejectionAudit),
+            checkNotNull(staffAuditTrail),
+            marketplace?.versions,
             config.api.trustProxy,
             Clock.systemUTC(),
         )
@@ -438,7 +448,7 @@ class BotApplication(private val config: BotConfig) {
         showcase?.let { ShowcaseJob(it) },
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
         reviewFeed?.let { ReviewFeedJob(it, config.marketplace.pollMinutes.minutes) },
-    ) + tickets?.jobs.orEmpty() + marketplace?.pollJobs.orEmpty()
+    ) + tickets?.jobs.orEmpty() + marketplace?.pollJobs.orEmpty() + listOfNotNull(marketplace?.versionJob)
 
     private val services: List<Service> = listOfNotNull(
         database,
