@@ -34,6 +34,7 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -251,6 +252,7 @@ class StaffListStoresIT {
         val goneSubject = assertNotNull(read { Subjects.existing(this, 3L) })
         runBlocking {
             database.transaction {
+                exec("SET LOCAL bot.audit_purge = 'on'")
                 AuditTable.deleteWhere {
                     (AuditTable.targetKind eq AuditTargetKind.USER.name) and (targetId eq goneSubject) and (action eq "punishment.create")
                 }
@@ -325,51 +327,81 @@ class StaffListStoresIT {
     }
 
     @Test
-    fun `no page query scans a whole table`() {
-        val f = matrix()
-        fixture.subuser(f.all.getValue("lifetime").id, 10L, SubuserStatus.ACTIVE)
-        fixture.subuser(f.all.getValue("lifetime").id, 11L, SubuserStatus.ENDED)
-        create(PunishmentType.MUTE, 1L)
-        val filters = listOf(
-            LicenseFilter(),
-            LicenseFilter(productId = f.crates),
-            LicenseFilter(holderDiscordId = 1L),
-            LicenseFilter(expiresBefore = now),
-            LicenseFilter(state = LicenseState.ACTIVE),
-            LicenseFilter(state = LicenseState.SUSPENDED),
-            LicenseFilter(state = LicenseState.EXPIRED),
-            LicenseFilter(state = LicenseState.REVOKED),
-            LicenseFilter(productId = f.crates, holderDiscordId = 2L, state = LicenseState.EXPIRED, expiresBefore = now),
-        )
-        val licenseQueries = filters.flatMap { filter ->
-            read {
-                fixture.licenses.pageQueries(filter, LicenseSort.NEWEST, null, now) +
-                    fixture.licenses.pageQueries(filter, LicenseSort.NEWEST, LicenseCursor.Newest(1_000_000L), now) +
-                    fixture.licenses.pageQueries(filter, LicenseSort.EXPIRY, null, now) +
-                    fixture.licenses.pageQueries(filter, LicenseSort.EXPIRY, LicenseCursor.Expiry(now, 3L), now) +
-                    fixture.licenses.pageQueries(filter, LicenseSort.EXPIRY, LicenseCursor.Expiry(null, 3L), now)
+    fun `every staff list page is served by the index of its filter and sort, never a walk of the whole table`() {
+        val stamp = "TIMESTAMPTZ '$now'"
+        val products = (1..40).map { fixture.product("prod-$it") }
+        val failures = ArrayList<String>()
+        read {
+            exec(
+                "INSERT INTO licenses (product_id, holder_discord_id, source, status, expires_at, staff_suspended) " +
+                    "SELECT CASE WHEN i % 1000 = 3 THEN ${products[3]} ELSE (ARRAY[${(products - products[3]).joinToString()}])[1 + i % ${products.size - 1}] END, i % 5000, 'MANUAL', " +
+                    "CASE WHEN i % 50 = 0 THEN 'REVOKED' ELSE 'ACTIVE' END, " +
+                    "CASE WHEN i % 5 = 0 THEN NULL WHEN i % 40 = 2 THEN $stamp - (i % 900 + 1) * INTERVAL '1 day' " +
+                    "ELSE $stamp + (i % 900 + 1) * INTERVAL '1 day' END, i % 100 = 1 FROM generate_series(1, 30000) i",
+            )
+            exec(
+                "INSERT INTO subuser_grants (license_id, subuser_discord_id, status, invited_at, ended_at, end_kind) " +
+                    "SELECT id, 100000 + id, CASE WHEN id % 20 = 0 THEN 'ACTIVE' WHEN id % 20 = 1 THEN 'PENDING' ELSE 'ENDED' END, $stamp - INTERVAL '1 hour', " +
+                    "CASE WHEN id % 20 > 1 THEN $stamp END, CASE WHEN id % 20 > 1 THEN 'REMOVED' END FROM licenses",
+            )
+            exec(
+                "INSERT INTO punishments (user_discord_id, type, created_at, ended_at, end_kind) " +
+                    "SELECT i, 'WARN', $stamp, CASE WHEN i % 50 > 0 THEN $stamp END, CASE WHEN i % 50 > 0 THEN 'LAPSED' END FROM generate_series(1, 30000) i",
+            )
+            exec("ANALYZE licenses")
+            exec("ANALYZE subuser_grants")
+            exec("ANALYZE punishments")
+
+            fun newestOf(table: String) = checkNotNull(exec("SELECT max(id) FROM $table") { rs -> rs.next(); rs.getLong(1) }) - 5_000L
+            val licenseCursor = newestOf("licenses")
+            val grantCursor = newestOf("subuser_grants")
+            val punishmentCursor = newestOf("punishments")
+            val licenses = fixture.licenses
+            val product = products[3]
+            fun case(label: String, query: Query, vararg indexes: String) {
+                val text = plan(query.limit(50))
+                val walksKey = Regex("""using (licenses|subuser_grants|punishments)_pkey on \w+\s*\n(?!\s*Index Cond: \(id = )""").containsMatchIn(text)
+                val unfit = Regex("Seq Scan on (licenses|subuser_grants|punishments)").containsMatchIn(text) || (walksKey && "_pkey" !in indexes.joinToString())
+                if (unfit || indexes.none { it in text }) failures += "$label, expected ${indexes.joinToString(" or ")}\n$text"
             }
+            fun licensePages(label: String, filter: LicenseFilter, newest: Array<String>, expiry: Array<String>, nulls: Array<String> = newest) {
+                case("$label newest", licenses.pageQueries(filter, LicenseSort.NEWEST, null, now).single(), *newest)
+                case("$label newest after a cursor", licenses.pageQueries(filter, LicenseSort.NEWEST, LicenseCursor.Newest(licenseCursor), now).single(), *newest)
+                val first = licenses.pageQueries(filter, LicenseSort.EXPIRY, null, now)
+                case("$label expiry, dated", first.first(), *expiry)
+                case("$label expiry, undated", first.last(), *nulls)
+                val after = licenses.pageQueries(filter, LicenseSort.EXPIRY, LicenseCursor.Expiry(now.plus(Duration.ofDays(30)), 3L), now)
+                case("$label expiry after a dated cursor", after.first(), *expiry)
+            }
+            licensePages("no filter", LicenseFilter(), arrayOf("licenses_pkey"), arrayOf("licenses_expiry_order"), arrayOf("licenses_pkey"))
+            licensePages("product", LicenseFilter(productId = product), arrayOf("licenses_product"), arrayOf("licenses_product"))
+            licensePages("holder", LicenseFilter(holderDiscordId = 7L), arrayOf("licenses_holder"), arrayOf("licenses_holder"))
+            licensePages("active", LicenseFilter(state = LicenseState.ACTIVE), arrayOf("licenses_live_newest"), arrayOf("licenses_expiry_order", "licenses_expiry"), arrayOf("licenses_live_newest"))
+            licensePages("suspended", LicenseFilter(state = LicenseState.SUSPENDED), arrayOf("licenses_suspended_newest"), arrayOf("licenses_suspended_newest"))
+            licensePages("expired", LicenseFilter(state = LicenseState.EXPIRED), arrayOf("licenses_dated_newest"), arrayOf("licenses_expiry_order", "licenses_expiry"), arrayOf("licenses_expiry_order", "licenses_expiry"))
+            licensePages("revoked", LicenseFilter(state = LicenseState.REVOKED), arrayOf("licenses_closed_newest"), arrayOf("licenses_closed_newest"))
+            licensePages("holder and suspended", LicenseFilter(holderDiscordId = 101L, state = LicenseState.SUSPENDED), arrayOf("licenses_holder", "licenses_suspended_newest"), arrayOf("licenses_holder", "licenses_suspended_newest"))
+            licensePages("product and expired", LicenseFilter(productId = product, state = LicenseState.EXPIRED), arrayOf("licenses_product", "licenses_dated_newest"), arrayOf("licenses_product", "licenses_expiry_order", "licenses_expiry"))
+
+            val grants = fixture.grants
+            val freshAfter = now.minus(SubuserService.INVITE_LIFETIME)
+            for ((label, filter, expected) in listOf(
+                Triple("grants, no filter", SubuserGrantFilter(), arrayOf("subuser_grants_open_newest")),
+                Triple("grants, holder", SubuserGrantFilter(holderDiscordId = 7L), arrayOf("licenses_holder")),
+                Triple("grants, grantee", SubuserGrantFilter(granteeDiscordId = 100_020L), arrayOf("subuser_grants_subuser")),
+                Triple("grants, product", SubuserGrantFilter(productId = product), arrayOf("licenses_product", "subuser_grants_open_newest")),
+            )) {
+                case(label, grants.openPageQuery(filter, null, freshAfter), *expected)
+                case("$label after a cursor", grants.openPageQuery(filter, grantCursor, freshAfter), *expected)
+            }
+            case("active punishments", punishments.activePageQuery(null), "punishments_open_newest")
+            case("active punishments after a cursor", punishments.activePageQuery(punishmentCursor), "punishments_open_newest")
         }
-        val grantFilters = listOf(
-            SubuserGrantFilter(),
-            SubuserGrantFilter(holderDiscordId = 1L),
-            SubuserGrantFilter(granteeDiscordId = 10L),
-            SubuserGrantFilter(productId = f.crates),
-            SubuserGrantFilter(1L, 10L, f.crates),
-        )
-        val plans = read {
-            exec("SET LOCAL enable_seqscan = off")
-            val grantQueries = grantFilters.flatMap { listOf(fixture.grants.openPageQuery(it, null, now), fixture.grants.openPageQuery(it, 1_000_000L, now)) }
-            val punishmentQueries = listOf(punishments.activePageQuery(null), punishments.activePageQuery(1_000_000L))
-            (licenseQueries + grantQueries + punishmentQueries).map { plan(it) }
-        }
-        plans.forEach { text ->
-            assertTrue(!Regex("Seq Scan on (licenses|subuser_grants|punishments)").containsMatchIn(text), text)
-        }
+        assertTrue(failures.isEmpty(), failures.joinToString("\n\n"))
     }
 
     private fun JdbcTransaction.plan(query: Query): String {
         val sql = query.prepareSQL(this, false)
-        return exec("EXPLAIN $sql") { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.orEmpty().joinToString("\n") + "\n-- $sql"
+        return exec("EXPLAIN $sql", explicitStatementType = StatementType.SELECT) { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }.orEmpty().joinToString("\n") + "\n-- $sql"
     }
 }

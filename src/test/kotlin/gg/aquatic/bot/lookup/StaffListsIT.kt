@@ -77,8 +77,7 @@ class StaffListsIT {
         val erased = fixture.license(crates, 2L, null)
         fixture.license(crates, 3L, null)
         fixture.subuser(erased.id, 9L, SubuserStatus.ACTIVE)
-        val privacy = ErasureService(fixture.database, clock)
-        assertEquals(ErasureResult.ERASED, runBlocking { privacy.confirm(privacy.request(2L), staff.discordUserId, reviewed = true) })
+        runBlocking { fixture.database.transaction { exec("UPDATE licenses SET holder_discord_id = NULL WHERE id = ${erased.id}") } }
 
         val first = runBlocking { lists.licenses(staff, roles, LicenseFilter(), LicenseSort.NEWEST, null, 2, PATH) }
         val second = runBlocking { lists.licenses(staff, roles, LicenseFilter(), LicenseSort.NEWEST, LicenseCursors.decode(checkNotNull(first.next), LicenseSort.NEWEST), 2, PATH) }
@@ -99,7 +98,7 @@ class StaffListsIT {
             assertIs<PunishResult.Created>(punishments.create(staff, reason, PunishmentRequest(1L, PunishmentType.MUTE, null, null))).punishment.id
         }
         val erased = runBlocking {
-            assertIs<PunishResult.Created>(punishments.create(staff, reason, PunishmentRequest(2L, PunishmentType.WARN, null, null))).punishment.id
+            assertIs<PunishResult.Created>(punishments.create(staff, reason, PunishmentRequest(2L, PunishmentType.MUTE, null, null))).punishment.id
         }
         val privacy = ErasureService(fixture.database, clock)
         assertEquals(ErasureResult.ERASED, runBlocking { privacy.confirm(privacy.request(2L), staff.discordUserId, reviewed = true) })

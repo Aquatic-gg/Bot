@@ -203,14 +203,18 @@ class LicenseStore(
                 val last = cursor as LicenseCursor.Expiry?
                 val queries = ArrayList<Query>(2)
                 val lastExpiry = last?.expiresAt
+                // An undated license is never expired and never before a date; asking for one would walk an index to its end.
+                val canBeUndated = filter.expiresBefore == null && filter.state != LicenseState.EXPIRED
                 if (last != null && lastExpiry == null) {
-                    queries += select(LicenseTable.expiresAt.isNull(), LicenseTable.id greater last.id).orderBy(LicenseTable.id, SortOrder.ASC)
+                    if (canBeUndated) queries += select(LicenseTable.expiresAt.isNull(), LicenseTable.id greater last.id).orderBy(LicenseTable.id, SortOrder.ASC)
                     return queries
                 }
                 val dated = if (last == null || lastExpiry == null) Op.TRUE else AfterExpiry(lastExpiry.atOffset(ZoneOffset.UTC), last.id)
-                queries += select(LicenseTable.expiresAt.isNotNull(), dated)
+                // Redundant beside the state term, but a plain range lets the walk start at now instead of at the oldest expiry.
+                val unlapsed = if (filter.state == LicenseState.ACTIVE) LicenseTable.expiresAt greater now.atOffset(ZoneOffset.UTC) else Op.TRUE
+                queries += select(LicenseTable.expiresAt.isNotNull(), unlapsed, dated)
                     .orderBy(LicenseTable.expiresAt to SortOrder.ASC, LicenseTable.id to SortOrder.ASC)
-                queries += select(LicenseTable.expiresAt.isNull()).orderBy(LicenseTable.id, SortOrder.ASC)
+                if (canBeUndated) queries += select(LicenseTable.expiresAt.isNull()).orderBy(LicenseTable.id, SortOrder.ASC)
                 queries
             }
         }
