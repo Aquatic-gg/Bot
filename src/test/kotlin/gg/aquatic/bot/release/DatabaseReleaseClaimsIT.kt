@@ -48,6 +48,31 @@ class DatabaseReleaseClaimsIT {
     }
 
     @Test
+    fun `a tag with and without its v is one release, whichever arrived first`() = runBlocking {
+        val withV = product("crates-v")
+        val bare = product("crates-bare")
+
+        assertTrue(claims.claim(claim(withV, tag = "v1.0.0")))
+        assertEquals(false, claims.claim(claim(withV, tag = "1.0.0")))
+        assertEquals(false, claims.claim(claim(withV, tag = "V1.0.0")))
+        assertEquals("v1.0.0", claims.find(withV, "1.0.0")?.tag)
+
+        assertTrue(claims.claim(claim(bare, tag = "1.0.0")))
+        assertEquals(false, claims.claim(claim(bare, tag = "v1.0.0")))
+        assertEquals("1.0.0", claims.find(bare, "v1.0.0")?.tag)
+        assertEquals(1, claims.pending(at.plusSeconds(3600), 5).count { it.productId == bare })
+    }
+
+    @Test
+    fun `both spellings of a tag arriving together are won once`() = runBlocking {
+        val id = product("crates-spelling-race")
+
+        val results = (1..12).map { n -> async(Dispatchers.IO) { claims.claim(claim(id, tag = if (n % 2 == 0) "v1.0.0" else "1.0.0", delivery = "d$n")) } }.awaitAll()
+
+        assertEquals(1, results.count { it })
+    }
+
+    @Test
     fun `concurrent claims of one release are won by exactly one`() = runBlocking {
         val id = product("crates-race")
 

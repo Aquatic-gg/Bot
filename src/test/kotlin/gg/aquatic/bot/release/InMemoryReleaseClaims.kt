@@ -9,13 +9,15 @@ class InMemoryReleaseClaims : ReleaseClaims {
     private val messages = HashMap<Pair<Long, String>, Long>()
 
     override suspend fun claim(claim: ReleaseClaim): Boolean = synchronized(lock) {
-        val key = claim.productId to claim.tag
-        if (key in rows) return false
-        rows[key] = claim.copy(status = ReleaseClaimStatus.PENDING, attempts = 0)
+        if (existing(claim.productId, claim.tag) != null) return false
+        rows[claim.productId to claim.tag] = claim.copy(status = ReleaseClaimStatus.PENDING, attempts = 0)
         true
     }
 
-    override suspend fun find(productId: Long, tag: String): ReleaseClaim? = synchronized(lock) { rows[productId to tag] }
+    override suspend fun find(productId: Long, tag: String): ReleaseClaim? = synchronized(lock) { existing(productId, tag)?.let { rows[it] } }
+
+    private fun existing(productId: Long, tag: String): Pair<Long, String>? =
+        ReleaseTag.spellings(tag).map { productId to it }.firstOrNull { it in rows }
 
     override suspend fun markPosted(productId: Long, tag: String, messageId: Long, at: Instant): Boolean = synchronized(lock) {
         val key = productId to tag
