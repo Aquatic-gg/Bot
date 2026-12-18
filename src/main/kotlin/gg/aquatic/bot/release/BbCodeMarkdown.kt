@@ -6,8 +6,10 @@ import java.util.Locale
  * Converts the BBCode of a BuiltByBit update, which any account that can edit the resource controls, to Discord markdown.
  * One forward pass with a bounded stack of open tags, so the time is linear in the input and nesting is capped. Only a
  * link whose target is a short https address with no whitespace, parentheses, angle brackets or `@` becomes a link, at
- * most [MAX_LINKS] of them; every other bracket in the text is escaped so raw markdown links cannot render, and a bare
- * `scheme://` in the text gets an invisible space so Discord does not turn it into a link outside that cap.
+ * most [MAX_LINKS] of them; every other bracket in the text is escaped so raw markdown links cannot render, and every
+ * other `scheme://`, code included, gets an invisible space so Discord does not turn it into a link outside that cap.
+ * Inline code holds no backtick (it becomes `'`) and an empty code tag emits nothing, so no code delimiter can pair with
+ * one the converter did not mean.
  */
 internal object BbCodeMarkdown {
     const val MAX_LINKS = 10
@@ -45,7 +47,8 @@ internal object BbCodeMarkdown {
         }
 
         fun lineStart() {
-            if (out.isNotEmpty() && out.last() != '\n') newline()
+            val quotePrefixOnly = quotes > 0 && out.endsWith("> ") && (out.length == 2 || out[out.length - 3] == '\n')
+            if (out.isNotEmpty() && out.last() != '\n' && !quotePrefixOnly) newline()
         }
 
         fun closeEntry(entry: Open) {
@@ -64,7 +67,7 @@ internal object BbCodeMarkdown {
             when (entry.name) {
                 "quote" -> {
                     quotes--
-                    out.append('\n')
+                    if (out.endsWith("\n> ")) out.setLength(out.length - 2) else out.append('\n')
                 }
                 in DROPPED -> dropping--
             }
@@ -99,14 +102,17 @@ internal object BbCodeMarkdown {
                             if (stop < 0) {
                                 if (name == "code") codeUnclosed = true else inlineUnclosed = true
                             } else {
-                                if (dropping == 0) {
-                                    val content = keepScheme(breakTicks(text.substring(i, stop).trim('\n')))
+                                val content = text.substring(i, stop).trim('\n')
+                                // An empty span or fence would leave bare backticks that pair with the next code delimiter.
+                                if (dropping == 0 && content.isNotBlank()) {
                                     if (name == "code") {
                                         lineStart()
-                                        out.append(FENCE).append('\n').append(content).append('\n').append(FENCE)
+                                        val lineBreak = if (quotes > 0) "\n> " else "\n"
+                                        out.append(FENCE).append(lineBreak).append(breakTicks(content).replace("\n", lineBreak))
+                                            .append(lineBreak).append(FENCE)
                                         newline()
                                     } else {
-                                        out.append('`').append(content.replace('\n', ' ')).append('`')
+                                        out.append('`').append(content.replace('`', '\'').replace('\n', ' ')).append('`')
                                     }
                                 }
                                 i = stop + closer.length

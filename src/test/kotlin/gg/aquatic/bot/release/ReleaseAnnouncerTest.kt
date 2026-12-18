@@ -1,11 +1,17 @@
 package gg.aquatic.bot.release
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.showcase.ShowcaseFixtures.product
 import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -47,8 +53,14 @@ class ReleaseAnnouncerTest {
         UnconfinedTestDispatcher(),
     )
 
+    private val announcerLog = LoggerFactory.getLogger(ReleaseAnnouncer::class.java) as Logger
+    private val logged = ListAppender<ILoggingEvent>()
+
     @AfterTest
-    fun stop() = runBlocking { announcer.stop() }
+    fun stop() {
+        announcerLog.detachAppender(logged)
+        runBlocking { announcer.stop() }
+    }
 
     private fun claim(tag: String = "v1.2.0") =
         ReleaseClaim(1, tag, "d-1", "Crates $tag", "- faster", "https://github.com/aquatic-gg/crates/releases/tag/$tag", published, clock.instant())
@@ -142,6 +154,24 @@ class ReleaseAnnouncerTest {
     }
 
     @Test
+    fun `a claim held on two passes logs its hold at info once, however old the claim is`() {
+        decision = waiting
+        logged.start()
+        announcerLog.addAppender(logged)
+        runBlocking { announcer.start() }
+        val queued = claim()
+        runBlocking { claims.claim(queued) }
+        clock.advance(Duration.ofHours(1))
+
+        announcer.enqueue(queued)
+        settled { asked.get() == 1 }
+        announcer.enqueue(queued)
+        settled { asked.get() == 2 }
+
+        assertEquals(1, logged.list.count { it.level == Level.INFO })
+    }
+
+    @Test
     fun `a failed post stays pending with one attempt counted and posts nothing else`() {
         channel.failNext(1)
         runBlocking { announcer.start() }
@@ -161,7 +191,6 @@ class ReleaseAnnouncerTest {
         val queued = claim()
         submit(queued)
         settled { runBlocking { claims.find(1, "v1.2.0") }?.attempts == 1 }
-
 
         announcer.enqueue(queued)
         announcer.enqueue(queued)
