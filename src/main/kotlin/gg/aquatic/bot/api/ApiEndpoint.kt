@@ -10,6 +10,7 @@ enum class ApiEndpoint(val method: String, val path: String) {
     ARCHIVE_PRODUCT("POST", "/api/v1/admin/products/{slug}/archive"),
     SET_LISTING("PUT", "/api/v1/admin/products/{slug}/listings/{marketplace}"),
     REMOVE_LISTING("DELETE", "/api/v1/admin/products/{slug}/listings/{marketplace}"),
+    REFRESH_LISTING_VERSION("POST", "/api/v1/admin/products/{slug}/listings/{marketplace}/refresh"),
     STAFF_PERMISSIONS("GET", "/api/v1/admin/permissions"),
     LOOKUP_USER("GET", "/api/v1/admin/users/{userId}"),
     GET_LICENSE("GET", "/api/v1/admin/licenses/{licenseId}"),

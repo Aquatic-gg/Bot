@@ -126,6 +126,8 @@ class LicenseAdminApiIT {
             mockk<AuditQuery>(),
             ProductCatalog(fixture.database),
             RejectionAudit(staffTrail, apiClock),
+            staffTrail,
+            null,
             trustProxy = false,
             clock = apiClock,
         )

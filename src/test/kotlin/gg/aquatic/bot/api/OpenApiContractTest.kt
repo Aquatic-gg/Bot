@@ -50,6 +50,7 @@ import gg.aquatic.bot.product.Listing
 import gg.aquatic.bot.product.ListingCurrency
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductStatus
+import gg.aquatic.bot.product.MarketplaceVersionView
 import gg.aquatic.bot.product.ProductView
 import gg.aquatic.bot.testkit.MutableClock
 import io.ktor.client.request.get
@@ -83,6 +84,11 @@ class OpenApiContractTest {
         listOf(Listing(Marketplace.SPIGOTMC, "https://www.spigotmc.org/resources/2", 0, ListingCurrency.EUR)),
         "spigot",
         "1.21",
+        listOf(
+            MarketplaceVersionView(
+                Marketplace.POLYMART, "2.1", Instant.EPOCH, "https://polymart.org/resource/2", Instant.EPOCH, false,
+            ),
+        ),
     )
 
     private val ref = UserProfile.ProductRef(7, "aqua", "Aqua")
@@ -109,6 +115,8 @@ class OpenApiContractTest {
         mockk<AuditQuery>(),
         mockk<ProductCatalog>(),
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
+        RecordingAuditTrail(),
+        null,
         trustProxy = false,
         clock = MutableClock(),
     )
@@ -170,7 +178,9 @@ class OpenApiContractTest {
         val price = listing.getValue("price").jsonObject
 
         assertEquals(wire.keys, propertyNames("Product"))
-        assertEquals(wire.keys, requiredNames("Product"))
+        assertEquals(wire.keys - "marketplaceVersions", requiredNames("Product"))
+        assertEquals(wire.getValue("marketplaceVersions").jsonArray.single().jsonObject.keys, propertyNames("MarketplaceVersion"))
+        assertEquals(propertyNames("MarketplaceVersion"), requiredNames("MarketplaceVersion"))
         assertEquals(versions.keys, propertyNames("Versions"))
         assertEquals(versions.keys, requiredNames("Versions"))
         assertEquals(listing.keys, propertyNames("Listing"))
@@ -354,6 +364,9 @@ class OpenApiContractTest {
             ApiError.PROTECTED_MEMBER,
             ApiError.OUTRANKED,
             ApiError.NOT_IN_GUILD,
+            ApiError.LISTING_MISSING,
+            ApiError.UNAVAILABLE,
+            ApiError.RATE_LIMITED,
         )
         for (error in codes) {
             assertEquals(true, error.code in documented, error.code)

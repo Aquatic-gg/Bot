@@ -353,6 +353,8 @@ class BotApplication(private val config: BotConfig) {
             AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),
             productCatalog,
             checkNotNull(rejectionAudit),
+            checkNotNull(staffAuditTrail),
+            marketplace?.versions,
             config.api.trustProxy,
             Clock.systemUTC(),
         )
