@@ -1812,7 +1812,7 @@
         "type": "object",
         "nullable": true,
         "required": ["at", "userId", "reason"],
-        "description": "The last hide or restore; null when the review was never moderated",
+        "description": "The last hide, restore or delete; null when the review was never moderated",
         "properties": {
           "at": { "type": "string", "format": "date-time" },
           "userId": { "type": "string", "nullable": true, "description": "Discord user id of the staff member; null once erased" },

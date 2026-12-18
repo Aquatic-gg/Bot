@@ -14,7 +14,7 @@ import net.dv8tion.jda.api.interactions.commands.build.SubcommandData
 /** Staff query of the audit history of a product, a license, a review or a user. Always ephemeral. */
 class AuditCommand(private val log: AuditLog, private val products: ProductCatalog) : SlashCommand {
     override val data: SlashCommandData = StaffGate.restrict(
-        Commands.slash("audit", "Shows the recorded changes of a product, license or user").addSubcommands(
+        Commands.slash("audit", "Shows the recorded changes of a product, license, review or user").addSubcommands(
             SubcommandData("product", "Changes of a product")
                 .addOption(OptionType.STRING, "slug", "The product slug, archived products included", true),
             SubcommandData("license", "Changes of a license").addOptions(idOption("id", "The license id")),

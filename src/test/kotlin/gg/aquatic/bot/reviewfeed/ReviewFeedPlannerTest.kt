@@ -62,16 +62,28 @@ class ReviewFeedPlannerTest {
     }
 
     @Test
-    fun `a suppressed review in another channel and a pending or failed one are left as they are`() = runTest {
+    fun `a suppressed review in another channel and a failed one are left as they are`() = runTest {
         seeded()
-        plan(listOf(review("3"), review("4"), review("5")))
+        plan(listOf(review("3"), review("4")))
         store.markPosted(Marketplace.BUILTBYBIT, "3", OTHER_CHANNEL, 13L, "h")
         store.markPosted(Marketplace.BUILTBYBIT, "4", CHANNEL, 14L, "h")
         store.setState(Marketplace.BUILTBYBIT, "4", setOf(FeedState.POSTED), FeedState.FAILED)
 
-        val writes = plan(listOf(review("3"), review("4"), review("5")), suppressed = setOf("3", "4", "5"))
+        val writes = plan(listOf(review("3"), review("4")), suppressed = setOf("3", "4"))
 
         assertTrue(writes.isEmpty())
+    }
+
+    @Test
+    fun `a suppressed review whose post may already exist is deleted by its footer`() = runTest {
+        seeded()
+        plan(listOf(review("5")))
+
+        val delete = plan(listOf(review("5")), suppressed = setOf("5")).single()
+
+        assertIs<FeedWrite.Delete>(delete)
+        assertEquals(null, delete.messageId)
+        assertEquals(FeedState.PENDING, delete.from)
         assertEquals(FeedState.PENDING, store.row("5").state)
     }
 

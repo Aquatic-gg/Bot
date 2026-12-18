@@ -45,9 +45,11 @@ class ReviewFeedPlanner(
         val writes = mutableListOf<FeedWrite>()
         val suppressed = archived.suppressed
         for (entry in entries.values) {
+            if (entry.reviewRef !in suppressed) continue
             val messageId = entry.messageId
-            if (entry.reviewRef in suppressed && entry.state == FeedState.POSTED && messageId != null && entry.channelId == channelId) {
-                writes += FeedWrite.Delete(marketplace, entry.reviewRef, messageId, ReviewFeedCard.footer(marketplace, entry.reviewRef), entry.state)
+            val posted = entry.state == FeedState.POSTED && messageId != null && entry.channelId == channelId
+            if (posted || entry.state == FeedState.PENDING) {
+                writes += FeedWrite.Delete(marketplace, entry.reviewRef, messageId.takeIf { posted }, ReviewFeedCard.footer(marketplace, entry.reviewRef), entry.state)
             }
         }
         planMisses(provider, listing, entries.values, listed, suppressed, channelId, writes)

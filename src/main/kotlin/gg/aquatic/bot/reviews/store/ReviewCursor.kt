@@ -15,6 +15,9 @@ data class ReviewCursor(val sortAt: Instant, val id: Long) {
         private const val SEPARATOR = ':'
         private const val MAX_LENGTH = 64
 
+        /** The end of year 9999: later instants are beyond what the database can compare. */
+        private const val MAX_MICROS = 253_402_300_799_999_999L
+
         /** The cursor [text] encodes, or null when it is anything else. */
         fun parse(text: String): ReviewCursor? {
             if (text.isEmpty() || text.length > MAX_LENGTH) return null
@@ -23,7 +26,7 @@ data class ReviewCursor(val sortAt: Instant, val id: Long) {
             if (parts.size != 2) return null
             val micros = parts[0].toLongOrNull() ?: return null
             val id = parts[1].toLongOrNull() ?: return null
-            if (id < 0) return null
+            if (id < 0 || micros !in 0..MAX_MICROS) return null
             val sortAt = runCatching { Instant.EPOCH.plus(micros, ChronoUnit.MICROS) }.getOrNull() ?: return null
             return ReviewCursor(sortAt, id).takeIf { it.encode() == text }
         }
