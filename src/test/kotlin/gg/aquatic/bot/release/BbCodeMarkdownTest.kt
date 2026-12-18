@@ -138,6 +138,24 @@ class BbCodeMarkdownTest {
     }
 
     @Test
+    fun `a stripped tag after an emphasis opener keeps the whitespace parted from the delimiter`() {
+        for (tag in listOf("[COLOR=red]" to "[/COLOR]", "[SIZE=4]" to "[/SIZE]", "[FONT=Arial]" to "[/FONT]", "[ALIGN=center]" to "[/ALIGN]")) {
+            assertEquals("*\u200B note*", BbCodeMarkdown.convert("[I]${tag.first} note${tag.second}[/I]"), tag.first)
+        }
+        assertEquals("*~~\u200B note~~*", BbCodeMarkdown.convert("[I][S] note[/S][/I]"))
+    }
+
+    @Test
+    fun `no-break spaces and the byte order mark count as whitespace next to a delimiter`() {
+        assertEquals("*\u200B\u00A0note*", BbCodeMarkdown.convert("[I]\u00A0note[/I]"))
+        assertEquals("*\u200B\u2007note*", BbCodeMarkdown.convert("[I]\u2007note[/I]"))
+        assertEquals("*\u200B\u202Fnote*", BbCodeMarkdown.convert("[I]\u202Fnote[/I]"))
+        assertEquals("*\u200B\uFEFFnote*", BbCodeMarkdown.convert("[I]\uFEFFnote[/I]"))
+        assertEquals("*x\u00A0\u200B*", BbCodeMarkdown.convert("[I]x\u00A0[/I]"))
+        assertEquals("*x\uFEFF\u200B*", BbCodeMarkdown.convert("[I]x\uFEFF[/I]"))
+    }
+
+    @Test
     fun `random emphasis tags keep every character of the text`() {
         val random = Random(FUZZ_SEED)
         repeat(FUZZ_CASES) {

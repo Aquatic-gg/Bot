@@ -33,6 +33,10 @@ internal object BbCodeMarkdown {
     /** The widest piece of a code body, where nothing is escaped: a surrogate pair, or a character with its gap. */
     private const val PIECE = 2
     private const val ESCAPED = "[]<>\\`*_~|"
+
+    /** What Discord's `\s` takes for whitespace: the Java and Kotlin kinds, the no-break spaces and the byte order mark. */
+    private fun isSpace(point: Int): Boolean =
+        Character.isWhitespace(point) || Character.isSpaceChar(point) || point == 0xFEFF
     private const val HTTPS = "https://"
 
     /** What an address holds as it is after its host; [URL_REFUSED] refuses the link and the rest is percent-encoded. */
@@ -194,7 +198,7 @@ internal object BbCodeMarkdown {
 
         /** Markup of the converter itself, written as it is. */
         fun markup(piece: String): Boolean {
-            val apart = afterDelimiter && piece.first().isWhitespace()
+            val apart = afterDelimiter && isSpace(piece.first().code)
             if (!fits(piece.length + (if (apart) 1 else 0))) return false
             if (apart) text.append(GAP)
             text.append(piece)
@@ -213,7 +217,7 @@ internal object BbCodeMarkdown {
             if (apart) text.append(GAP)
             text.append(opener)
             held += closer.length + extra
-            afterDelimiter = emphasis && opener.isNotEmpty()
+            if (opener.isNotEmpty()) afterDelimiter = emphasis
             return true
         }
 
@@ -234,7 +238,7 @@ internal object BbCodeMarkdown {
                 return
             }
             afterDelimiter = false
-            if (text.last().isWhitespace()) text.append(GAP)
+            if (isSpace(text.last().code)) text.append(GAP)
             text.append(closer)
         }
 
@@ -337,7 +341,7 @@ internal object BbCodeMarkdown {
          */
         private fun put(point: Int, escape: Boolean = false, gapAfter: Boolean = false): Boolean {
             val gapBefore = (point == '/'.code && text.endsWith(':')) || (point == '('.code && text.endsWith(']')) ||
-                (afterDelimiter && Character.isWhitespace(point))
+                (afterDelimiter && isSpace(point))
             val gapBehind = gapAfter || point == '@'.code || point == '<'.code
             val extra = (if (gapBefore) 1 else 0) + (if (escape) 1 else 0) + (if (gapBehind) 1 else 0)
             if (!fits(Character.charCount(point) + extra)) return false
