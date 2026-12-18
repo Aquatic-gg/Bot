@@ -6,6 +6,7 @@ enum class StaffAuditAction(val key: String) {
     API_WRITE_DENIED("api.write_denied"),
     API_READ_REJECTED("api.read_rejected"),
     API_READ_DENIED("api.read_denied"),
+    TICKET_LIST("staff.ticket_list"),
     USER_LOOKUP("staff.user_lookup"),
     LICENSE_VIEW("staff.license_view"),
     PUNISHMENT_LIST("staff.punishment_list"),

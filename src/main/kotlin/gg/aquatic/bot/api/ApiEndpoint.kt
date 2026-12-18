@@ -11,6 +11,7 @@ enum class ApiEndpoint(val method: String, val path: String) {
     SET_LISTING("PUT", "/api/v1/admin/products/{slug}/listings/{marketplace}"),
     REMOVE_LISTING("DELETE", "/api/v1/admin/products/{slug}/listings/{marketplace}"),
     STAFF_PERMISSIONS("GET", "/api/v1/admin/permissions"),
+    SEARCH_TICKETS("POST", "/api/v1/admin/tickets/search"),
     LOOKUP_USER("GET", "/api/v1/admin/users/{userId}"),
     GET_LICENSE("GET", "/api/v1/admin/licenses/{licenseId}"),
     GRANT_LICENSE("POST", "/api/v1/admin/users/{userId}/licenses/{slug}"),

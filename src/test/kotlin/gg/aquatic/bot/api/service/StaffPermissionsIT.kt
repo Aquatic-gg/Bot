@@ -11,6 +11,7 @@ import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.persistence.PostgresTestDatabase
 import gg.aquatic.bot.subuser.SubuserService
+import gg.aquatic.bot.ticket.TicketQueue
 import io.mockk.mockk
 import gg.aquatic.bot.product.ProductCatalog
 import gg.aquatic.bot.product.ProductService
@@ -61,6 +62,7 @@ class StaffPermissionsIT {
             mockk<LicenseService>(),
             mockk<SubuserService>(),
             mockk<UserLookup>(),
+            mockk<TicketQueue>(),
             mockk<PunishmentService>(),
             mockk<MemberStandings>(),
             mockk<AuditQuery>(),

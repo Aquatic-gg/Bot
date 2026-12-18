@@ -8,6 +8,7 @@ import gg.aquatic.bot.api.staff.AuditRoutes
 import gg.aquatic.bot.api.staff.PunishmentRoutes
 import gg.aquatic.bot.api.staff.StaffJson
 import gg.aquatic.bot.api.staff.StaffListRoutes
+import gg.aquatic.bot.api.staff.TicketQueueRoutes
 import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.app.ServiceRoutes
 import gg.aquatic.bot.config.ServiceKeys
@@ -41,6 +42,8 @@ import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentType
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.subuser.SubuserStatus
+import gg.aquatic.bot.ticket.TicketPage
+import gg.aquatic.bot.ticket.TicketQueue
 import gg.aquatic.bot.ticket.TicketPriority
 import gg.aquatic.bot.ticket.TicketStatus
 import java.time.Instant
@@ -111,6 +114,7 @@ class OpenApiContractTest {
         mockk<LicenseService>(),
         mockk<SubuserService>(),
         mockk<UserLookup>(),
+        mockk<TicketQueue>(),
         mockk<PunishmentService>(),
         mockk<MemberStandings>(),
         mockk<AuditQuery>(),
@@ -196,6 +200,27 @@ class OpenApiContractTest {
         assertEquals(Permission.entries.map { it.key }, items.getValue("enum").jsonArray.map { it.jsonPrimitive.content })
         assertEquals(setOf("userId", "permissions"), propertyNames("StaffPermissions"))
         assertEquals(setOf("userId", "permissions"), requiredNames("StaffPermissions"))
+    }
+
+    @Test
+    fun `the ticket queue schemas match the request fields and the wire format, all rendered keys required`() {
+        val entry = TicketPage.Entry(
+            9, TicketStatus.OPEN, ref, 3, TicketPage.Member(5, "Sam"), TicketPage.Member(6, null), Instant.EPOCH, Instant.EPOCH, 42,
+        )
+        val wire = StaffJson.ticketPage(TicketPage(listOf(entry), 9), 77)
+        val row = wire.getValue("tickets").jsonArray.single().jsonObject
+        val member = row.getValue("opener").jsonObject
+
+        assertEquals(TicketQueueRoutes.FIELDS, propertyNames("TicketSearchRequest"))
+        assertEquals(wire.keys, propertyNames("TicketPage"))
+        assertEquals(wire.keys, requiredNames("TicketPage"))
+        assertEquals(row.keys, propertyNames("TicketRow"))
+        assertEquals(row.keys, requiredNames("TicketRow"))
+        assertEquals(member.keys, propertyNames("TicketMember"))
+        assertEquals(member.keys, requiredNames("TicketMember"))
+        for ((schema, field) in listOf("TicketSearchRequest" to "state", "TicketRow" to "state")) {
+            assertEquals(listOf("open", "closed"), property(schema, field).getValue("enum").jsonArray.map { it.jsonPrimitive.content }, schema)
+        }
     }
 
     @Test
