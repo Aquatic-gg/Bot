@@ -8,7 +8,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Hands the claims that were never posted back to the announcer: after a failed post, a full queue or a restart.
- * A claim gets [MAX_ATTEMPTS] failed attempts, then it is left for a person to look at.
+ * A claim gets [MAX_ATTEMPTS] failed attempts, then it is left for a person to look at. A claim held for its BuiltByBit
+ * update has no attempt counted and rides the same pass every run until the update exists or the hold ends.
  */
 class ReleaseRetryJob(
     private val claims: ReleaseClaims,

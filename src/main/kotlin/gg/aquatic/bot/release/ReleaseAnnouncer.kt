@@ -21,7 +21,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Posts the claimed releases one at a time, so the channel receives them in order and a claim is never in two posts at
  * once. A claim that cannot be queued or posted stays PENDING and is picked up by [ReleaseRetryJob]. Delivery is
- * at-least-once: when the process dies between the post and the stored mark, the retry posts the release again.
+ * at-least-once: when the process dies between the post and the stored mark, the retry posts the release again. The text
+ * comes from [changelog] at post time; a claim whose BuiltByBit update does not exist yet waits without an attempt counted.
  */
 class ReleaseAnnouncer(
     private val claims: ReleaseClaims,
@@ -29,6 +30,7 @@ class ReleaseAnnouncer(
     private val products: suspend () -> List<Product>,
     private val recordRelease: suspend (productId: Long, tag: String, at: Instant) -> Unit,
     private val refreshShowcase: suspend (productId: Long) -> Unit,
+    private val changelog: ChangelogResolver,
     private val clock: Clock,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : Service {
@@ -37,6 +39,7 @@ class ReleaseAnnouncer(
     private val logger = LoggerFactory.getLogger(ReleaseAnnouncer::class.java)
     private val queue = Channel<ReleaseClaim>(QUEUE_SIZE)
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val held = ConcurrentHashMap.newKeySet<String>()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private var worker: Job? = null
 
@@ -70,10 +73,20 @@ class ReleaseAnnouncer(
     private suspend fun announce(queued: ReleaseClaim) {
         val tag = queued.tag
         try {
-            val claim = claims.find(queued.productId, tag)?.takeIf { it.status == ReleaseClaimStatus.PENDING } ?: return
+            val claim = claims.find(queued.productId, tag) ?: return
+            if (claim.status != ReleaseClaimStatus.PENDING) {
+                // A row older than the one-release rule for v1.2.0 and 1.2.0: the release is settled under its other spelling,
+                // so this one would come back with every retry pass and never be posted.
+                if (claim.tag != tag) {
+                    claims.markDropped(queued.productId, tag)
+                    logger.info("Release {} of product {} is not announced, it is settled as {}", tag, queued.productId, claim.tag)
+                }
+                return
+            }
             val product = products().firstOrNull { it.id == claim.productId }
             if (product == null || product.status != ProductStatus.ACTIVE) {
-                claims.markDropped(claim.productId, tag)
+                claims.markDropped(claim.productId, claim.tag)
+                held.remove(key(claim))
                 logger.info("Release {} of product {} is not announced, the product is gone or archived", tag, claim.productId)
                 return
             }
@@ -84,13 +97,23 @@ class ReleaseAnnouncer(
             val problems = channel.problems()
             if (problems.isNotEmpty()) {
                 logger.warn("Release {} of {} is not posted: {}", tag, product.slug, problems.joinToString("; "))
-                failed(claim.productId, tag)
+                failed(claim.productId, claim.tag)
                 return
             }
-            val messageId = channel.post(
-                ReleaseAnnouncement(claim.title, claim.body, claim.url, product.pingRoleId),
-            )
-            claims.markPosted(claim.productId, tag, messageId, clock.instant())
+            val post = when (val decision = changelog.resolve(product, claim, clock.instant())) {
+                is ChangelogDecision.Wait -> {
+                    if (firstHold(key(claim))) {
+                        logger.info("Release {} of {} waits for its BuiltByBit update: {}", tag, product.slug, decision.reason)
+                    } else {
+                        logger.debug("Release {} of {} still waits for its BuiltByBit update: {}", tag, product.slug, decision.reason)
+                    }
+                    return
+                }
+                is ChangelogDecision.Post -> decision
+            }
+            val messageId = channel.post(ReleaseAnnouncement(post.title, post.body, post.url, product.pingRoleId))
+            claims.markPosted(claim.productId, claim.tag, messageId, clock.instant())
+            held.remove(key(claim))
             logger.info("Release {} of {} announced", tag, product.slug)
             afterPost(claim)
         } catch (cancelled: CancellationException) {
@@ -128,10 +151,20 @@ class ReleaseAnnouncer(
         }
     }
 
-    private fun key(claim: ReleaseClaim) = "${claim.productId}:${claim.tag}"
+    private fun key(claim: ReleaseClaim) = "${claim.productId}:${ReleaseTag.bare(claim.tag)}"
+
+    /**
+     * True the first time this process holds the claim, whatever its age, so a restart or a retry pass logs the hold once.
+     * A claim leaves the set when it is posted or dropped; a full set starts over, which costs only a repeated info line.
+     */
+    private fun firstHold(key: String): Boolean {
+        if (held.size >= MAX_HELD && key !in held) held.clear()
+        return held.add(key)
+    }
 
     private companion object {
         const val QUEUE_SIZE = 32
+        const val MAX_HELD = 1024
         val STOP_GRACE = 2.seconds
     }
 }

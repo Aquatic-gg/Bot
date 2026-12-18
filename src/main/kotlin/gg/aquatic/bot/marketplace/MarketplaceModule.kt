@@ -85,7 +85,7 @@ class MarketplaceModule(
     /** Latest versions of the listings; a marketplace without its key is not read. */
     val versions = MarketplaceVersionService(
         listOfNotNull(
-            token?.let { Marketplace.BUILTBYBIT to BuiltByBitVersionReader(fetcher, it, clock) },
+            token?.let { Marketplace.BUILTBYBIT to BuiltByBitVersionReader(fetcher, it, clock, config.authScheme) },
             voxel?.let { Marketplace.POLYMART to VoxelVersionReader(it, clock) },
         ).toMap(),
         versionRecords,

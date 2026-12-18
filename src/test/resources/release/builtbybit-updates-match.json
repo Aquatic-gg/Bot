@@ -1,0 +1,4 @@
+{"result":"success","data":{"updates":[
+{"update_id":21,"resource_id":42,"title":"Spring update","message":"[b]New[/b]\n[list]\n[*]Crates\n[/list]","update_date":1700000120},
+{"update_id":20,"resource_id":42,"title":"1.1.0","message":"old","update_date":1690000100}],
+"stats":{"total":2,"page":1,"per_page":100,"max_page":1}}}

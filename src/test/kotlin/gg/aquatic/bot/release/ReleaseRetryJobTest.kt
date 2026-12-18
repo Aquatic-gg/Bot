@@ -17,7 +17,7 @@ class ReleaseRetryJobTest {
     private val claims = InMemoryReleaseClaims()
     private val channel = FakeReleaseChannel()
     private val announcer = ReleaseAnnouncer(
-        claims, channel, { listOf(product(1, "Crates")) }, { _, _, _ -> }, { }, clock,
+        claims, channel, { listOf(product(1, "Crates")) }, { _, _, _ -> }, { }, ReleaseChangelog(null), clock,
     )
     private val job = ReleaseRetryJob(claims, announcer, clock)
 

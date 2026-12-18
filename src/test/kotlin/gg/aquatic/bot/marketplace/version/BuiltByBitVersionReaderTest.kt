@@ -15,6 +15,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -48,6 +49,20 @@ class BuiltByBitVersionReaderTest {
         assertEquals("Private $token", request.headers["Authorization"])
         assertEquals(setOf("api.builtbybit.com"), request.allowedHosts)
         assertEquals(64 * 1024, request.maxBytes)
+    }
+
+    @Test
+    fun `the configured authorization scheme is the word before the token`() {
+        val fetcher = answering("""{"name":"1.0"}""")
+
+        runBlocking { BuiltByBitVersionReader(fetcher, token, clock, "Bearer").latest("42") }
+
+        assertEquals("Bearer $token", fetcher.requests.single().headers["Authorization"])
+    }
+
+    @Test
+    fun `a scheme that is not letters is refused at construction`() {
+        assertFailsWith<IllegalArgumentException> { BuiltByBitVersionReader(FakeFetcher(), token, clock, "Bad scheme\r\nX") }
     }
 
     @Test

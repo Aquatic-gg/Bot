@@ -1,5 +1,6 @@
 package gg.aquatic.bot.marketplace.version
 
+import gg.aquatic.bot.config.MarketplaceConfig
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.stats.fetch.FetchResult
 import gg.aquatic.bot.stats.fetch.Fetcher
@@ -20,10 +21,15 @@ class BuiltByBitVersionReader(
     private val fetcher: Fetcher,
     private val token: String,
     private val clock: Clock = Clock.systemUTC(),
+    private val scheme: String = MarketplaceConfig.DEFAULT_AUTH_SCHEME,
 ) : VersionReader {
+    init {
+        require(MarketplaceConfig.AUTH_SCHEME.matches(scheme)) { "The BuiltByBit authorization scheme must be 1 to 20 letters" }
+    }
+
     override suspend fun latest(resourceId: String): VersionRead {
         if (!ID.matches(resourceId)) return VersionRead.Failed("bad_resource")
-        return when (val result = fetcher.fetch(BuiltByBitLatest.request(resourceId, token))) {
+        return when (val result = fetcher.fetch(BuiltByBitLatest.request(resourceId, token, scheme))) {
             is FetchResult.Ok -> read(result.body)
             is FetchResult.Status -> when (result.code) {
                 TOO_MANY_REQUESTS -> VersionRead.RateLimited(BuiltByBitClient.clampRetry(result.retryAfter))

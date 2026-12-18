@@ -1,11 +1,13 @@
 package gg.aquatic.bot.release
 
 import gg.aquatic.bot.persistence.Database
+import gg.aquatic.bot.product.ProductTable
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -16,7 +18,11 @@ import java.time.ZoneOffset
 
 /** [ReleaseClaims] in the release_claims table; the primary key makes the claim a single atomic insert. */
 class DatabaseReleaseClaims(private val database: Database) : ReleaseClaims {
+    // The product row lock serialises claims of one product, so v1.2.0 and 1.2.0 arriving together cannot both insert; the
+    // key stays the tag as sent, because rows older than the normalisation are keyed that way.
     override suspend fun claim(claim: ReleaseClaim): Boolean = database.transaction {
+        ProductTable.selectAll().where { ProductTable.id eq claim.productId }.forUpdate().any()
+        if (ReleaseClaimTable.selectAll().where { sameRelease(claim.productId, claim.tag) }.any()) return@transaction false
         ReleaseClaimTable.insertIgnore {
             it[productId] = claim.productId
             it[tag] = claim.tag
@@ -32,7 +38,8 @@ class DatabaseReleaseClaims(private val database: Database) : ReleaseClaims {
     }
 
     override suspend fun find(productId: Long, tag: String): ReleaseClaim? = database.transaction {
-        ReleaseClaimTable.selectAll().where { key(productId, tag) }.singleOrNull()?.toClaim()
+        val spellings = ReleaseClaimTable.selectAll().where { sameRelease(productId, tag) }.orderBy(ReleaseClaimTable.claimedAt, SortOrder.ASC).map { it.toClaim() }
+        spellings.firstOrNull { it.status == ReleaseClaimStatus.POSTED } ?: spellings.firstOrNull()
     }
 
     override suspend fun markPosted(productId: Long, tag: String, messageId: Long, at: Instant): Boolean = database.transaction {
@@ -62,6 +69,9 @@ class DatabaseReleaseClaims(private val database: Database) : ReleaseClaims {
             .orderBy(ReleaseClaimTable.claimedAt, SortOrder.ASC)
             .map { it.toClaim() }
     }
+
+    private fun sameRelease(productId: Long, tag: String): Op<Boolean> =
+        (ReleaseClaimTable.productId eq productId) and (ReleaseClaimTable.tag inList ReleaseTag.spellings(tag))
 
     private fun key(productId: Long, tag: String): Op<Boolean> =
         (ReleaseClaimTable.productId eq productId) and (ReleaseClaimTable.tag eq tag)
