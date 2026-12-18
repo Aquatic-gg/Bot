@@ -74,10 +74,10 @@ class MarketplaceVersionService(
         val outcome = readOne(target)
         val after = records.all().firstOrNull { it.productId == target.key.first && it.marketplace == marketplace }
         if (outcome == Outcome.STORED) onChange()
-        if (outcome == Outcome.STORE_FAILED) return RefreshResult.StoreFailed
         val result = when (outcome) {
+            Outcome.STORE_FAILED -> return RefreshResult.StoreFailed
             Outcome.RATE_LIMITED -> RefreshResult.Done.Outcome.RATE_LIMITED
-            Outcome.STORED, Outcome.DROPPED, Outcome.SKIPPED, Outcome.STORE_FAILED ->
+            Outcome.STORED, Outcome.DROPPED, Outcome.SKIPPED ->
                 if (after?.failure != null) RefreshResult.Done.Outcome.FAILED
                 else if (after != null && same(before, after)) RefreshResult.Done.Outcome.UNCHANGED
                 else RefreshResult.Done.Outcome.UPDATED
