@@ -21,5 +21,6 @@ internal object SubuserGrantTable : Table("subuser_grants") {
     init {
         uniqueIndex("subuser_grants_open", licenseId, subuserDiscordId, filterCondition = { status neq SubuserStatus.ENDED.name })
         index("subuser_grants_subuser", false, subuserDiscordId)
+        index("subuser_grants_open_newest", false, id, filterCondition = { status neq SubuserStatus.ENDED.name })
     }
 }

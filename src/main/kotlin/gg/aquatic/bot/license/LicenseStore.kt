@@ -15,10 +15,13 @@ import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.core.statements.UpdateStatement
 import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
@@ -153,15 +156,86 @@ class LicenseStore(
 
     /** Every license that gives its holder a product at [now], for the reconciler. */
     suspend fun allGranting(now: Instant = Instant.now()): List<License> = database.transaction {
-        val at = now.atOffset(ZoneOffset.UTC)
         LicenseTable.selectAll()
-            .where {
-                (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
-                    LicenseTable.holderDiscordId.isNotNull() and
-                    (LicenseTable.staffSuspended eq false) and
-                    (LicenseTable.expiresAt.isNull() or (LicenseTable.expiresAt greater at))
-            }
+            .where { granting(now) and LicenseTable.holderDiscordId.isNotNull() }
             .orderBy(LicenseTable.id, SortOrder.ASC).map { it.toLicense() }
+    }
+
+    /**
+     * Up to [limit] licenses after [cursor] in [sort] order, erased holders included, read without locking; [now] decides
+     * the state filter. The cursor must be of [sort]'s kind.
+     */
+    fun page(
+        tx: JdbcTransaction,
+        filter: LicenseFilter,
+        sort: LicenseSort,
+        cursor: LicenseCursor?,
+        limit: Int,
+        now: Instant,
+    ): List<ListedLicense> = tx.run {
+        require(limit > 0) { "limit must be positive: $limit" }
+        val rows = ArrayList<ListedLicense>(limit)
+        for (query in pageQueries(filter, sort, cursor, now)) {
+            val remaining = limit - rows.size
+            if (remaining <= 0) break
+            query.limit(remaining).mapTo(rows) { it.toListed() }
+        }
+        rows
+    }
+
+    /** The reads [page] runs one after the other, each capped at the page size by the caller; the expiry sort needs two. */
+    internal fun pageQueries(filter: LicenseFilter, sort: LicenseSort, cursor: LicenseCursor?, now: Instant): List<Query> {
+        val base = listOfNotNull(
+            filter.productId?.let { LicenseTable.productId eq it },
+            filter.holderDiscordId?.let { LicenseTable.holderDiscordId eq it },
+            filter.expiresBefore?.let { LicenseTable.expiresAt less it.atOffset(ZoneOffset.UTC) },
+            filter.state?.let { stateTerm(it, now) },
+        )
+        fun select(vararg more: Op<Boolean>) = LicenseTable.selectAll().where { (base + more).reduceOrNull { all, next -> all and next } ?: Op.TRUE }
+        return when (sort) {
+            LicenseSort.NEWEST -> {
+                require(cursor == null || cursor is LicenseCursor.Newest) { "A newest-first page needs a newest cursor: $cursor" }
+                val after = (cursor as LicenseCursor.Newest?)?.let { LicenseTable.id less it.id } ?: Op.TRUE
+                listOf(select(after).orderBy(LicenseTable.id, SortOrder.DESC))
+            }
+            LicenseSort.EXPIRY -> {
+                require(cursor == null || cursor is LicenseCursor.Expiry) { "An expiry page needs an expiry cursor: $cursor" }
+                val last = cursor as LicenseCursor.Expiry?
+                val queries = ArrayList<Query>(2)
+                val lastExpiry = last?.expiresAt
+                // An undated license is never expired and never before a date; asking for one would walk an index to its end.
+                val canBeUndated = filter.expiresBefore == null && filter.state != LicenseState.EXPIRED
+                if (last != null && lastExpiry == null) {
+                    if (canBeUndated) queries += select(LicenseTable.expiresAt.isNull(), LicenseTable.id greater last.id).orderBy(LicenseTable.id, SortOrder.ASC)
+                    return queries
+                }
+                val dated = if (last == null || lastExpiry == null) Op.TRUE else AfterExpiry(lastExpiry.atOffset(ZoneOffset.UTC), last.id)
+                // Redundant beside the state term, but a plain range lets the walk start at now instead of at the oldest expiry.
+                val unlapsed = if (filter.state == LicenseState.ACTIVE) LicenseTable.expiresAt greater now.atOffset(ZoneOffset.UTC) else Op.TRUE
+                queries += select(LicenseTable.expiresAt.isNotNull(), unlapsed, dated)
+                    .orderBy(LicenseTable.expiresAt to SortOrder.ASC, LicenseTable.id to SortOrder.ASC)
+                if (canBeUndated) queries += select(LicenseTable.expiresAt.isNull()).orderBy(LicenseTable.id, SortOrder.ASC)
+                queries
+            }
+        }
+    }
+
+    /** What the reconciler grants at [now], whoever holds it; the state filter's ACTIVE is this same term. */
+    private fun granting(now: Instant): Op<Boolean> {
+        val at = now.atOffset(ZoneOffset.UTC)
+        return (LicenseTable.status eq LicenseStatus.ACTIVE.name) and
+            (LicenseTable.staffSuspended eq false) and
+            (LicenseTable.expiresAt.isNull() or (LicenseTable.expiresAt greater at))
+    }
+
+    private fun stateTerm(state: LicenseState, now: Instant): Op<Boolean> = when (state) {
+        LicenseState.ACTIVE -> granting(now)
+        LicenseState.SUSPENDED -> (LicenseTable.status eq LicenseStatus.ACTIVE.name) and (LicenseTable.staffSuspended eq true)
+        LicenseState.EXPIRED ->
+            (LicenseTable.status eq LicenseStatus.ACTIVE.name) and (LicenseTable.staffSuspended eq false) and
+                (LicenseTable.expiresAt lessEq now.atOffset(ZoneOffset.UTC))
+        LicenseState.REVOKED -> LicenseTable.status eq LicenseStatus.REVOKED.name
+        LicenseState.REFUNDED -> LicenseTable.status eq LicenseStatus.REFUNDED.name
     }
 
     private fun change(
@@ -199,6 +273,16 @@ class LicenseStore(
     }
 
     private fun target(id: Long) = AuditTarget(AuditTargetKind.LICENSE, id)
+
+    private fun ResultRow.toListed() = ListedLicense(
+        id = this[LicenseTable.id],
+        productId = this[LicenseTable.productId],
+        holderDiscordId = this[LicenseTable.holderDiscordId],
+        source = LicenseSource.valueOf(this[LicenseTable.origin]),
+        status = LicenseStatus.valueOf(this[LicenseTable.status]),
+        expiresAt = this[LicenseTable.expiresAt]?.toInstant(),
+        staffSuspended = this[LicenseTable.staffSuspended],
+    )
 
     private fun ResultRow.toLicense() = License(
         id = this[LicenseTable.id],
