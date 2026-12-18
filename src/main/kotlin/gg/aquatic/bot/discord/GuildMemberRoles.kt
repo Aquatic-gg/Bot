@@ -15,6 +15,23 @@ import kotlin.time.Duration as KotlinDuration
 internal object GuildMemberRoles {
     private val logger = LoggerFactory.getLogger(GuildMemberRoles::class.java)
     internal val TIMEOUT: KotlinDuration = 10.seconds
+    private const val NAME_CHUNK = 100
+
+    suspend fun names(guild: Guild, ids: Set<Long>): Map<Long, String> =
+        try {
+            withTimeoutOrNull(TIMEOUT) {
+                ids.chunked(NAME_CHUNK).flatMap { chunk -> guild.retrieveMembersByIds(false, *chunk.toLongArray()).await() }
+                    .associate { it.idLong to it.effectiveName }
+            } ?: run {
+                logger.warn("Reading {} member names timed out after {}", ids.size, TIMEOUT)
+                emptyMap()
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            logger.warn("Could not read {} member names: {}", ids.size, failure.javaClass.simpleName)
+            emptyMap()
+        }
 
     suspend fun read(guild: Guild, userId: Long): MemberRoles =
         try {

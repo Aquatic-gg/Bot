@@ -1,6 +1,6 @@
 package gg.aquatic.bot.product
 
-/** The public read model: no Discord ids, no staff, no timestamps, so nothing internal can leak through it. */
+/** The public read model: no Discord ids, no staff, no internal timestamps (only the marketplace versions' own), so nothing internal can leak through it. */
 data class ProductView(
     val slug: String,
     val name: String,
@@ -8,4 +8,5 @@ data class ProductView(
     val listings: List<Listing>,
     val versionSource: String?,
     val supportedVersions: String?,
+    val marketplaceVersions: List<MarketplaceVersionView> = emptyList(),
 )

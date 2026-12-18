@@ -1,7 +1,7 @@
-package gg.aquatic.bot.api.staff
+package gg.aquatic.bot.api.write
 
 import gg.aquatic.bot.api.ApiError
-import gg.aquatic.bot.api.write.WriteBody
+import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.ProductRules
 import gg.aquatic.bot.product.Validation
 import io.ktor.server.routing.RoutingCall
@@ -18,6 +18,10 @@ internal object PathParams {
         if (raw.length !in 1..MAX_ID_DIGITS || !raw.all { it in '0'..'9' }) throw WriteBody.Invalid(ApiError.INVALID_FIELD, name)
         return raw.toLongOrNull()?.takeIf { it > 0 } ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, name)
     }
+
+    fun marketplace(call: RoutingCall, name: String): Marketplace =
+        Marketplace.entries.firstOrNull { it.name.equals(call.pathParameters[name], ignoreCase = true) }
+            ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, name)
 
     fun slug(call: RoutingCall, name: String): String = when (val checked = ProductRules.slug(call.pathParameters[name].orEmpty())) {
         is Validation.Valid -> checked.value

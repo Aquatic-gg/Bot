@@ -7,6 +7,7 @@ import gg.aquatic.bot.license.AccessPolicyTable
 import gg.aquatic.bot.license.LicenseTable
 import gg.aquatic.bot.marketplace.poll.MarketplacePollStateTable
 import gg.aquatic.bot.marketplace.store.MarketplacePurchaseTable
+import gg.aquatic.bot.marketplace.version.MarketplaceVersionTable
 import gg.aquatic.bot.privacy.ErasedPaymentTable
 import gg.aquatic.bot.privacy.ErasureCutoffTable
 import gg.aquatic.bot.privacy.ErasureRequestTable
@@ -39,6 +40,7 @@ class SchemaDriftIT {
         TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable, ReleaseClaimTable,
         MarketplacePurchaseTable, MarketplacePollStateTable, VerificationReviewTable,
         ReviewFeedTable, ReviewSourceTable, ErasureRequestTable, ErasedPaymentTable, ErasureCutoffTable, TranscriptPartTable,
+        MarketplaceVersionTable,
     )
 
     @Test

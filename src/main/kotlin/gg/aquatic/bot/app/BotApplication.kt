@@ -46,6 +46,8 @@ import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitClient
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitReviewProvider
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitUpdateClient
 import gg.aquatic.bot.marketplace.store.PurchaseLinks
+import gg.aquatic.bot.marketplace.version.MarketplaceVersionStore
+import gg.aquatic.bot.marketplace.version.MarketplaceVersionViews
 import gg.aquatic.bot.verify.VerifyModule
 import gg.aquatic.bot.verify.review.ReviewOtherClaims
 import gg.aquatic.bot.verify.review.ReviewStore
@@ -106,6 +108,7 @@ import gg.aquatic.bot.schedule.ScheduledJob
 import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketModals
 import gg.aquatic.bot.ticket.TicketModule
+import gg.aquatic.bot.ticket.TicketQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -137,7 +140,11 @@ class BotApplication(private val config: BotConfig) {
 
     private val clock: Clock = Clock.systemUTC()
 
-    private val productCatalog = ProductCatalog(database)
+    private val marketplaceVersions = MarketplaceVersionStore(database)
+    private val productCatalog = ProductCatalog(
+        database,
+        MarketplaceVersionViews(marketplaceVersions, MarketplaceVersionViews.staleAfter(config.marketplace.pollMinutes)),
+    )
     private val catalogCache = CatalogCache(Clock.systemUTC()) { productCatalog.publicProducts() }
     private val rebuildHook = config.api.rebuildHook?.let { RebuildHook(it, KtorHookTransport(), Clock.systemUTC()) }
 
@@ -231,6 +238,8 @@ class BotApplication(private val config: BotConfig) {
             { productCatalog.adminList() },
             clock,
             otherClaims = ReviewOtherClaims(reviewStore),
+            versionRecords = marketplaceVersions,
+            onVersionsChanged = catalogCache::invalidate,
         )
     }
 
@@ -341,11 +350,14 @@ class BotApplication(private val config: BotConfig) {
             licenseService,
             subuserService,
             checkNotNull(userLookup),
+            TicketQueue(database, checkNotNull(staffAuditTrail), clock, { ids -> discord.memberNames(ids) }, config.guildId),
             punishmentService,
             JdaMemberStandings { discord.guild() },
             AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),
             productCatalog,
             checkNotNull(rejectionAudit),
+            checkNotNull(staffAuditTrail),
+            marketplace?.versions,
             config.api.trustProxy,
             Clock.systemUTC(),
         )
@@ -441,7 +453,7 @@ class BotApplication(private val config: BotConfig) {
         showcase?.let { ShowcaseJob(it) },
         releaseAnnouncer?.let { ReleaseRetryJob(releaseClaims, it, clock) },
         reviewFeed?.let { ReviewFeedJob(it, config.marketplace.pollMinutes.minutes) },
-    ) + tickets?.jobs.orEmpty() + marketplace?.pollJobs.orEmpty()
+    ) + tickets?.jobs.orEmpty() + marketplace?.pollJobs.orEmpty() + listOfNotNull(marketplace?.versionJob)
 
     private val services: List<Service> = listOfNotNull(
         database,
