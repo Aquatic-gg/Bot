@@ -18,13 +18,13 @@ import java.time.ZoneOffset
  * refresh take turns; a write older than the stored attempt is dropped, and a row read for another resource than the new one
  * starts over, so the value of a replaced listing is never carried to the new one.
  */
-class MarketplaceVersionStore(private val database: Database) {
+class MarketplaceVersionStore(private val database: Database) : VersionRecords {
     /**
      * Stores [read] for the listing of [productId] on [marketplace] with [resourceId], attempted at [at]. A [VersionRead.Found]
      * replaces the value; a [VersionRead.Failed] keeps the last good value of the same resource and records the failure. A
      * [VersionRead.RateLimited] is no attempt and writes nothing. Answers whether the stored row changed.
      */
-    suspend fun record(productId: Long, marketplace: Marketplace, resourceId: String, read: VersionRead, at: Instant): Boolean {
+    override suspend fun record(productId: Long, marketplace: Marketplace, resourceId: String, read: VersionRead, at: Instant): Boolean {
         if (read is VersionRead.RateLimited) return false
         return database.transaction {
             val key = (MarketplaceVersionTable.productId eq productId) and (MarketplaceVersionTable.marketplace eq marketplace.name)
@@ -63,12 +63,12 @@ class MarketplaceVersionStore(private val database: Database) {
     }
 
     /** Every stored row, for the public catalog. */
-    suspend fun all(): List<MarketplaceVersion> = database.transaction {
+    override suspend fun all(): List<MarketplaceVersion> = database.transaction {
         MarketplaceVersionTable.selectAll().map { it.toVersion() }
     }
 
     /** Deletes the rows whose listing is not in [live] any more; answers how many went. */
-    suspend fun prune(live: Set<Pair<Long, Marketplace>>): Int = database.transaction {
+    override suspend fun prune(live: Set<Pair<Long, Marketplace>>): Int = database.transaction {
         val gone = MarketplaceVersionTable.selectAll()
             .map { it[MarketplaceVersionTable.productId] to Marketplace.valueOf(it[MarketplaceVersionTable.marketplace]) }
             .filter { it !in live }
