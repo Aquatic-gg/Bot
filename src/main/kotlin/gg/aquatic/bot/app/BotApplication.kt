@@ -104,6 +104,7 @@ import gg.aquatic.bot.schedule.ScheduledJob
 import gg.aquatic.bot.ticket.TicketButtons
 import gg.aquatic.bot.ticket.TicketModals
 import gg.aquatic.bot.ticket.TicketModule
+import gg.aquatic.bot.ticket.TicketQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -336,6 +337,7 @@ class BotApplication(private val config: BotConfig) {
             licenseService,
             subuserService,
             checkNotNull(userLookup),
+            TicketQueue(database, checkNotNull(staffAuditTrail), clock, { ids -> discord.memberNames(ids) }, config.guildId),
             punishmentService,
             JdaMemberStandings { discord.guild() },
             AuditQuery(AuditLog(database), checkNotNull(staffAuditTrail), clock),

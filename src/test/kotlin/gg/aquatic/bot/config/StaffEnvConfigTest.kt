@@ -70,6 +70,15 @@ class StaffEnvConfigTest {
     }
 
     @Test
+    fun `tickets read parses, belongs to the wildcard, and a role without the key does not hold it`() {
+        val roles = assertNotNull(load("STAFF_ROLE_PERMISSIONS" to "111:tickets.read;222:audit.read;333:*").config).rolePermissions
+
+        assertEquals(setOf(Permission.TICKETS_READ), roles.getValue(111))
+        assertFalse(Permission.TICKETS_READ in roles.getValue(222))
+        assertTrue(Permission.TICKETS_READ in roles.getValue(333))
+    }
+
+    @Test
     fun `bad rows are refused without echoing the raw value`() {
         val cases = listOf(
             "111:unknown.key",

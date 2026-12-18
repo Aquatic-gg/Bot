@@ -37,5 +37,7 @@ internal object TicketTable : Table("tickets") {
     init {
         index("tickets_open_by_opener", false, openerSubject, filterCondition = { status inList listOf("PENDING", "OPEN") })
         index("tickets_activity", false, status, lastActivityAt)
+        index("tickets_status_product", false, status, productId, id)
+        index("tickets_status_claimer", false, status, claimedBySubject, id)
     }
 }

@@ -39,6 +39,7 @@ import gg.aquatic.bot.staff.audit.StaffAuditAction
 import gg.aquatic.bot.subuser.RemoveResult
 import gg.aquatic.bot.subuser.SubuserService
 import gg.aquatic.bot.subuser.SubuserStatus
+import gg.aquatic.bot.ticket.TicketQueue
 import gg.aquatic.bot.testkit.FakeButtonMessages
 import gg.aquatic.bot.testkit.MutableClock
 import gg.aquatic.bot.testkit.RecordingAuditTrail
@@ -121,6 +122,7 @@ class LicenseAdminApiIT {
             licenses,
             subusers,
             lookup,
+            mockk<TicketQueue>(),
             mockk<PunishmentService>(),
             mockk<MemberStandings>(),
             mockk<AuditQuery>(),
