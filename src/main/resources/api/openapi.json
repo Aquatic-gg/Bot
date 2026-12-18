@@ -114,6 +114,36 @@
         }
       }
     },
+    "/api/v1/admin/tickets/search": {
+      "post": {
+        "operationId": "searchTickets",
+        "summary": "One page of the support ticket queue, newest first; needs tickets.read. Filters and paging come from the signed body only (a query string has no effect). Without state only open tickets are listed; tickets still waiting for their thread are never listed. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. The read is recorded as a staff access (staff.ticket_list) that names the filter kinds, never the ids. No message, transcript, attachment or log link is in the answer",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketSearchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The page; nextBefore is the cursor of the next older page, null on the last one",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TicketPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/v1/admin/users/{userId}": {
       "get": {
         "operationId": "lookupUser",
@@ -931,9 +961,53 @@
           "userId": { "type": "string", "description": "The Discord user id that was asked about" },
           "permissions": {
             "type": "array",
-            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read"] },
+            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read", "tickets.read"] },
             "description": "Permission keys in a fixed order"
           }
+        }
+      },
+      "TicketSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional; no reason is accepted",
+        "properties": {
+          "state": { "type": "string", "enum": ["open", "closed"], "default": "open" },
+          "product": { "type": "string", "description": "Product slug, archived products too" },
+          "category": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets of products that open in this ticket category" },
+          "assignee": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets claimed by this staff member" },
+          "olderThan": { "type": "string", "format": "date-time", "description": "Tickets opened before this instant, between the years 2000 and 2100" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 25 },
+          "before": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The nextBefore of the previous page" }
+        }
+      },
+      "TicketPage": {
+        "type": "object",
+        "required": ["tickets", "nextBefore"],
+        "properties": {
+          "tickets": { "type": "array", "items": { "$ref": "#/components/schemas/TicketRow" } },
+          "nextBefore": { "type": "string", "nullable": true, "description": "Ticket id to send as before for the next older page; null on the last page" }
+        }
+      },
+      "TicketRow": {
+        "type": "object",
+        "required": ["id", "opener", "categoryId", "product", "state", "assignee", "openedAt", "lastActivityAt", "channelUrl"],
+        "properties": {
+          "id": { "type": "string" },
+          "opener": { "$ref": "#/components/schemas/TicketMember" },
+          "categoryId": { "type": "string", "nullable": true, "description": "The ticket category of the product, null when it has none" },
+          "product": { "$ref": "#/components/schemas/LicenseProduct" },
+          "state": { "type": "string", "enum": ["open", "closed"] },
+          "assignee": { "allOf": [{ "$ref": "#/components/schemas/TicketMember" }], "nullable": true, "description": "The staff member who claimed the ticket, null while unclaimed" },
+          "openedAt": { "type": "string", "format": "date-time" },
+          "lastActivityAt": { "type": "string", "format": "date-time" },
+          "channelUrl": { "type": "string", "format": "uri", "nullable": true, "description": "Link to the ticket's channel in the guild, null once the thread is gone" }
+        }
+      },
+      "TicketMember": {
+        "type": "object",
+        "required": ["userId", "displayName"],
+        "properties": {
+          "userId": { "type": "string", "nullable": true, "description": "Null once the member was erased" },
+          "displayName": { "type": "string", "nullable": true, "description": "Null when Discord cannot resolve the member now" }
         }
       },
       "ReasonOnly": {

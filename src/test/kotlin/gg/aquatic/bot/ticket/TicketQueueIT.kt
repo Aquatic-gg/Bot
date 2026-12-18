@@ -1,14 +1,22 @@
 package gg.aquatic.bot.ticket
 
+import gg.aquatic.bot.api.staff.StaffJson
 import gg.aquatic.bot.audit.Actor
+import gg.aquatic.bot.privacy.ErasureService
 import gg.aquatic.bot.staff.MemberNames
 import gg.aquatic.bot.staff.audit.StaffAuditAction
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -22,7 +30,11 @@ class TicketQueueIT {
     private val asked = mutableListOf<Set<Long>>()
     private var lookup: suspend (Set<Long>) -> Map<Long, String> = { emptyMap() }
     private val queue = TicketQueue(fixtures.database, trail, fixtures.clock, MemberNames { ids -> asked += ids; lookup(ids) }, GUILD)
+    private val erasure = ErasureService(fixtures.database, fixtures.clock)
     private var threads = 9_000_000_000L
+
+    private fun ticketRow(page: TicketPage): JsonObject =
+        StaffJson.ticketPage(page, GUILD).getValue("tickets").jsonArray.single().jsonObject
 
     private fun open(opener: Long): Ticket {
         fixtures.clock.advance(Duration.ofHours(1))
@@ -67,6 +79,69 @@ class TicketQueueIT {
         assertEquals(ids, (one.tickets + two.tickets + three.tickets).map { it.id })
         assertEquals(ids[1], one.nextBefore)
         assertNull(three.nextBefore)
+    }
+
+    @Test
+    fun `an erased opener has no user id and no channel link`() {
+        val ticket = open(711L)
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) }
+            erasure.confirm(erasure.request(711L), STAFF, true)
+        }
+        lookup = { mapOf(711L to "Gone") }
+
+        val page = list(TicketQueueFilter(state = TicketQueueFilter.State.CLOSED))
+
+        assertEquals(TicketPage.Member(null, null), page.tickets.single().opener)
+        assertNull(page.tickets.single().threadId)
+        assertEquals(emptyList(), asked)
+        assertEquals(JsonNull, ticketRow(page).getValue("channelUrl"))
+    }
+
+    @Test
+    fun `a ticket with a transcript and a log link exposes none of their text`() {
+        fixtures.clock.advance(Duration.ofHours(1))
+        val pending = assertIs<OpenResult.Opened>(
+            runBlocking { store.open(NewTicket(721L, crates, "1.21.4", "Paper", "4.2.0", "https://mclo.gs/aBc1234")) },
+        ).ticket
+        val ticket = assertNotNull(runBlocking { store.attachThread(pending.id, threads++) })
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) }
+            erasure.transcripts.save(
+                ticket,
+                ThreadHistory(listOf(TranscriptLine(fixtures.clock.instant(), "Sam", "secret-message-text", listOf("secret-attachment"), 7L)), truncated = false),
+            )
+        }
+
+        val page = list(TicketQueueFilter(state = TicketQueueFilter.State.CLOSED))
+        val wire = StaffJson.ticketPage(page, GUILD)
+
+        for (leaked in listOf("secret-message-text", "secret-attachment", "mclo.gs", "aBc1234", "1.21.4", "Paper", "4.2.0")) {
+            assertFalse(leaked in wire.toString(), leaked)
+        }
+        assertEquals(
+            setOf("id", "opener", "categoryId", "product", "state", "assignee", "openedAt", "lastActivityAt", "channelUrl"),
+            ticketRow(page).keys,
+        )
+        assertEquals("https://discord.com/channels/$GUILD/${ticket.threadId}", ticketRow(page).getValue("channelUrl").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the open and the closed page are planned without a sequential scan on tickets`() {
+        for (status in listOf("OPEN", "CLOSED")) {
+            val plan = runBlocking {
+                fixtures.database.transaction {
+                    exec("SET LOCAL enable_seqscan = off")
+                    val lines = mutableListOf<String>()
+                    exec("EXPLAIN SELECT id FROM tickets WHERE status = '$status' ORDER BY id DESC LIMIT 26") { rs ->
+                        while (rs.next()) lines += rs.getString(1)
+                    }
+                    lines
+                }
+            }
+
+            assertFalse(plan.any { "Seq Scan" in it }, plan.joinToString("\n"))
+        }
     }
 
     @Test
