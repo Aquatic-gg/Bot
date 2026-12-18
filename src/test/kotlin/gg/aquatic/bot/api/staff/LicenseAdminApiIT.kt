@@ -32,6 +32,9 @@ import gg.aquatic.bot.punishment.PunishmentRequest
 import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentStore
 import gg.aquatic.bot.punishment.PunishmentType
+import gg.aquatic.bot.reviews.importing.ReviewImporter
+import gg.aquatic.bot.reviews.moderation.ReviewModeration
+import gg.aquatic.bot.reviews.moderation.ReviewSearch
 import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.staff.RolePermissions
@@ -128,6 +131,9 @@ class LicenseAdminApiIT {
             mockk<MemberStandings>(),
             mockk<AuditQuery>(),
             mockk<StaffLists>(),
+            mockk<ReviewSearch>(),
+            mockk<ReviewModeration>(),
+            mockk<ReviewImporter>(),
             ProductCatalog(fixture.database),
             RejectionAudit(staffTrail, apiClock),
             staffTrail,
