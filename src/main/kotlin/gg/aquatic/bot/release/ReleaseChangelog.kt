@@ -7,6 +7,7 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.stats.source.SourceRef
 import gg.aquatic.bot.stats.source.SourceRefs
+import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.Instant
@@ -14,7 +15,8 @@ import java.time.Instant
 /**
  * Decides the changelog of a release at post time. A product with a BuiltByBit listing gets the text of the update of
  * exactly that version; until the update exists, or while BuiltByBit cannot be read, the claim waits. After [HOLD] since
- * the claim the release is posted once without a changelog body rather than never. A product without a listing, or a bot
+ * the claim the release is posted once without a changelog body rather than never; an update this code fails on is posted
+ * that way at once, so no text of an update can keep a release from being announced. A product without a listing, or a bot
  * without a [client], keeps the text the claim stored.
  */
 class ReleaseChangelog(private val client: BuiltByBitUpdateClient?) : ChangelogResolver {
@@ -29,17 +31,27 @@ class ReleaseChangelog(private val client: BuiltByBitUpdateClient?) : ChangelogR
         if (refs.map { it.second }.distinct().size > 1) {
             logger.debug("Product {} has BuiltByBit listings of different resources, the first one is used for release {}", product.slug, claim.tag)
         }
-        val reason = when (val update = find(source, resourceId, claim.tag)) {
-            is Found -> return ChangelogDecision.Post(
-                ReleaseText.title(product.name, update.update.title, claim.tag),
-                ReleaseText.bbbChangelog(update.update.message),
-                listing.url,
-            )
-            is Missing -> update.reason
+        val bare = ChangelogDecision.Post(claim.title, ReleaseText.NO_BBB_CHANGELOG, listing.url)
+        val reason = try {
+            when (val update = find(source, resourceId, claim.tag)) {
+                is Found -> return ChangelogDecision.Post(
+                    ReleaseText.title(product.name, update.update.title, claim.tag),
+                    ReleaseText.bbbChangelog(update.update.message),
+                    listing.url,
+                )
+                is Missing -> update.reason
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // A read that fails comes back as a result, so this is a defect that the same text would hit on every retry.
+            // Only the class is logged: the message of the failure can quote the update, which is text from outside.
+            logger.warn("Release {} of {} is posted without a changelog, its BuiltByBit update could not be used: {}", claim.tag, product.slug, failure.javaClass.simpleName)
+            return bare
         }
         if (now < claim.claimedAt.plus(HOLD)) return ChangelogDecision.Wait(reason)
         logger.warn("Release {} of {} is posted without a changelog, BuiltByBit gave none within {}: {}", claim.tag, product.slug, HOLD, reason)
-        return ChangelogDecision.Post(claim.title, ReleaseText.NO_BBB_CHANGELOG, listing.url)
+        return bare
     }
 
     private fun stored(claim: ReleaseClaim) = ChangelogDecision.Post(claim.title, claim.body, claim.url)

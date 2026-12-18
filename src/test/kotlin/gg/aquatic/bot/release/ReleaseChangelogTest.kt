@@ -1,5 +1,8 @@
 package gg.aquatic.bot.release
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import gg.aquatic.bot.marketplace.builtbybit.BuiltByBitUpdateClient
 import gg.aquatic.bot.product.Listing
 import gg.aquatic.bot.product.ListingCurrency
@@ -7,13 +10,18 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.showcase.ShowcaseFixtures.product
 import gg.aquatic.bot.stats.fetch.FetchResult
+import gg.aquatic.bot.stats.fetch.Fetcher
 import gg.aquatic.bot.stats.source.FakeFetcher
 import kotlinx.coroutines.runBlocking
+import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 
 class ReleaseChangelogTest {
     private val base = "https://api.builtbybit.com/v2/resources/creator"
@@ -29,7 +37,7 @@ class ReleaseChangelogTest {
         .answerJson("$base/versions?resource_ids=42&page=1&per_page=100", fixture("builtbybit-versions.json"))
         .answerJson("$base/updates?resource_ids=42&page=1&per_page=100", fixture(updates))
 
-    private fun resolve(fetcher: FakeFetcher, at: Instant = claimedAt, product: Product = withListing) =
+    private fun resolve(fetcher: Fetcher, at: Instant = claimedAt, product: Product = withListing) =
         runBlocking { ReleaseChangelog(BuiltByBitUpdateClient(fetcher, "test-token-not-real")).resolve(product, claim, at) }
 
     @Test
@@ -84,5 +92,31 @@ class ReleaseChangelogTest {
         val decision = assertIs<ChangelogDecision.Post>(resolve(fetcher("builtbybit-updates-mentions.json")))
 
         assertEquals("@\u200Beveryone \\<@\u200B123\\> \\<@\u200B&456\\> [hi](https://evil.example/x)", decision.body)
+    }
+
+    @Test
+    fun `an update with a bracket word that grows in lower case is posted as text`() {
+        val decision = assertIs<ChangelogDecision.Post>(resolve(fetcher("builtbybit-updates-dotted-i.json")))
+
+        assertEquals("Changes for \\[\u0130stanbul\\] servers \\[/\u0130\\]", decision.body)
+    }
+
+    @Test
+    fun `a failure while the update is read or converted posts the release at once without a changelog and logs only its class`() {
+        val log = LoggerFactory.getLogger(ReleaseChangelog::class.java) as Logger
+        val logged = ListAppender<ILoggingEvent>().also { it.start() }
+        log.addAppender(logged)
+
+        val decision = try {
+            resolve(Fetcher { throw IllegalStateException("text of the update") })
+        } finally {
+            log.detachAppender(logged)
+        }
+
+        assertEquals(ChangelogDecision.Post("Crates v1.2.0", ReleaseText.NO_BBB_CHANGELOG, listingUrl), decision)
+        val warning = logged.list.single()
+        assertContains(warning.formattedMessage, "IllegalStateException")
+        assertFalse(warning.formattedMessage.contains("text of the update"), warning.formattedMessage)
+        assertNull(warning.throwableProxy)
     }
 }
