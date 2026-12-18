@@ -128,6 +128,56 @@ class MarketplaceVersionServiceTest {
         assertEquals(1, calls.get())
         val done = assertIs<RefreshResult.Done>(refreshed)
         assertEquals("1.2.3", done.version?.version)
+        assertEquals(RefreshResult.Done.Outcome.UPDATED, done.outcome)
+    }
+
+    @Test
+    fun `a refresh that waited behind a failing read reports that failure`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val service = service(
+            mapOf(Marketplace.BUILTBYBIT to VersionReader { calls.incrementAndGet(); gate.await(); VersionRead.Failed("missing") }),
+            product(1, bbb(5)),
+        )
+        val pass = launch { service.pass() }
+        yield()
+        var refreshed: RefreshResult? = null
+        val refresh = launch { refreshed = service.refresh("p1", Marketplace.BUILTBYBIT) }
+        yield()
+        gate.complete(Unit)
+        pass.join()
+        refresh.join()
+
+        assertEquals(1, calls.get())
+        assertEquals(RefreshResult.Done.Outcome.FAILED, assertIs<RefreshResult.Done>(refreshed).outcome)
+    }
+
+    @Test
+    fun `a refresh of an archived product is unknown and reads nothing`() = runBlocking {
+        val calls = AtomicInteger()
+        val service = service(
+            mapOf(Marketplace.BUILTBYBIT to VersionReader { calls.incrementAndGet(); found }),
+            product(1, bbb(5), status = ProductStatus.ARCHIVED),
+        )
+
+        assertEquals(RefreshResult.UnknownProduct, service.refresh("p1", Marketplace.BUILTBYBIT))
+        assertEquals(0, calls.get())
+    }
+
+    @Test
+    fun `a store that rejects one listing does not stop the pass`() = runBlocking {
+        records.unwritable += 1L
+        val service = service(
+            mapOf(Marketplace.BUILTBYBIT to VersionReader { found }),
+            product(1, bbb(5)),
+            product(2, bbb(6)),
+        )
+
+        service.pass()
+
+        assertNull(records.rows[1L to Marketplace.BUILTBYBIT])
+        assertEquals("1.2.3", records.rows[2L to Marketplace.BUILTBYBIT]?.version)
+        assertEquals(1, changes)
     }
 
     @Test

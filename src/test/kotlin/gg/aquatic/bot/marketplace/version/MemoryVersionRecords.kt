@@ -8,7 +8,11 @@ class MemoryVersionRecords : VersionRecords {
     val rows = LinkedHashMap<Pair<Long, Marketplace>, MarketplaceVersion>()
     var failing = false
 
+    /** Product ids whose writes throw, as a database that rejects one row would. */
+    val unwritable = mutableSetOf<Long>()
+
     override suspend fun record(productId: Long, marketplace: Marketplace, resourceId: String, read: VersionRead, at: Instant): Boolean {
+        check(productId !in unwritable) { "write rejected" }
         val key = productId to marketplace
         val old = rows[key]?.takeIf { it.resourceId == resourceId }
         rows[key] = when (read) {
