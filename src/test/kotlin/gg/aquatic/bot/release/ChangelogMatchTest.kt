@@ -54,6 +54,23 @@ class ChangelogMatchTest {
     }
 
     @Test
+    fun `an update of 1_2_1 whose title mentions 1_2_0 is not the changelog of 1_2_0`() {
+        val versions = listOf(version("1.2.0", 1_000), version("1.2.1", 1_300))
+        val hotfix = update(7, "1.2.1: fixes the 1.2.0 crash", 1_290)
+
+        assertNull(ChangelogMatch.pick("1.2.0", versions, listOf(hotfix)))
+        assertEquals(7L, ChangelogMatch.pick("1.2.1", versions, listOf(hotfix))?.updateId)
+        assertEquals(8L, ChangelogMatch.pick("1.2.0", versions, listOf(hotfix, update(8, "Update 1.2.0", 2_000)))?.updateId)
+    }
+
+    @Test
+    fun `an update released with 1_3_0 that names 1_2_0 in its title is not the changelog of 1_2_0`() {
+        val versions = listOf(version("1.2.0", 1_000), version("1.3.0", 90_000))
+
+        assertNull(ChangelogMatch.pick("1.2.0", versions, listOf(update(9, "1.3.0 - changes since 1.2.0", 90_010))))
+    }
+
+    @Test
     fun `an update equally near to two versions belongs to neither`() {
         val versions = listOf(version("1.2.0", 1_000), version("1.2.1", 1_100))
         assertNull(ChangelogMatch.pick("1.2.0", versions, listOf(update(1, "Spring", 1_050))))

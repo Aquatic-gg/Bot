@@ -18,22 +18,25 @@ internal object ChangelogMatch {
     fun pick(tag: String, versions: List<BuiltByBitVersion>, updates: List<BuiltByBitUpdate>): BuiltByBitUpdate? {
         val key = normalise(tag)
         if (key.isEmpty()) return null
-        val released = versions.filter { normalise(it.name) == key }
         val byVersion = updates
-            .mapNotNull { update -> distanceToOwnVersion(update, key, versions)?.let { update to it } }
-            .minByOrNull { it.second }
-        if (byVersion != null) return byVersion.first
+            .filter { update -> owners(update, versions).let { it.isNotEmpty() && it.all { version -> normalise(version.name) == key } } }
+            .minByOrNull { update -> versions.minOf { Math.abs(update.postedAt - it.releasedAt) } }
+        if (byVersion != null) return byVersion
+        // An update a version owns is that version's changelog, whatever other version its title mentions.
         val title = Regex("(?<![0-9A-Za-z.])v?${Regex.escape(key)}(?![0-9A-Za-z_]|[.+-][0-9A-Za-z])", RegexOption.IGNORE_CASE)
-        val named = updates.filter { title.containsMatchIn(it.title) }
+        val named = updates.filter { title.containsMatchIn(it.title) && owners(it, versions).isEmpty() }
+        val released = versions.filter { normalise(it.name) == key }
         if (released.isEmpty()) return named.maxByOrNull { it.postedAt }
         return named.minByOrNull { update -> released.minOf { Math.abs(update.postedAt - it.releasedAt) } }
     }
 
-    /** Seconds from [update] to the version it belongs to, when that version is the one named [key]; a nearer other version, or a tie with one, owns it instead. */
-    private fun distanceToOwnVersion(update: BuiltByBitUpdate, key: String, versions: List<BuiltByBitVersion>): Long? {
-        val nearest = versions.minOfOrNull { Math.abs(update.postedAt - it.releasedAt) } ?: return null
-        if (nearest > WINDOW_SECONDS) return null
-        val owners = versions.filter { Math.abs(update.postedAt - it.releasedAt) == nearest }
-        return nearest.takeIf { owners.all { normalise(it.name) == key } }
+    /**
+     * The versions [update] belongs to: those released nearest to it, within [WINDOW_SECONDS]. More than one is a tie,
+     * which no single version wins; none means the update stands alone and only its title can tell its version.
+     */
+    private fun owners(update: BuiltByBitUpdate, versions: List<BuiltByBitVersion>): List<BuiltByBitVersion> {
+        val nearest = versions.minOfOrNull { Math.abs(update.postedAt - it.releasedAt) } ?: return emptyList()
+        if (nearest > WINDOW_SECONDS) return emptyList()
+        return versions.filter { Math.abs(update.postedAt - it.releasedAt) == nearest }
     }
 }
