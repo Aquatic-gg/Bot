@@ -1,10 +1,10 @@
 package gg.aquatic.bot.stats.source
 
+import gg.aquatic.bot.marketplace.version.BuiltByBitVersionReader
 import gg.aquatic.bot.stats.fetch.FetchRequest
 import gg.aquatic.bot.stats.fetch.FetchResult
 import gg.aquatic.bot.stats.fetch.Fetcher
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 
 /**
  * BuiltByBit through its API, which needs a private token ([token], read from the environment by the caller): without
@@ -27,11 +27,11 @@ class BuiltByBitSource(private val fetcher: Fetcher, private val token: String?)
             else -> return FetchFailures.of(result)
         }
         val details = payload(JsonFields.parse(resource.body)) ?: return FetchFailures.MALFORMED
-        val latest = when (val result = fetcher.fetch(FetchRequest("$BASE/${ref.resourceId}/versions/latest", HOSTS, headers = headers))) {
+        val latest = when (val result = fetcher.fetch(BuiltByBitVersionReader.request(ref.resourceId.toString(), key))) {
             is FetchResult.Ok -> result
             else -> return FetchFailures.of(result)
         }
-        val version = payload(JsonFields.parse(latest.body)) ?: return FetchFailures.MALFORMED
+        val version = BuiltByBitVersionReader.payload(JsonFields.parse(latest.body)) ?: return FetchFailures.MALFORMED
         val reviews = JsonFields.count(JsonFields.member(details, "review_count"))
         val average = JsonFields.rating(JsonFields.member(details, "review_average"))
         return SourceResult.Ok(
@@ -44,11 +44,7 @@ class BuiltByBitSource(private val fetcher: Fetcher, private val token: String?)
         )
     }
 
-    /** The `data` object when the answer is wrapped in one, otherwise the answer itself; null when it is no object. */
-    private fun payload(body: JsonElement?): JsonElement? {
-        if (body !is JsonObject) return null
-        return (body["data"] as? JsonObject) ?: body
-    }
+    private fun payload(body: JsonElement?): JsonElement? = BuiltByBitVersionReader.payload(body)
 
     private companion object {
         const val HOST = "api.builtbybit.com"

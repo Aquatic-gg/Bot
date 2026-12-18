@@ -58,6 +58,16 @@ internal class VoxelClient(
             Unit
         }
 
+    /** The latest update of [resource]. Public data: the request carries no API key. The answer must name [resource] itself. */
+    suspend fun latestUpdate(resource: String): ProviderResult<VoxelUpdate> =
+        post("getResourceInfo", "resource_id" to resource).decode { response ->
+            val listing = response["resource"] as? JsonObject ?: return@decode null
+            if ((listing["id"] as? JsonPrimitive)?.content != resource) return@decode null
+            val latest = (listing["updates"] as? JsonObject)?.get("latest") as? JsonObject ?: return@decode null
+            val version = (latest["version"] as? JsonPrimitive)?.content ?: return@decode null
+            VoxelUpdate(version, (latest["time"] as? JsonPrimitive)?.content?.toLongOrNull())
+        }
+
     private inline fun <T : Any> ProviderResult<JsonObject>.decode(read: (JsonObject) -> T?): ProviderResult<T> = when (this) {
         is ProviderResult.Ok -> read(value)?.let { ProviderResult.Ok(it) }
             ?: ProviderResult.Failed("Incomplete Voxel.shop record", unreadable = true)
