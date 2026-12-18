@@ -24,6 +24,7 @@ internal object LicenseTable : Table("licenses") {
     init {
         index("licenses_holder", false, holderDiscordId)
         index("licenses_product", false, productId)
+        index("licenses_expiry_order", false, expiresAt, id)
         index("licenses_expiry", false, expiresAt, filterCondition = { (status eq LicenseStatus.ACTIVE.name) and expiresAt.isNotNull() })
     }
 }
