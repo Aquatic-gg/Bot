@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import gg.aquatic.bot.product.ProductTable
 import org.jetbrains.exposed.v1.core.QueryBuilder
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.jdbc.update
 import org.junit.jupiter.api.Tag
@@ -172,16 +173,19 @@ class TicketQueueIT {
     fun `every indexed filter is served by its index and never by a walk of the primary key`() {
         val rare = fixtures.product("rare")
         val wings = fixtures.product("wings")
+        val scarce = fixtures.product("scarce")
+        val scarcer = fixtures.product("scarcer")
         runBlocking {
             fixtures.database.transaction {
                 ProductTable.update({ ProductTable.id eq rare }) { it[ticketCategoryId] = CATEGORY }
+                ProductTable.update({ ProductTable.id inList listOf(scarce, scarcer) }) { it[ticketCategoryId] = MULTI_CATEGORY }
                 exec("INSERT INTO subjects (discord_user_id) VALUES (1), (2)", explicitStatementType = StatementType.INSERT)
                 exec(
                     """
                     INSERT INTO tickets (opener_subject, product_id, status, priority, mc_version, server_software, plugin_version,
                                          opened_at, last_activity_at, claimed_by_subject)
                     SELECT (SELECT id FROM subjects WHERE discord_user_id = 1),
-                           CASE WHEN n % 50 = 0 THEN $rare WHEN n % 2 = 0 THEN $crates ELSE $wings END,
+                           CASE WHEN n % 50 = 0 THEN $rare WHEN n % 70 = 0 THEN $scarce WHEN n % 90 = 0 THEN $scarcer WHEN n % 2 = 0 THEN $crates ELSE $wings END,
                            CASE WHEN n % 60 = 0 THEN 'OPEN' ELSE 'CLOSED' END,
                            'NORMAL', '1.21.4', 'Paper', '4.2.0',
                            now() - n * interval '1 minute', now() - n * interval '1 minute',
@@ -207,6 +211,34 @@ class TicketQueueIT {
             assertTrue(indexes.any { it in plan }, "$name should use one of $indexes:\n$plan")
             assertFalse("tickets_pkey" in plan, "$name walks the primary key:\n$plan")
             assertFalse("Seq Scan on tickets" in plan, "$name scans the table:\n$plan")
+        }
+
+        val several = TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = MULTI_CATEGORY)
+        val streams = explainStreams(setOf(scarce, scarcer))
+        assertEquals(2, streams.size)
+        for (plan in streams) {
+            assertTrue("tickets_status_product" in plan, "a product stream should use its index:\n$plan")
+            assertFalse("tickets_pkey" in plan, "a product stream walks the primary key:\n$plan")
+        }
+        val page = explain(several)
+        assertTrue("Index Cond: (id = ANY" in page, "the page should fetch its few ids by key:\n$page")
+        assertFalse("product_id = ANY" in page, "the page filters products over a walk:\n$page")
+        assertFalse("Seq Scan on tickets" in page, "the page scans the table:\n$page")
+        val rows = runBlocking { fixtures.database.transaction { TicketStore.queuePage(this, several, null, 50) } }
+        assertEquals(50, rows.size)
+        assertEquals(rows.map { it.id }.sortedDescending(), rows.map { it.id })
+        assertTrue(rows.all { it.productId in setOf(scarce, scarcer) })
+    }
+
+    private fun explainStreams(products: Set<Long>): List<String> = runBlocking {
+        fixtures.database.transaction {
+            TicketStore.productStreams(listOf(TicketTable.status eq "CLOSED"), products, 26).map { query ->
+                val lines = mutableListOf<String>()
+                exec("EXPLAIN ${query.prepareSQL(QueryBuilder(false))}", explicitStatementType = StatementType.SELECT) { rs ->
+                    while (rs.next()) lines += rs.getString(1)
+                }
+                lines.joinToString("\n")
+            }
         }
     }
 
@@ -237,6 +269,7 @@ class TicketQueueIT {
         const val STAFF = 500L
         const val GUILD = 77L
         const val CATEGORY = 5151L
+        const val MULTI_CATEGORY = 5252L
         const val PATH = "/api/v1/admin/tickets/search"
     }
 }

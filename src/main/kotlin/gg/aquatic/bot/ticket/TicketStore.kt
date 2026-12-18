@@ -349,7 +349,8 @@ class TicketStore(
          * The statement behind [queuePage], or null when the filter cannot match anything (an assignee the bot has never seen,
          * a category or product pair no product satisfies). A category and an assignee are resolved to product and subject ids
          * first, so every filter lands on `tickets_status_product` or `tickets_status_claimer`; only `olderThan` is not indexed
-         * and walks the ids of its state newest first until the page fills.
+         * and walks the ids of its state newest first until the page fills. A category of several products reads the newest
+         * [limit] ids of each product ([productStreams]) and the page is those ids' rows, so the cost is that many index reads.
          */
         fun queueQuery(tx: JdbcTransaction, filter: TicketQueueFilter, before: Long?, limit: Int): Query? =
             tx.run {
@@ -368,10 +369,19 @@ class TicketStore(
                         .singleOrNull()?.get(SubjectTable.id) ?: return@run null
                 }
                 val conditions = mutableListOf<Op<Boolean>>(TicketTable.status eq filter.state.status.name)
-                products?.let { conditions += if (it.size == 1) TicketTable.productId eq it.first() else TicketTable.productId inList it }
                 claimerSubject?.let { conditions += TicketTable.claimedBySubject eq it }
                 filter.openedBefore?.let { conditions += TicketTable.openedAt less it.utc() }
                 before?.let { conditions += TicketTable.id less it }
+                when {
+                    products == null -> Unit
+                    products.size == 1 -> conditions += TicketTable.productId eq products.first()
+                    else -> {
+                        val newest = productStreams(conditions, products, limit).flatMap { stream -> stream.map { it[TicketTable.id] } }
+                            .sortedDescending().take(limit)
+                        if (newest.isEmpty()) return@run null
+                        conditions += TicketTable.id inList newest
+                    }
+                }
                 TicketTable
                     .join(SubjectTable, JoinType.INNER, TicketTable.openerSubject, SubjectTable.id)
                     .join(CLAIMER, JoinType.LEFT, TicketTable.claimedBySubject, CLAIMER[SubjectTable.id])
@@ -382,6 +392,19 @@ class TicketStore(
                         CLAIMER[SubjectTable.discordUserId],
                     )
                     .where(conditions.reduce { all, next -> all and next })
+                    .orderBy(TicketTable.id, SortOrder.DESC)
+                    .limit(limit)
+            }
+
+        /**
+         * One statement per product of a category, each the [limit] newest matching ids of that product on
+         * `tickets_status_product`: that index cannot give one id-ordered stream across products, and a plain `product IN (...)`
+         * would be planned as a walk of the primary key that reads every closed ticket of other products on the way.
+         */
+        fun productStreams(conditions: List<Op<Boolean>>, products: Set<Long>, limit: Int): List<Query> =
+            products.map { product ->
+                TicketTable.select(TicketTable.id)
+                    .where(conditions.fold(TicketTable.productId eq product) { all, next -> all and next })
                     .orderBy(TicketTable.id, SortOrder.DESC)
                     .limit(limit)
             }
