@@ -1,5 +1,6 @@
 package gg.aquatic.bot.pings
 
+import gg.aquatic.bot.command.MemberCooldown
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.reconcile.FakeGuildRoleGateway
@@ -21,7 +22,7 @@ class PingRolesTest {
         product(3, "Plain"),
     )
     private val gateway = FakeGuildRoleGateway(mapOf(user to setOf(other)))
-    private val roles = PingRoles({ registry }, gateway, RoleChangeLimiter(), PingCooldown(10_000) { now })
+    private val roles = PingRoles({ registry }, gateway, RoleChangeLimiter(), MemberCooldown(10_000) { now })
 
     private fun held() = gateway.members.getValue(user)
 

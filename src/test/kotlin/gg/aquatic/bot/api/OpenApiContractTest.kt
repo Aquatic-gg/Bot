@@ -1,10 +1,24 @@
 package gg.aquatic.bot.api
 
+import gg.aquatic.bot.assets.Asset
+import gg.aquatic.bot.assets.AssetAccess
+import gg.aquatic.bot.assets.AssetFile
+import gg.aquatic.bot.assets.AssetKind
+import gg.aquatic.bot.assets.AssetUpload
+import gg.aquatic.bot.assets.AssetUploadState
+import gg.aquatic.bot.assets.StaffAsset
+import gg.aquatic.bot.assets.grant.AssetGrant
+import gg.aquatic.bot.assets.grant.GrantSource
+import gg.aquatic.bot.assets.storage.UploadTarget
+import java.net.URI
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.api.read.PublicReviewRoutes
 import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.staff.AssetAdminJson
+import gg.aquatic.bot.api.staff.AssetAdminRoutes
+import gg.aquatic.bot.api.staff.AssetAdminServices
 import gg.aquatic.bot.api.staff.AuditRoutes
 import gg.aquatic.bot.api.read.ReviewJson
 import gg.aquatic.bot.api.staff.PunishmentRoutes
@@ -154,6 +168,7 @@ class OpenApiContractTest {
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         RecordingAuditTrail(),
         null,
+        AssetAdminServices(mockk(), mockk(), mockk(), 1L),
         trustProxy = false,
         clock = MutableClock(),
     )
@@ -361,6 +376,7 @@ class OpenApiContractTest {
                 auditEntry(3, null, AuditTarget(AuditTargetKind.USER, 9)),
                 auditEntry(2, null, AuditTarget(AuditTargetKind.ACCESS, 0)),
                 auditEntry(1, null, AuditTarget(AuditTargetKind.REVIEW, 41)),
+                auditEntry(0, null, AuditTarget(AuditTargetKind.ASSET, 12)),
             ),
             mapOf(9L to 1L),
             mapOf(7L to "aqua"),
@@ -384,7 +400,8 @@ class OpenApiContractTest {
         assertEquals(targets.flatMap { it.keys }.toSet(), propertyNames("AuditTarget"))
         assertEquals(setOf("kind"), requiredNames("AuditTarget"))
         assertEnum("AuditTarget", "kind", AuditTargetKind.entries)
-        assertEquals(JsonPrimitive("41"), targets.last().getValue("reviewId"))
+        assertEquals(JsonPrimitive("41"), targets.first { "reviewId" in it }.getValue("reviewId"))
+        assertEquals(JsonPrimitive("12"), targets.last().getValue("assetId"))
     }
 
     @Test
@@ -529,6 +546,82 @@ class OpenApiContractTest {
             assertEquals(true, error.code in documented(path, method, error), "$method $path ${error.code}")
         }
         assertEquals(true, Permission.REVIEWS_MODERATE.key in responses.getValue("Forbidden").jsonObject.getValue("description").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the asset request schemas list exactly the fields the routes read`() {
+        assertEquals(AssetAdminRoutes.SEARCH_ASSETS_FIELDS, propertyNames("AssetSearchRequest"))
+        assertEquals(AssetAdminRoutes.CREATE_FIELDS + WriteBody.REASON, propertyNames("AssetCreateRequest"))
+        assertEquals(AssetAdminRoutes.UPDATE_FIELDS + WriteBody.REASON, propertyNames("AssetUpdateRequest"))
+        assertEquals(AssetAdminRoutes.UPLOAD_FIELDS, propertyNames("AssetUploadRequest"))
+        assertEquals(AssetAdminRoutes.SEARCH_GRANTS_FIELDS, propertyNames("AssetGrantSearchRequest"))
+        assertEquals(AssetAdminRoutes.GRANT_FIELDS + WriteBody.REASON, propertyNames("AssetGrantRequest"))
+        assertEquals(setOf(WriteBody.REASON), propertyNames("ReasonOnly"))
+        assertEnum("AssetCreateRequest", "kind", AssetKind.entries)
+        assertEnum("AssetCreateRequest", "access", AssetAccess.entries)
+        assertEnum("AssetCreateRequest", "unlockMarketplace", Marketplace.entries)
+        assertEnum("AssetUpdateRequest", "kind", AssetKind.entries)
+        assertEnum("AssetUpdateRequest", "access", AssetAccess.entries)
+        assertEnum("AssetUpdateRequest", "unlockMarketplace", Marketplace.entries)
+    }
+
+    @Test
+    fun `the asset schemas have exactly the keys the rendered answers have, all required, null only where nullable`() {
+        val at = Instant.parse("2026-01-01T00:00:00Z")
+        val file = AssetFile("key/secret", "pack.zip", 10, "a".repeat(64))
+        val asset = Asset(5, 7, "Pack", "Text", "1.0", AssetKind.CONFIG, AssetAccess.REVIEW_LOCKED, Marketplace.BUILTBYBIT, file, 3, null, at, at)
+        val bare = asset.copy(access = AssetAccess.OPEN, unlockMarketplace = null, file = null)
+        val grant = AssetGrant(9, 1234, 7, null, GrantSource.STAFF, null, at, "Reason text", null)
+        val automatic = grant.copy(assetId = 5, source = GrantSource.MARKETPLACE_REVIEW, reason = null)
+        val products = mapOf(7L to "aqua")
+
+        val page = AssetAdminJson.assetPage(listOf(StaffAsset(asset, 2), StaffAsset(bare, 0)), products, 5)
+        assertShape("AssetPage", page)
+        for (item in page.getValue("assets").jsonArray.map { it.jsonObject }) assertShape("Asset", item)
+        assertShape("AssetFile", page.getValue("assets").jsonArray.first().jsonObject.getValue("file").jsonObject)
+        assertEquals(true, isNullable("AssetPage", "nextCursor"))
+        assertShape("AssetGrantPage", AssetAdminJson.grantPage(listOf(grant, automatic), products, null))
+        assertShape("AssetGrant", AssetAdminJson.grant(grant, "aqua"))
+        assertShape("AssetGrant", AssetAdminJson.grant(automatic, "aqua"))
+        val upload = AssetAdminJson.upload(
+            AssetUpload(3, 5, "key", "pack.zip", 10, "a".repeat(64), "application/octet-stream", AssetUploadState.PENDING, at),
+            UploadTarget(URI.create("https://store.example/key"), mapOf("x-amz-content-sha256" to "a"), at),
+        )
+        assertShape("AssetUpload", upload)
+        assertEnum("Asset", "kind", AssetKind.entries)
+        assertEnum("Asset", "access", AssetAccess.entries)
+        assertEnum("Asset", "unlockMarketplace", Marketplace.entries)
+        assertEnum("AssetGrant", "source", GrantSource.entries)
+    }
+
+    @Test
+    fun `the asset errors sit on the responses with the status the API sends, and the permissions are named`() {
+        val responses = spec.getValue("components").jsonObject.getValue("responses").jsonObject
+        fun documented(path: String, error: ApiError): String {
+            val declared = spec.getValue("paths").jsonObject.getValue(path).jsonObject.getValue("post").jsonObject
+                .getValue("responses").jsonObject.getValue(error.status.value.toString()).jsonObject
+            val resolved = declared["\$ref"]?.let { responses.getValue(it.jsonPrimitive.content.removePrefix("#/components/responses/")) } ?: declared
+            return resolved.toString()
+        }
+
+        val sent = listOf(
+            "/api/v1/admin/assets/{assetId}" to ApiError.NOTHING_TO_CHANGE,
+            "/api/v1/admin/assets/{assetId}/archive" to ApiError.ALREADY_ARCHIVED,
+            "/api/v1/admin/assets/{assetId}/upload" to ApiError.ALREADY_ARCHIVED,
+            "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.FILE_MISMATCH,
+            "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.UPLOAD_EXPIRED,
+            "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.NOTHING_TO_CHANGE,
+            "/api/v1/admin/asset-grants" to ApiError.ALREADY_GRANTING,
+            "/api/v1/admin/asset-grants/{grantId}/revoke" to ApiError.NOTHING_TO_REVOKE,
+            "/api/v1/admin/assets/search" to ApiError.NOT_FOUND,
+            "/api/v1/admin/assets/{assetId}/upload" to ApiError.UNAVAILABLE,
+        )
+        for ((path, error) in sent) {
+            assertEquals(true, error.code in documented(path, error), "$path ${error.code}")
+        }
+        val forbidden = responses.getValue("Forbidden").jsonObject.getValue("description").jsonPrimitive.content
+        assertEquals(true, Permission.ASSETS_READ.key in forbidden)
+        assertEquals(true, Permission.ASSETS_MANAGE.key in forbidden)
     }
 
     @Test

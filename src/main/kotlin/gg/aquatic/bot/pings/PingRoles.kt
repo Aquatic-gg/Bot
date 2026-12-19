@@ -1,5 +1,6 @@
 package gg.aquatic.bot.pings
 
+import gg.aquatic.bot.command.MemberCooldown
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.reconcile.GuildRoleGateway
@@ -17,7 +18,7 @@ class PingRoles(
     private val products: suspend () -> List<Product>,
     private val gateway: GuildRoleGateway,
     private val limiter: RoleChangeLimiter,
-    private val cooldown: PingCooldown = PingCooldown(),
+    private val cooldown: MemberCooldown = MemberCooldown(CHANGE_WINDOW_MILLIS),
 ) {
     private val logger = LoggerFactory.getLogger(PingRoles::class.java)
 
@@ -113,6 +114,7 @@ class PingRoles(
     companion object {
         /** Discord's limit of options in one select menu. */
         const val MAX_CHOICES = 25
+        private const val CHANGE_WINDOW_MILLIS = 10_000L
         private const val REASON = "Release ping opt-in"
     }
 }
