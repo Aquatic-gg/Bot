@@ -10,7 +10,7 @@ class FakeMemberDirectory(var members: List<DirectoryMember> = emptyList(), var 
     override suspend fun search(prefix: String, limit: Int): List<DirectoryMember>? {
         prefixes += prefix
         if (down) return null
-        return members.filter { it.name?.startsWith(prefix, ignoreCase = true) == true }.take(limit)
+        return members.filter { it.name.startsWith(prefix, ignoreCase = true) }.take(limit)
     }
 
     override suspend fun cards(ids: Set<Long>): Map<Long, DirectoryMember> =

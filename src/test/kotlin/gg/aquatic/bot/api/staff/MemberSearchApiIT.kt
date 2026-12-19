@@ -97,7 +97,7 @@ class MemberSearchApiIT {
     fun `a name prefix finds the member by their Discord name and a stranger of the guild is not returned`() = testApplication {
         serve()
         subject(1001)
-        directory.members = listOf(DirectoryMember(1001, "Alice", "https://cdn.example/alice.png"), DirectoryMember(1002, "Alina", null))
+        directory.members = listOf(DirectoryMember(1001, "Alice", "https://cdn.example/alice.png"), DirectoryMember(1002, "Alina", AVATAR))
 
         val found = members("ali")
 
@@ -131,7 +131,7 @@ class MemberSearchApiIT {
     fun `no match is an empty list`() = testApplication {
         serve()
         subject(1001)
-        directory.members = listOf(DirectoryMember(1001, "Alice", null))
+        directory.members = listOf(DirectoryMember(1001, "Alice", AVATAR))
 
         assertEquals(emptyList(), members("zed"))
     }
@@ -141,7 +141,7 @@ class MemberSearchApiIT {
         serve()
         subject(1001)
         subject(1003)
-        directory.members = listOf(DirectoryMember(1001, "Alice", null), DirectoryMember(1003, "Alicia", null))
+        directory.members = listOf(DirectoryMember(1001, "Alice", AVATAR), DirectoryMember(1003, "Alicia", AVATAR))
         runBlocking { fixtures.database.transaction { exec("UPDATE subjects SET discord_user_id = NULL WHERE discord_user_id = 1001") } }
 
         assertEquals(listOf("1003"), members("ali").ids())
@@ -156,7 +156,7 @@ class MemberSearchApiIT {
         subject(2002)
         subject(2004)
         auditActivity(2004)
-        directory.members = listOf(2001L, 2002L, 2003L, 2004L).map { DirectoryMember(it, "Bob$it", null) }
+        directory.members = listOf(2001L, 2002L, 2003L, 2004L).map { DirectoryMember(it, "Bob$it", AVATAR) }
 
         val found = members("bob")
 
@@ -170,7 +170,7 @@ class MemberSearchApiIT {
         serve()
         val all = (5_000_000_001L..5_000_000_011L).toList()
         all.forEach(::subject)
-        directory.members = all.map { DirectoryMember(it, "Ten$it", null) }
+        directory.members = all.map { DirectoryMember(it, "Ten$it", AVATAR) }
 
         assertEquals(all.reversed().take(10).map(Long::toString), members("ten").ids())
         assertEquals(all.reversed().take(10).map(Long::toString), members("5000000").ids())
@@ -195,7 +195,7 @@ class MemberSearchApiIT {
     fun `the read is recorded with the kinds of match only, never the query`() = testApplication {
         serve()
         subject(1001)
-        directory.members = listOf(DirectoryMember(1001, "Alice", null))
+        directory.members = listOf(DirectoryMember(1001, "Alice", AVATAR))
 
         members("alice")
         members("100")
@@ -209,7 +209,38 @@ class MemberSearchApiIT {
         }
     }
 
+    @Test
+    fun `a staff read of a member is not activity`() = testApplication {
+        serve()
+        ticketActivity(3001, "2020-01-01T00:00:00Z")
+        subject(3002)
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(OTHER_STAFF), fixtures.reason) { scope ->
+                scope.record(AuditAction("staff.user_lookup"), AuditTarget(AuditTargetKind.ACCESS, 0L), null, null, 3002L)
+            }
+        }
+        directory.members = listOf(3001L, 3002L).map { DirectoryMember(it, "Cy$it", AVATAR) }
+
+        val found = members("cy")
+
+        assertEquals(listOf("3002", "3001"), found.ids())
+        assertEquals(JsonNull, found[0].getValue("lastActivityAt"))
+        assertEquals("2020-01-01T00:00:00Z", found[1].getValue("lastActivityAt").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the most active member comes first among more than two hundred matches`() = testApplication {
+        serve()
+        val all = (6_000_000_001L..6_000_000_250L).toList()
+        all.forEach(::subject)
+        ticketActivity(6_000_000_250L, "2022-01-01T00:00:00Z")
+        directory.members = all.map { DirectoryMember(it, "Many$it", AVATAR) }
+
+        assertEquals("6000000250",members("6000000").ids().first())
+    }
+
     private companion object {
+        const val AVATAR = "https://cdn.example/a.png"
         const val ROLE = 10L
         const val OTHER_STAFF = 6000L
         const val SEARCH = "/api/v1/admin/users/search"

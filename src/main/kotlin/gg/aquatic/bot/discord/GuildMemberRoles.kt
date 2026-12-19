@@ -12,27 +12,13 @@ import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Duration as KotlinDuration
 
-/** The one way the bot reads a member's roles: over REST, never from a cache, bounded in time, never blocking a thread. */
+/** The one way the bot reads a member's roles: from Discord, never from a cache, bounded in time, never blocking a thread. */
 internal object GuildMemberRoles {
     private val logger = LoggerFactory.getLogger(GuildMemberRoles::class.java)
     internal val TIMEOUT: KotlinDuration = 10.seconds
     private const val NAME_CHUNK = 100
 
-    suspend fun names(guild: Guild, ids: Set<Long>): Map<Long, String> =
-        try {
-            withTimeoutOrNull(TIMEOUT) {
-                ids.chunked(NAME_CHUNK).flatMap { chunk -> guild.retrieveMembersByIds(false, *chunk.toLongArray()).await() }
-                    .associate { it.idLong to it.effectiveName }
-            } ?: run {
-                logger.warn("Reading {} member names timed out after {}", ids.size, TIMEOUT)
-                emptyMap()
-            }
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (failure: Exception) {
-            logger.warn("Could not read {} member names: {}", ids.size, failure.javaClass.simpleName)
-            emptyMap()
-        }
+    suspend fun names(guild: Guild, ids: Set<Long>): Map<Long, String> = cards(guild, ids).mapValues { it.value.name }
 
     /** Members whose username, global name or nickname starts with [prefix], or null when Discord did not answer in time. */
     suspend fun search(guild: Guild, prefix: String, limit: Int): List<DirectoryMember>? =
@@ -55,6 +41,7 @@ internal object GuildMemberRoles {
             null
         }
 
+    /** The members among [ids] still in the guild; empty when Discord failed or did not answer in time. */
     suspend fun cards(guild: Guild, ids: Set<Long>): Map<Long, DirectoryMember> =
         try {
             withTimeoutOrNull(TIMEOUT) {

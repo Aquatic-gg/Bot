@@ -2,6 +2,7 @@ package gg.aquatic.bot.lookup
 
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditTable
+import gg.aquatic.bot.audit.AuditTargetKind
 import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.persistence.Database
 import gg.aquatic.bot.staff.MemberDirectory
@@ -11,13 +12,16 @@ import gg.aquatic.bot.staff.audit.StaffAuditOutcome
 import gg.aquatic.bot.staff.audit.StaffAuditTrail
 import gg.aquatic.bot.ticket.TicketTable
 import kotlinx.coroutines.CancellationException
+import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.between
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.max
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.select
-import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
@@ -37,7 +41,8 @@ class MemberSearch(
     private val logger = LoggerFactory.getLogger(MemberSearch::class.java)
 
     /**
-     * Up to [RESULT_LIMIT] members whose name or id starts with [query], newest activity first. Null when Discord could not
+     * Up to [RESULT_LIMIT] members whose name or id starts with [query], newest activity first (tickets and audit entries
+     * about the member; a staff read is not activity), ranked over every matching member the database holds. Null when Discord could not
      * answer a name query; a query of digits still finds ids when it could not. [path] is the route template the access is recorded under.
      */
     suspend fun search(actor: Actor.Staff, roleIds: Set<Long>, query: String, path: String): List<MemberMatch>? {
@@ -62,27 +67,36 @@ class MemberSearch(
             if (nameIds.isNotEmpty()) add(SubjectTable.discordUserId inList nameIds)
             ranges.forEach { add(SubjectTable.discordUserId.between(it.first, it.last)) }
         }
-        val subjects = SubjectTable.selectAll().where { conditions.reduce { left, right -> left or right } }
-            .orderBy(SubjectTable.discordUserId)
-            .limit(CANDIDATE_LIMIT)
-            .mapNotNull { row -> row[SubjectTable.discordUserId]?.let { row[SubjectTable.id] to it } }
-        if (subjects.isEmpty()) return@transaction emptyList()
-        val subjectIds = subjects.map { it.first }
+        val candidate = conditions.reduce { left, right -> left or right }
         val lastTicket = TicketTable.lastActivityAt.max()
-        val ticketActivity = TicketTable.select(TicketTable.openerSubject, lastTicket)
-            .where { TicketTable.openerSubject inList subjectIds }
-            .groupBy(TicketTable.openerSubject)
-            .associate { it[TicketTable.openerSubject] to it[lastTicket]?.toInstant() }
+        val ticketActivity = TicketTable.join(SubjectTable, JoinType.INNER, TicketTable.openerSubject, SubjectTable.id)
+            .select(SubjectTable.discordUserId, lastTicket)
+            .where { candidate }
+            .groupBy(SubjectTable.discordUserId)
+            .mapNotNull { row -> row[SubjectTable.discordUserId]?.let { it to row[lastTicket]?.toInstant() } }
         val lastAudit = AuditTable.occurredAt.max()
-        val auditActivity = AuditTable.select(AuditTable.affectedSubject, lastAudit)
-            .where { AuditTable.affectedSubject inList subjectIds }
-            .groupBy(AuditTable.affectedSubject)
-            .mapNotNull { row -> row[AuditTable.affectedSubject]?.let { it to row[lastAudit]?.toInstant() } }
-            .toMap()
-        subjects
-            .map { (subjectId, discordId) -> discordId to listOfNotNull(ticketActivity[subjectId], auditActivity[subjectId]).maxOrNull() }
-            .sortedWith(compareByDescending<Pair<Long, Instant?>> { it.second ?: Instant.MIN }.thenByDescending { it.first })
+        val auditActivity = AuditTable.join(SubjectTable, JoinType.INNER, AuditTable.affectedSubject, SubjectTable.id)
+            .select(SubjectTable.discordUserId, lastAudit)
+            .where { candidate and (AuditTable.targetKind neq AuditTargetKind.ACCESS.name) }
+            .groupBy(SubjectTable.discordUserId)
+            .mapNotNull { row -> row[SubjectTable.discordUserId]?.let { it to row[lastAudit]?.toInstant() } }
+        val active = (ticketActivity + auditActivity)
+            .mapNotNull { (id, at) -> at?.let { id to it } }
+            .groupBy({ it.first }, { it.second })
+            .map { (id, times) -> id to times.max() }
+            .sortedWith(compareByDescending<Pair<Long, Instant>> { it.second }.thenByDescending { it.first })
             .take(RESULT_LIMIT)
+        val ranked = active.map { (id, at) -> id to (at as Instant?) }
+        if (ranked.size >= RESULT_LIMIT) return@transaction ranked
+        val activeIds = active.mapTo(HashSet()) { it.first }
+        val quiet = SubjectTable.select(SubjectTable.discordUserId)
+            .where { candidate }
+            .orderBy(SubjectTable.discordUserId, SortOrder.DESC)
+            .limit(RESULT_LIMIT + activeIds.size)
+            .mapNotNull { it[SubjectTable.discordUserId] }
+            .filter { it !in activeIds }
+            .map { it to null as Instant? }
+        (ranked + quiet).take(RESULT_LIMIT)
     }
 
     private suspend fun record(actor: Actor.Staff, roleIds: Set<Long>, kinds: String, path: String) {
@@ -103,7 +117,6 @@ class MemberSearch(
     internal companion object {
         const val RESULT_LIMIT = 10
         private const val DISCORD_LIMIT = 100
-        private const val CANDIDATE_LIMIT = 200
         private const val MAX_ID_DIGITS = 19
 
         /**

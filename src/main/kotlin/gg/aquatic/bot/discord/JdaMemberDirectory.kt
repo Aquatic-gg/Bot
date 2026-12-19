@@ -4,7 +4,7 @@ import gg.aquatic.bot.staff.DirectoryMember
 import gg.aquatic.bot.staff.MemberDirectory
 import net.dv8tion.jda.api.entities.Guild
 
-/** The guild directory over REST. No guild yet (before login, after stop) reads as Discord being unavailable. */
+/** The guild directory over the gateway (Request Guild Members). No guild yet (before login, after stop) reads as Discord being unavailable. */
 class JdaMemberDirectory(private val guild: () -> Guild?) : MemberDirectory {
     override suspend fun search(prefix: String, limit: Int): List<DirectoryMember>? {
         val guild = guild() ?: return null

@@ -361,7 +361,7 @@ Reads carry no body (sign the empty body):
 | `GET /api/v1/admin/users/{userId}` | `licenses.read` |
 | `GET /api/v1/admin/licenses/{licenseId}` | `licenses.read` |
 
-Lists are signed `POST` searches whose filters come from the signed body only (the signature does not cover a query string, so a query string is ignored); all optional, no `reason`, unknown fields are `400 invalid_field`:
+Lists are signed `POST` searches whose filters come from the signed body only (the signature does not cover a query string, so a query string is ignored); every field optional except the `query` of the member search, no `reason`, unknown fields are `400 invalid_field`:
 
 | Route | Permission | Body fields |
 | --- | --- | --- |
@@ -370,7 +370,7 @@ Lists are signed `POST` searches whose filters come from the signed body only (t
 | `POST /api/v1/admin/punishments/search` | `licenses.read` | `limit`, `before` |
 | `POST /api/v1/admin/users/search` | `licenses.read` | `query` (required, 3 to 32 characters) |
 
-Member search finds up to 10 members whose Discord username, global name, nickname or id starts with `query` (a query of digits also matches ids by prefix), newest activity first (the newest of their tickets and audit entries). The answer is `{"members":[{"id","name","avatarUrl","lastActivityAt"}]}` with `id` a string; a member who left the guild has a null `name` and `avatarUrl`, and a member whose Discord id was erased is never returned. A Discord failure on a name query is `503 discord_unavailable`. The query stays in the signed body, is never logged, and the read is recorded as a `staff.member_search` access naming only the kinds of match (`name`, `id`).
+Member search finds up to 10 members whose Discord username, global name, nickname or id starts with `query` (a query of digits also matches ids by prefix), newest activity first (the newest of their tickets and audit entries about them; a staff read of the member is not activity). Only members the bot holds a record of are found: a guild member the bot never dealt with is not listed even though Discord knows them (use `GET /users/{id}` for such a member). The answer is `{"members":[{"id","name","avatarUrl","lastActivityAt"}]}` with `id` a string; `name` and `avatarUrl` are null for a member who left the guild or whom Discord could not be read for, and a member whose Discord id was erased is never returned. The ranking covers every matching member the bot holds; Discord answers at most 100 members for one name query, so on a very common name prefix the match list of Discord itself is cut at 100 and a member beyond it is found only with a longer query. The ranking reads the tickets and audit entries of every matching member and tickets are indexed by opener only while open (migration V8), so a short prefix on a large history is a scan of closed tickets; the route has the read rate budget of the other staff routes. A Discord failure on a name query is `503 discord_unavailable`. The query stays in the signed body, is never logged, and the read is recorded as a `staff.member_search` access naming only the kinds of match (`name`, `id`).
 
 Writes:
 

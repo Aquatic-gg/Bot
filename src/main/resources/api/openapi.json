@@ -1098,7 +1098,7 @@
     "/api/v1/admin/users/search": {
       "post": {
         "operationId": "searchMembers",
-        "summary": "Find members by the start of a Discord username, global name, nickname or id; needs licenses.read. The query comes from the signed body only, is never logged and is never recorded. At least 3 and at most 32 characters, else 400 invalid_field. At most 10 members, newest activity first (the newest of their tickets and audit entries, members with none last). A query of digits also matches ids by prefix. Members who left the guild come back with a null name and avatarUrl. A member whose Discord id was erased is never returned. A Discord failure on a name query answers 503 discord_unavailable. The read is recorded as a staff access (staff.member_search) that names the kinds of match, never the query",
+        "summary": "Find members by the start of a Discord username, global name, nickname or id; needs licenses.read. The query comes from the signed body only, is never logged and is never recorded. At least 3 and at most 32 characters, else 400 invalid_field. At most 10 members, newest activity first (the newest of their tickets and audit entries about them; a staff read is not activity; members with none last), ranked over every matching member. Only members the bot holds a record of are found, not every guild member. A query of digits also matches ids by prefix. Discord answers at most 100 members for one name query, so a very common prefix needs a longer query. name and avatarUrl are null for a member who left the guild or whom Discord could not be read for. A member whose Discord id was erased is never returned. A Discord failure on a name query answers 503 discord_unavailable. The read is recorded as a staff access (staff.member_search) that names the kinds of match, never the query",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
@@ -1293,7 +1293,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Unavailable": {
-        "description": "discord_unavailable (staff roles, or the member a punishment targets, could not be read) or unavailable (replay guard full); sign the retry afresh",
+        "description": "discord_unavailable (staff roles, the member a punishment targets, or the members of a name search, could not be read) or unavailable (replay guard full); sign the retry afresh",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       }
     },
@@ -2307,7 +2307,7 @@
           "id": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The Discord user id" },
           "name": { "type": "string", "nullable": true, "description": "The display name; null when the member left the guild or Discord could not be read" },
           "avatarUrl": { "type": "string", "nullable": true },
-          "lastActivityAt": { "type": "string", "format": "date-time", "nullable": true, "description": "The newest of the member's tickets and audit entries; null when there is none" }
+          "lastActivityAt": { "type": "string", "format": "date-time", "nullable": true, "description": "The newest of the tickets and audit entries about the member, staff reads excluded; null when there is none" }
         }
       }
     }
