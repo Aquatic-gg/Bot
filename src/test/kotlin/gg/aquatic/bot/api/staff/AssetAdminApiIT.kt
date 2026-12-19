@@ -104,6 +104,17 @@ class AssetAdminApiIT {
         val again = call(HttpMethod.Post, "$ASSETS/$id/archive", """{"reason":"outdated pack twice"}""")
         assertEquals(HttpStatusCode.Conflict, again.status)
         assertEquals(3, history(id).size)
+
+        val restored = call(HttpMethod.Post, "$ASSETS/$id/restore", """{"reason":"pack is current again"}""")
+        assertEquals(HttpStatusCode.OK, restored.status)
+        assertEquals(false, json(restored.bodyAsText()).getValue("archived").jsonPrimitive.boolean)
+        assertEquals(4, history(id).size)
+        assertWritten(history(id).last(), "pack is current again")
+        assertEquals("asset.restore", history(id).last().action.value)
+
+        val live = call(HttpMethod.Post, "$ASSETS/$id/restore", """{"reason":"restored twice"}""")
+        assertEquals(HttpStatusCode.Conflict, live.status)
+        assertEquals(4, history(id).size)
     }
 
     @Test

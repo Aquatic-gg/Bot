@@ -72,6 +72,7 @@ class AssetAdminRoutesTest {
         coVerify(exactly = 0) { store.create(any(), any(), any()) }
         coVerify(exactly = 0) { store.update(any(), any(), any(), any()) }
         coVerify(exactly = 0) { store.archive(any(), any(), any()) }
+        coVerify(exactly = 0) { store.restore(any(), any(), any()) }
         coVerify(exactly = 0) { store.beginUpload(any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { grants.grantStaff(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { grants.revoke(any(), any(), any()) }
@@ -100,10 +101,40 @@ class AssetAdminRoutesTest {
             call(HttpMethod.Post, "$ASSETS/search", "{}"),
             call(HttpMethod.Post, "$GRANTS/search", "{}"),
             call(HttpMethod.Post, "$ASSETS/5/archive", reason),
+            call(HttpMethod.Post, "$ASSETS/5/restore", reason),
             call(HttpMethod.Post, "$GRANTS/9/revoke", reason),
         )
 
-        assertEquals(List(4) { HttpStatusCode.Forbidden }, answers.map { it.status })
+        assertEquals(List(5) { HttpStatusCode.Forbidden }, answers.map { it.status })
+        nothingWasWritten()
+    }
+
+    @Test
+    fun `a caller holding only assets-read cannot restore and is audited as denied`() = testApplication {
+        roles = MemberRoles.Member(setOf(READER_ROLE))
+        serve()
+
+        val answer = call(HttpMethod.Post, "$ASSETS/5/restore", """{"reason":"for a test"}""")
+
+        assertEquals(HttpStatusCode.Forbidden, answer.status)
+        assertEquals(listOf(StaffAuditAction.API_WRITE_DENIED), trail.events.map { it.action })
+        assertEquals(listOf("missing_permission"), trail.events.map { it.detail })
+        nothingWasWritten()
+    }
+
+    @Test
+    fun `a restore without a usable reason is 400 naming reason`() = testApplication {
+        serve()
+
+        val answers = listOf(
+            call(HttpMethod.Post, "$ASSETS/5/restore", "{}"),
+            call(HttpMethod.Post, "$ASSETS/5/restore", """{"reason":"ab"}"""),
+        )
+
+        for (answer in answers) {
+            assertEquals(HttpStatusCode.BadRequest, answer.status)
+            assertEquals("""{"error":"invalid_field","field":"reason"}""", answer.bodyAsText())
+        }
         nothingWasWritten()
     }
 

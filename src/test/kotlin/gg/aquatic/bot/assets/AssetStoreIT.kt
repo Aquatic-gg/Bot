@@ -56,6 +56,36 @@ class AssetStoreIT {
     }
 
     @Test
+    fun `restoring an archived asset puts it back with its file and grants and records one entry`() = runBlocking {
+        val product = fixture.product()
+        fixture.license(member, product)
+        val asset = fixture.asset(product, AssetAccess.REVIEW_LOCKED, Marketplace.BUILTBYBIT)
+        fixture.grants.grantFromReview(member, product, Marketplace.BUILTBYBIT)
+        val before = store.get(asset.id)
+        store.archive(fixture.staff, fixture.reason, asset.id)
+        assertNull(store.candidate(member, asset.id))
+
+        val restored = assertIs<AssetChange.Changed>(store.restore(fixture.staff, fixture.reason, asset.id)).asset
+
+        assertNull(restored.archivedAt)
+        assertEquals(before?.file, restored.file)
+        assertEquals(before?.downloadCount, restored.downloadCount)
+        assertEquals(AssetPolicy.Decision.Downloadable, store.candidate(member, asset.id)?.decision(Instant.now()))
+        assertEquals(listOf("asset.create", "asset.archive", "asset.restore"), fixture.history(asset.id).map { it.action.value })
+    }
+
+    @Test
+    fun `restoring a live or unknown asset changes and records nothing`() = runBlocking {
+        val asset = fixture.asset(fixture.product(), withFile = false)
+
+        val live = store.restore(fixture.staff, fixture.reason, asset.id)
+
+        assertIs<AssetChange.Unchanged>(live)
+        assertEquals(AssetChange.Missing, store.restore(fixture.staff, fixture.reason, 9999L))
+        assertEquals(listOf("asset.create"), fixture.history(asset.id).map { it.action.value })
+    }
+
+    @Test
     fun `completing a second upload supersedes the first and only one of two concurrent completes wins`() = runBlocking {
         val asset = fixture.asset(fixture.product(), withFile = false)
         val first = checkNotNull(store.beginUpload(asset.id, "assets/${asset.id}/one", "a.zip", 10, "a".repeat(64), "application/zip", fixture.later()))

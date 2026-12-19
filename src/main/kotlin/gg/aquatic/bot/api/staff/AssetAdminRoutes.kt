@@ -104,6 +104,18 @@ class AssetAdminRoutes(
                 }
             }
         }
+        post(ApiEndpoint.RESTORE_ASSET.path) {
+            serve(call, ApiEndpoint.RESTORE_ASSET, Permission.ASSETS_MANAGE, StaffAuthorizer.Access.WRITE) { caller, bytes ->
+                val reason = WriteBody.parse(bytes, emptySet()).reason()
+                val id = PathParams.id(call, ASSET_ID)
+                when (services.store.restore(caller.actor, reason, id)) {
+                    is AssetChange.Changed -> asset(id)
+                    is AssetChange.Unchanged -> Reply.Refused(ApiError.NOTHING_TO_CHANGE)
+                    AssetChange.Missing -> Reply.Refused(ApiError.NOT_FOUND)
+                    AssetChange.Inconsistent -> Reply.Refused(ApiError.INTERNAL)
+                }
+            }
+        }
         post(ApiEndpoint.ASSET_UPLOAD.path) {
             serve(call, ApiEndpoint.ASSET_UPLOAD, Permission.ASSETS_MANAGE, StaffAuthorizer.Access.WRITE) { _, bytes ->
                 upload(bytes, PathParams.id(call, ASSET_ID))

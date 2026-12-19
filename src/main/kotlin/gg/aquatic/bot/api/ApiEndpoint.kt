@@ -38,6 +38,7 @@ enum class ApiEndpoint(val method: String, val path: String) {
     CREATE_ASSET("POST", "/api/v1/admin/assets"),
     UPDATE_ASSET("POST", "/api/v1/admin/assets/{assetId}"),
     ARCHIVE_ASSET("POST", "/api/v1/admin/assets/{assetId}/archive"),
+    RESTORE_ASSET("POST", "/api/v1/admin/assets/{assetId}/restore"),
     ASSET_UPLOAD("POST", "/api/v1/admin/assets/{assetId}/upload"),
     ASSET_UPLOAD_COMPLETE("POST", "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete"),
     SEARCH_ASSET_GRANTS("POST", "/api/v1/admin/asset-grants/search"),

@@ -130,6 +130,29 @@ class AssetStore(
             }
         }
 
+    /** Restoring a live asset changes nothing and records nothing. The file, the grants and the download count stay as archiving left them. */
+    suspend fun restore(actor: Actor, reason: Reason, id: Long): AssetChange =
+        audited.write(actor, reason) { scope ->
+            scope.tx.run {
+                val current = lock(id)
+                if (current == null) {
+                    scope.noChange()
+                    return@run AssetChange.Missing
+                }
+                if (!current.archived) {
+                    scope.noChange()
+                    return@run AssetChange.Unchanged(current)
+                }
+                AssetTable.update({ AssetTable.id eq id }) {
+                    it[archivedAt] = null
+                    it[updatedAt] = CurrentTimestampWithTimeZone
+                }
+                val restored = load(id)
+                scope.record(RESTORE, target(id), Snapshot(mapOf("archived" to "true")), Snapshot(mapOf("archived" to "false")))
+                AssetChange.Changed(restored)
+            }
+        }
+
     /**
      * Notes a file transfer the asset's target was handed out for. It changes no data a member can see, so it is not
      * audited; the attach is. Null when the asset does not exist or is archived.
@@ -364,6 +387,7 @@ class AssetStore(
         private val CREATE = AuditAction("asset.create")
         private val UPDATE = AuditAction("asset.update")
         private val ARCHIVE = AuditAction("asset.archive")
-        private val UPLOAD = AuditAction("asset.upload")
+        private val RESTORE = AuditAction("asset.restore")
+        private val UPLOAD =AuditAction("asset.upload")
     }
 }
