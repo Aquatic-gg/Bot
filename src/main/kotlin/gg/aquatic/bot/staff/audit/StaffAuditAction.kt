@@ -19,4 +19,5 @@ enum class StaffAuditAction(val key: String) {
     MEMBER_SEARCH("staff.member_search"),
     ASSET_LIST("staff.asset_list"),
     ASSET_GRANT_LIST("staff.asset_grant_list"),
+    ASSET_REVIEW_CHECK_LIST("staff.asset_review_check_list"),
 }

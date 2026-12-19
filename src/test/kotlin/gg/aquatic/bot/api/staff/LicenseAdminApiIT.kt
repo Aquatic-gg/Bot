@@ -140,7 +140,7 @@ class LicenseAdminApiIT {
             RejectionAudit(staffTrail, apiClock),
             staffTrail,
             null,
-            AssetAdminServices(mockk(), mockk(), mockk(), 1L),
+            AssetAdminServices(mockk(), mockk(), mockk(), mockk(), 1L),
             trustProxy = false,
             clock = apiClock,
         )

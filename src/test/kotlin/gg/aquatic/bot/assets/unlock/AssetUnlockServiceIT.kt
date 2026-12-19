@@ -12,11 +12,16 @@ import gg.aquatic.bot.product.ListingCurrency
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.junit.jupiter.api.Tag
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -44,6 +49,8 @@ class AssetUnlockServiceIT {
         listed: Boolean = true,
         state: PurchaseLinkStatus? = PurchaseLinkStatus.ACTIVE,
         slug: String = "crates",
+        checks: ReviewCheckStore = fixture.checks,
+        clock: Clock = Clock.systemUTC(),
     ): Setup = runBlocking {
         val product = fixture.product(slug)
         val asset = fixture.asset(product, AssetAccess.REVIEW_LOCKED, marketplace)
@@ -63,7 +70,7 @@ class AssetUnlockServiceIT {
         val listings = if (listed) listOf(Listing(Marketplace.BUILTBYBIT, "https://builtbybit.com/resources/crates.5/", 1000, ListingCurrency.USD)) else emptyList()
         val refs = ListingRefs { listOf(Product(product, slug, "Crates", null, null, null, null, ProductStatus.ACTIVE, now, now, listings)) }
         val lookup = FakeLookup(answer)
-        Setup(AssetUnlockService(fixture.database, fixture.store, fixture.grants, lookup, refs), lookup, product, asset.id)
+        Setup(AssetUnlockService(fixture.database, fixture.store, fixture.grants, checks, lookup, refs, clock), lookup, product, asset.id)
     }
 
     private fun count(sql: String): Long = runBlocking {
@@ -162,5 +169,65 @@ class AssetUnlockServiceIT {
         s.service.check(member, s.asset)
 
         assertEquals(UnlockResult.AlreadyOpen, s.service.check(member, s.asset))
+    }
+
+    private fun stored(): List<Pair<ReviewCheckOutcome, Instant>> = runBlocking {
+        fixture.checks.search(ReviewCheckFilter(memberDiscordId = member, productId = null, before = null, limit = 10))
+            .map { it.second.outcome to it.second.checkedAt }
+    }
+
+    @Test
+    fun `each lookup outcome is stored with the clock time`() = runBlocking {
+        val at = Instant.parse("2026-03-04T05:06:07Z")
+        val clock = Clock.fixed(at, ZoneOffset.UTC)
+        val cases = listOf(
+            ProviderResult.Ok(true) to ReviewCheckOutcome.GRANTED,
+            ProviderResult.Ok(false) to ReviewCheckOutcome.NOT_REVIEWED,
+            ProviderResult.Failed("boom") to ReviewCheckOutcome.LOOKUP_UNAVAILABLE,
+            ProviderResult.RateLimited(Duration.ofSeconds(5)) to ReviewCheckOutcome.LOOKUP_UNAVAILABLE,
+        )
+        for ((index, case) in cases.withIndex()) {
+            val s = setup(case.first, slug = "crates$index", clock = clock)
+            s.service.check(member, s.asset)
+
+            val row = fixture.checks.search(ReviewCheckFilter(memberDiscordId = member, productId = s.product, before = null, limit = 10)).single().second
+            assertEquals(case.second, row.outcome)
+            assertEquals(at, row.checkedAt)
+            assertEquals(Marketplace.BUILTBYBIT, row.marketplace)
+        }
+    }
+
+    @Test
+    fun `a check that asked nothing stores nothing`() = runBlocking {
+        setup(marketplace = Marketplace.POLYMART).let { it.service.check(member, it.asset) }
+        setup(state = PurchaseLinkStatus.REFUNDED, slug = "crates-b").let { it.service.check(member, it.asset) }
+        setup(state = null, slug = "crates-c").let { it.service.check(member, it.asset) }
+        setup(listed = false, slug = "crates-d").let { it.service.check(member, it.asset) }
+        setup(slug = "crates-e").let { it.service.check(member + 1, it.asset) }
+        val notReviewed = setup(ProviderResult.Ok(false), slug = "crates-f").let {
+            it.service.check(member, it.asset)
+            assertIs<UnlockResult.Cooldown>(it.service.check(member, it.asset))
+            it.product
+        }
+        val granted = setup(slug = "crates-g").let {
+            it.service.check(member, it.asset)
+            assertEquals(UnlockResult.AlreadyOpen, it.service.check(member, it.asset))
+            it.product
+        }
+
+        val rows = fixture.checks.search(ReviewCheckFilter(memberDiscordId = member, productId = null, before = null, limit = 10))
+            .associate { it.second.productId to it.second.outcome }
+        assertEquals(mapOf(notReviewed to ReviewCheckOutcome.NOT_REVIEWED, granted to ReviewCheckOutcome.GRANTED), rows)
+    }
+
+    @Test
+    fun `a storage error while recording does not change the answer`() = runBlocking {
+        val broken = mockk<ReviewCheckStore>()
+        coEvery { broken.record(any(), any(), any(), any(), any()) } throws IllegalStateException("db down")
+
+        val unlocked = setup(checks = broken)
+        assertEquals(UnlockResult.Unlocked, unlocked.service.check(member, unlocked.asset))
+        val notFound = setup(ProviderResult.Ok(false), slug = "crates-b", checks = broken)
+        assertEquals(UnlockResult.NotFound, notFound.service.check(member, notFound.asset))
     }
 }

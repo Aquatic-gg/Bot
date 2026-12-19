@@ -10,6 +10,8 @@ import gg.aquatic.bot.assets.StaffAsset
 import gg.aquatic.bot.assets.grant.AssetGrant
 import gg.aquatic.bot.assets.grant.GrantSource
 import gg.aquatic.bot.assets.storage.UploadTarget
+import gg.aquatic.bot.assets.unlock.ReviewCheck
+import gg.aquatic.bot.assets.unlock.ReviewCheckOutcome
 import java.net.URI
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.ProductJson
@@ -172,7 +174,7 @@ class OpenApiContractTest {
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         RecordingAuditTrail(),
         null,
-        AssetAdminServices(mockk(), mockk(), mockk(), 1L),
+        AssetAdminServices(mockk(), mockk(), mockk(), mockk(), 1L),
         trustProxy = false,
         clock = MutableClock(),
     )
@@ -573,6 +575,7 @@ class OpenApiContractTest {
         assertEquals(AssetAdminRoutes.UPLOAD_FIELDS, propertyNames("AssetUploadRequest"))
         assertEquals(AssetAdminRoutes.SEARCH_GRANTS_FIELDS, propertyNames("AssetGrantSearchRequest"))
         assertEquals(AssetAdminRoutes.GRANT_FIELDS + WriteBody.REASON, propertyNames("AssetGrantRequest"))
+        assertEquals(AssetAdminRoutes.SEARCH_CHECKS_FIELDS, propertyNames("AssetReviewCheckSearchRequest"))
         assertEquals(setOf(WriteBody.REASON), propertyNames("ReasonOnly"))
         assertEnum("AssetCreateRequest", "kind", AssetKind.entries)
         assertEnum("AssetCreateRequest", "access", AssetAccess.entries)
@@ -591,15 +594,23 @@ class OpenApiContractTest {
         val grant = AssetGrant(9, 1234, 7, null, GrantSource.STAFF, null, at, "Reason text", null)
         val automatic = grant.copy(assetId = 5, source = GrantSource.MARKETPLACE_REVIEW, reason = null)
         val products = mapOf(7L to "aqua")
+        val check = ReviewCheck(1234, 7, Marketplace.BUILTBYBIT, ReviewCheckOutcome.NOT_REVIEWED, at)
 
         val page = AssetAdminJson.assetPage(listOf(StaffAsset(asset, 2), StaffAsset(bare, 0)), products, 5)
         assertShape("AssetPage", page)
         for (item in page.getValue("assets").jsonArray.map { it.jsonObject }) assertShape("Asset", item)
         assertShape("AssetFile", page.getValue("assets").jsonArray.first().jsonObject.getValue("file").jsonObject)
         assertEquals(true, isNullable("AssetPage", "nextCursor"))
-        assertShape("AssetGrantPage", AssetAdminJson.grantPage(listOf(grant, automatic), products, null))
-        assertShape("AssetGrant", AssetAdminJson.grant(grant, "aqua"))
-        assertShape("AssetGrant", AssetAdminJson.grant(automatic, "aqua"))
+        assertShape("AssetGrantPage", AssetAdminJson.grantPage(listOf(grant, automatic), products, mapOf(automatic.id to check), null))
+        assertShape("AssetGrant", AssetAdminJson.grant(grant, "aqua", null))
+        val checked = AssetAdminJson.grant(automatic, "aqua", check)
+        assertShape("AssetGrant", checked)
+        assertEquals(true, isNullable("AssetGrant", "lastReviewCheck"))
+        assertShape("AssetLastReviewCheck", checked.getValue("lastReviewCheck").jsonObject)
+        val checks = AssetAdminJson.reviewCheckPage(listOf(check), products, 1)
+        assertShape("AssetReviewCheckPage", checks)
+        assertShape("AssetReviewCheck", checks.getValue("checks").jsonArray.first().jsonObject)
+        assertEquals(true, isNullable("AssetReviewCheckPage", "nextCursor"))
         val upload = AssetAdminJson.upload(
             AssetUpload(3, 5, "key", "pack.zip", 10, "a".repeat(64), "application/octet-stream", AssetUploadState.PENDING, at),
             UploadTarget(URI.create("https://store.example/key"), mapOf("x-amz-content-sha256" to "a"), at),
@@ -609,6 +620,10 @@ class OpenApiContractTest {
         assertEnum("Asset", "access", AssetAccess.entries)
         assertEnum("Asset", "unlockMarketplace", Marketplace.entries)
         assertEnum("AssetGrant", "source", GrantSource.entries)
+        assertEnum("AssetReviewCheck", "outcome", ReviewCheckOutcome.entries)
+        assertEnum("AssetLastReviewCheck", "outcome", ReviewCheckOutcome.entries)
+        assertEnum("AssetReviewCheck", "marketplace", Marketplace.entries)
+        assertEnum("AssetLastReviewCheck", "marketplace", Marketplace.entries)
     }
 
     @Test
@@ -624,6 +639,7 @@ class OpenApiContractTest {
         val sent = listOf(
             "/api/v1/admin/assets/{assetId}" to ApiError.NOTHING_TO_CHANGE,
             "/api/v1/admin/assets/{assetId}/archive" to ApiError.ALREADY_ARCHIVED,
+            "/api/v1/admin/assets/{assetId}/restore" to ApiError.NOTHING_TO_CHANGE,
             "/api/v1/admin/assets/{assetId}/upload" to ApiError.ALREADY_ARCHIVED,
             "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.FILE_MISMATCH,
             "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.UPLOAD_EXPIRED,
@@ -631,6 +647,7 @@ class OpenApiContractTest {
             "/api/v1/admin/asset-grants" to ApiError.ALREADY_GRANTING,
             "/api/v1/admin/asset-grants/{grantId}/revoke" to ApiError.NOTHING_TO_REVOKE,
             "/api/v1/admin/assets/search" to ApiError.NOT_FOUND,
+            "/api/v1/admin/asset-review-checks/search" to ApiError.NOT_FOUND,
             "/api/v1/admin/assets/{assetId}/upload" to ApiError.UNAVAILABLE,
         )
         for ((path, error) in sent) {

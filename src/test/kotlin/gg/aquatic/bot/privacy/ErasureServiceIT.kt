@@ -213,6 +213,10 @@ class ErasureServiceIT {
                     "INSERT INTO asset_downloads (id, asset_id, member_discord_id, expires_at) " +
                         "VALUES (gen_random_uuid(), $assetId, $user, now() + interval '5 minutes')",
                 )
+                exec(
+                    "INSERT INTO asset_review_checks (member_discord_id, product_id, marketplace, outcome, checked_at) " +
+                        "VALUES ($user, $productId, 'BUILTBYBIT', 'NOT_REVIEWED', now())",
+                )
             }
         }
 
@@ -221,9 +225,10 @@ class ErasureServiceIT {
         val remaining = database.transaction {
             val grants = exec("SELECT member_discord_id FROM asset_unlock_grants") { rs -> buildList { while (rs.next()) add(rs.getLong(1)) } }
             val downloads = exec("SELECT member_discord_id FROM asset_downloads") { rs -> buildList { while (rs.next()) add(rs.getLong(1)) } }
-            grants to downloads
+            val checks = exec("SELECT member_discord_id FROM asset_review_checks") { rs -> buildList { while (rs.next()) add(rs.getLong(1)) } }
+            Triple(grants, downloads, checks)
         }
-        assertEquals(listOf(other) to listOf(other), remaining)
+        assertEquals(Triple(listOf(other), listOf(other), listOf(other)), remaining)
     }
 
     @Test

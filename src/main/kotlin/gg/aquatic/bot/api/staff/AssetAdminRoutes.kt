@@ -26,6 +26,7 @@ import gg.aquatic.bot.assets.grant.RevokeResult
 import gg.aquatic.bot.assets.storage.FileNames
 import gg.aquatic.bot.assets.storage.ObjectKeys
 import gg.aquatic.bot.assets.storage.StoredCheck
+import gg.aquatic.bot.assets.unlock.ReviewCheckFilter
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.product.Marketplace
@@ -104,6 +105,18 @@ class AssetAdminRoutes(
                 }
             }
         }
+        post(ApiEndpoint.RESTORE_ASSET.path) {
+            serve(call, ApiEndpoint.RESTORE_ASSET, Permission.ASSETS_MANAGE, StaffAuthorizer.Access.WRITE) { caller, bytes ->
+                val reason = WriteBody.parse(bytes, emptySet()).reason()
+                val id = PathParams.id(call, ASSET_ID)
+                when (services.store.restore(caller.actor, reason, id)) {
+                    is AssetChange.Changed -> asset(id)
+                    is AssetChange.Unchanged -> Reply.Refused(ApiError.NOTHING_TO_CHANGE)
+                    AssetChange.Missing -> Reply.Refused(ApiError.NOT_FOUND)
+                    AssetChange.Inconsistent -> Reply.Refused(ApiError.INTERNAL)
+                }
+            }
+        }
         post(ApiEndpoint.ASSET_UPLOAD.path) {
             serve(call, ApiEndpoint.ASSET_UPLOAD, Permission.ASSETS_MANAGE, StaffAuthorizer.Access.WRITE) { _, bytes ->
                 upload(bytes, PathParams.id(call, ASSET_ID))
@@ -125,11 +138,16 @@ class AssetAdminRoutes(
             serve(call, ApiEndpoint.REVOKE_ASSET_GRANT, Permission.ASSETS_MANAGE, StaffAuthorizer.Access.WRITE) { caller, bytes ->
                 val reason = WriteBody.parse(bytes, emptySet()).reason()
                 when (val result = services.grants.revoke(caller.actor, reason, PathParams.id(call, GRANT_ID))) {
-                    is RevokeResult.Revoked -> Reply.Ok(AssetAdminJson.grant(result.grant, productSlug(result.grant.productId)))
+                    is RevokeResult.Revoked -> Reply.Ok(
+                        AssetAdminJson.grant(result.grant, productSlug(result.grant.productId), services.checks.latestFor(listOf(result.grant))[result.grant.id]),
+                    )
                     RevokeResult.AlreadyRevoked -> Reply.Refused(ApiError.NOTHING_TO_REVOKE)
                     RevokeResult.Missing -> Reply.Refused(ApiError.NOT_FOUND)
                 }
             }
+        }
+        post(ApiEndpoint.SEARCH_ASSET_REVIEW_CHECKS.path) {
+            serve(call, ApiEndpoint.SEARCH_ASSET_REVIEW_CHECKS, Permission.ASSETS_READ, StaffAuthorizer.Access.READ) { caller, bytes -> searchReviewChecks(caller, bytes) }
         }
     }
 
@@ -267,7 +285,25 @@ class AssetAdminRoutes(
             INCLUDE_REVOKED.takeIf { revoked != null },
         )
         recordAccess(caller, StaffAuditAction.ASSET_GRANT_LIST, endpoint, kinds)
-        return Reply.Ok(AssetAdminJson.grantPage(page, slugs(), page.lastOrNull()?.id.takeIf { page.size == limit }))
+        return Reply.Ok(AssetAdminJson.grantPage(page, slugs(), services.checks.latestFor(page), page.lastOrNull()?.id.takeIf { page.size == limit }))
+    }
+
+    private suspend fun searchReviewChecks(caller: StaffCaller, bytes: ByteArray): Reply {
+        val endpoint = ApiEndpoint.SEARCH_ASSET_REVIEW_CHECKS
+        val body = WriteBody.parse(bytes, SEARCH_CHECKS_FIELDS, reasonAllowed = false)
+        val limit = limit(body, caller, endpoint) ?: return Reply.Refused(ApiError.INVALID_FIELD, LIMIT)
+        val member = body.optionalString(USER_ID)?.let { PathParams.id(it, USER_ID) }
+        val slug = body.optionalString(PRODUCT)?.let(::slug)
+        val product = slug?.let { catalog.admin(it) ?: return Reply.Refused(ApiError.NOT_FOUND) }
+        val before = body.optionalString(CURSOR)?.let { PathParams.id(it, CURSOR) }
+        val page = services.checks.search(ReviewCheckFilter(member, product?.id, before, limit))
+        recordAccess(
+            caller,
+            StaffAuditAction.ASSET_REVIEW_CHECK_LIST,
+            endpoint,
+            listOfNotNull(USER_ID.takeIf { member != null }, PRODUCT.takeIf { slug != null }),
+        )
+        return Reply.Ok(AssetAdminJson.reviewCheckPage(page.map { it.second }, slugs(), page.lastOrNull()?.first.takeIf { page.size == limit }))
     }
 
     private suspend fun grant(caller: StaffCaller, bytes: ByteArray): Reply {
@@ -277,7 +313,7 @@ class AssetAdminRoutes(
         val product = catalog.admin(slug(body.string(PRODUCT))) ?: return Reply.Refused(ApiError.NOT_FOUND)
         val asset = body.optionalString(ASSET)?.let { PathParams.id(it, ASSET) }
         return when (val result = services.grants.grantStaff(caller.actor, reason, member, product.id, asset)) {
-            is GrantResult.Granted -> Reply.Ok(AssetAdminJson.grant(result.grant, product.slug))
+            is GrantResult.Granted -> Reply.Ok(AssetAdminJson.grant(result.grant, product.slug, services.checks.latestFor(listOf(result.grant))[result.grant.id]))
             GrantResult.AlreadyGranted -> Reply.Refused(ApiError.ALREADY_GRANTING)
             GrantResult.AssetMismatch -> Reply.Refused(ApiError.INVALID_FIELD, ASSET)
             GrantResult.ProductMissing -> Reply.Refused(ApiError.NOT_FOUND)
@@ -378,5 +414,6 @@ class AssetAdminRoutes(
         val UPLOAD_FIELDS = setOf(FILE_NAME, SIZE, SHA256)
         val SEARCH_GRANTS_FIELDS = setOf(USER_ID, PRODUCT, ASSET, INCLUDE_REVOKED, LIMIT, CURSOR)
         val GRANT_FIELDS = setOf(USER_ID, PRODUCT, ASSET)
+        val SEARCH_CHECKS_FIELDS = setOf(USER_ID, PRODUCT, LIMIT, CURSOR)
     }
 }

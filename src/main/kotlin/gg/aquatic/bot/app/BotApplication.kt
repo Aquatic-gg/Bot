@@ -392,7 +392,7 @@ class BotApplication(private val config: BotConfig) {
             checkNotNull(rejectionAudit),
             checkNotNull(staffAuditTrail),
             marketplace?.versions,
-            AssetAdminServices(assets.store, assets.grants, assets.storage, config.assets.maxBytes),
+            AssetAdminServices(assets.store, assets.grants, assets.checks, assets.storage, config.assets.maxBytes),
             config.api.trustProxy,
             Clock.systemUTC(),
         )
