@@ -236,7 +236,7 @@ class MemberSearchApiIT {
         ticketActivity(6_000_000_250L, "2022-01-01T00:00:00Z")
         directory.members = all.map { DirectoryMember(it, "Many$it", AVATAR) }
 
-        assertEquals("6000000250",members("6000000").ids().first())
+        assertEquals("6000000250", members("6000000").ids().first())
     }
 
     private companion object {
