@@ -117,7 +117,7 @@
     "/api/v1/admin/tickets/search": {
       "post": {
         "operationId": "searchTickets",
-        "summary": "One page of the support ticket queue, newest first; needs tickets.read. Filters and paging come from the signed body only (a query string has no effect). Without state only open tickets are listed; tickets still waiting for their thread are never listed. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. The read is recorded as a staff access (staff.ticket_list) that names the filter kinds, never the ids. No message, transcript, attachment or log link is in the answer",
+        "summary": "One page of the support ticket queue, newest first; needs tickets.read. Filters and paging come from the signed body only (a query string has no effect). Without state only open tickets are listed, or every state except pending when id or opener is given; tickets still waiting for their thread are never listed. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. The read is recorded as a staff access (staff.ticket_list) that names the filter kinds, never the ids. No message, transcript, attachment or log link is in the answer",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
@@ -1547,7 +1547,9 @@
         "type": "object",
         "description": "Every field is optional; no reason is accepted",
         "properties": {
-          "state": { "type": "string", "enum": ["open", "closed"], "default": "open" },
+          "state": { "type": "string", "enum": ["open", "closed", "any"], "default": "open", "description": "any is open and closed together; the default is any when id or opener is given" },
+          "id": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The ticket with this id in any state except pending, or an empty page" },
+          "opener": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets opened by this Discord member, newest first; an unknown or erased member gives an empty page. Not indexed on closed tickets" },
           "product": { "type": "string", "description": "Product slug, archived products too" },
           "category": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets of products that open in this ticket category" },
           "assignee": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets claimed by this staff member" },

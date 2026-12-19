@@ -65,9 +65,13 @@ class TicketQueueRoutes(
                     return@post ApiError.INVALID_FIELD.respond(call, LIMIT)
                 }
                 if (limit < 1) throw WriteBody.Invalid(ApiError.INVALID_FIELD, LIMIT)
+                val ticketId = body.optionalString(ID)?.let { PathParams.id(it, ID) }
+                val openerId = body.optionalString(OPENER)?.let { PathParams.id(it, OPENER) }
                 val state = when (body.optionalString(STATE)) {
-                    null, "open" -> TicketQueueFilter.State.OPEN
+                    null -> if (ticketId != null || openerId != null) TicketQueueFilter.State.ANY else TicketQueueFilter.State.OPEN
+                    "open" -> TicketQueueFilter.State.OPEN
                     "closed" -> TicketQueueFilter.State.CLOSED
+                    "any" -> TicketQueueFilter.State.ANY
                     else -> throw WriteBody.Invalid(ApiError.INVALID_FIELD, STATE)
                 }
                 val categoryId = body.optionalString(CATEGORY)?.let { PathParams.id(it, CATEGORY) }
@@ -81,7 +85,7 @@ class TicketQueueRoutes(
                     }
                 }
                 val product = slug?.let { catalog.admin(it) ?: return@post ApiError.NOT_FOUND.respond(call) }
-                val filter = TicketQueueFilter(state, product?.id, categoryId, assigneeId, olderThan)
+                val filter = TicketQueueFilter(state, product?.id, categoryId, assigneeId, olderThan, ticketId, openerId)
                 val page = queue.list(caller.actor, caller.roleIds, filter, before, limit, endpoint.path)
                 call.response.header(HttpHeaders.CacheControl, "no-store")
                 call.respondText(StaffJson.ticketPage(page, queue.guildId).toString(), ContentType.Application.Json, HttpStatusCode.OK)
@@ -108,6 +112,8 @@ class TicketQueueRoutes(
 
     internal companion object {
         private const val STATE = "state"
+        private const val ID = "id"
+        private const val OPENER = "opener"
         private const val PRODUCT = "product"
         private const val CATEGORY = "category"
         private const val ASSIGNEE = "assignee"
@@ -119,6 +125,6 @@ class TicketQueueRoutes(
         private val MAX_TIME = Instant.parse("2100-01-01T00:00:00Z")
 
         /** The body fields the search reads; the contract test holds the spec to them. */
-        val FIELDS = setOf(STATE, PRODUCT, CATEGORY, ASSIGNEE, OLDER_THAN, LIMIT, BEFORE)
+        val FIELDS = setOf(STATE, ID, OPENER, PRODUCT, CATEGORY, ASSIGNEE, OLDER_THAN, LIMIT, BEFORE)
     }
 }

@@ -265,6 +265,61 @@ class TicketQueueIT {
         assertEquals(PATH, event.path)
     }
 
+    @Test
+    fun `an id finds a closed ticket in any state, an unknown id and a pending ticket give an empty page`() {
+        val ticket = open(951L)
+        runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) } }
+        val pending = assertIs<OpenResult.Opened>(runBlocking { store.open(fixtures.newTicket(952L, crates)) }).ticket
+        val anyState = TicketQueueFilter.State.ANY
+
+        assertEquals(listOf(ticket.id), list(TicketQueueFilter(anyState, ticketId = ticket.id)).tickets.map { it.id })
+        assertEquals(emptyList(), list(TicketQueueFilter(TicketQueueFilter.State.OPEN, ticketId = ticket.id)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(anyState, ticketId = 987_654L)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(anyState, ticketId = pending.id)).tickets)
+    }
+
+    @Test
+    fun `an opener lists open and closed tickets newest first across pages and never another member's`() {
+        val first = open(961L)
+        val other = open(962L)
+        val second = open(961L)
+        runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, first.id, STAFF, CloseKind.STAFF) } }
+        val third = open(961L)
+        val filter = TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 961L)
+
+        val one = list(filter, limit = 2)
+        val two = list(filter, before = one.nextBefore, limit = 2)
+
+        assertEquals(listOf(third.id, second.id), one.tickets.map { it.id })
+        assertEquals(listOf(first.id), two.tickets.map { it.id })
+        assertNull(two.nextBefore)
+        assertFalse(other.id in (one.tickets + two.tickets).map { it.id })
+        assertEquals(emptyList(), list(TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 999_999L)).tickets)
+    }
+
+    @Test
+    fun `an erased opener is never matched by the id it had`() {
+        val ticket = open(971L)
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) }
+            erasure.transcripts.save(ticket, ThreadHistory(listOf(TranscriptLine(fixtures.clock.instant(), "Sam", "hello", authorId = 971L)), truncated = false))
+            erasure.transcripts.settle(ticket.id, TranscriptState.DELIVERED)
+            assertEquals(ErasureResult.ERASED, erasure.confirm(erasure.request(971L), STAFF, true))
+        }
+
+        assertEquals(emptyList(), list(TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 971L)).tickets)
+    }
+
+    @Test
+    fun `an id and an opener are recorded as kinds, never as values`() {
+        val ticket = open(981L)
+
+        list(TicketQueueFilter(TicketQueueFilter.State.ANY, ticketId = ticket.id, openerId = 981L))
+
+        val event = trail.of(StaffAuditAction.TICKET_LIST).single()
+        assertEquals("state,id,opener", event.detail)
+    }
+
     private companion object {
         const val STAFF = 500L
         const val GUILD = 77L

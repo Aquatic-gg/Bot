@@ -349,7 +349,9 @@ class TicketStore(
          * The statement behind [queuePage], or null when the filter cannot match anything (an assignee the bot has never seen,
          * a category or product pair no product satisfies). A category and an assignee are resolved to product and subject ids
          * first, so every filter lands on `tickets_status_product` or `tickets_status_claimer`; only `olderThan` is not indexed
-         * and walks the ids of its state newest first until the page fills. A category of several products reads the newest
+         * and walks the ids of its state newest first until the page fills. A ticket id is the primary key; an opener is
+         * indexed only on open tickets (`tickets_open_by_opener`), so on closed ones it walks the ids like `olderThan`
+         * (the table is small and the route is rate limited). A category of several products reads the newest
          * [limit] ids of each product ([productStreams]) and the page is those ids' rows, so the cost is that many index reads.
          * The caller passes its page size plus one, so that is the page size plus one entry per product.
          */
@@ -369,7 +371,13 @@ class TicketStore(
                     SubjectTable.select(SubjectTable.id).where { SubjectTable.discordUserId eq discordId }
                         .singleOrNull()?.get(SubjectTable.id) ?: return@run null
                 }
-                val conditions = mutableListOf<Op<Boolean>>(TicketTable.status eq filter.state.status.name)
+                val openerSubject = filter.openerId?.let { discordId ->
+                    SubjectTable.select(SubjectTable.id).where { SubjectTable.discordUserId eq discordId }
+                        .singleOrNull()?.get(SubjectTable.id) ?: return@run null
+                }
+                val conditions = mutableListOf<Op<Boolean>>(TicketTable.status inList filter.state.statuses.map { it.name })
+                filter.ticketId?.let { conditions += TicketTable.id eq it }
+                openerSubject?.let { conditions += TicketTable.openerSubject eq it }
                 claimerSubject?.let { conditions += TicketTable.claimedBySubject eq it }
                 filter.openedBefore?.let { conditions += TicketTable.openedAt less it.utc() }
                 before?.let { conditions += TicketTable.id less it }

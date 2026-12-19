@@ -81,6 +81,8 @@ class TicketQueue(
     private suspend fun record(actor: Actor.Staff, roleIds: Set<Long>, filter: TicketQueueFilter, path: String) {
         val kinds = listOfNotNull(
             "state",
+            "id".takeIf { filter.ticketId != null },
+            "opener".takeIf { filter.openerId != null },
             "product".takeIf { filter.productId != null },
             "category".takeIf { filter.categoryId != null },
             "assignee".takeIf { filter.assigneeId != null },
