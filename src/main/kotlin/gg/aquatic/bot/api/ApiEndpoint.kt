@@ -34,4 +34,13 @@ enum class ApiEndpoint(val method: String, val path: String) {
     DELETE_REVIEW("DELETE", "/api/v1/admin/reviews/{reviewId}"),
     IMPORT_REVIEWS("POST", "/api/v1/admin/reviews/import"),
     SEARCH_MEMBERS("POST", "/api/v1/admin/users/search"),
+    SEARCH_ASSETS("POST", "/api/v1/admin/assets/search"),
+    CREATE_ASSET("POST", "/api/v1/admin/assets"),
+    UPDATE_ASSET("POST", "/api/v1/admin/assets/{assetId}"),
+    ARCHIVE_ASSET("POST", "/api/v1/admin/assets/{assetId}/archive"),
+    ASSET_UPLOAD("POST", "/api/v1/admin/assets/{assetId}/upload"),
+    ASSET_UPLOAD_COMPLETE("POST", "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete"),
+    SEARCH_ASSET_GRANTS("POST", "/api/v1/admin/asset-grants/search"),
+    GRANT_ASSET("POST", "/api/v1/admin/asset-grants"),
+    REVOKE_ASSET_GRANT("POST", "/api/v1/admin/asset-grants/{grantId}/revoke"),
 }

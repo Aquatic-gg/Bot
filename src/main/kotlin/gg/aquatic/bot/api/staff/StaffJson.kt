@@ -261,6 +261,7 @@ object StaffJson {
                 AuditTargetKind.USER -> linkedMapOf("kind" to kind, "userId" to (slice.targetUsers[target.id]?.let(::id) ?: JsonNull))
                 AuditTargetKind.ACCESS -> linkedMapOf("kind" to kind)
                 AuditTargetKind.REVIEW -> linkedMapOf("kind" to kind, "reviewId" to id(target.id))
+                AuditTargetKind.ASSET -> linkedMapOf("kind" to kind, "assetId" to id(target.id))
             },
         )
     }

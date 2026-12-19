@@ -5,6 +5,8 @@ import gg.aquatic.bot.api.service.RejectionAudit
 import gg.aquatic.bot.api.service.ReplayGuard
 import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.StaffPermissionRoutes
+import gg.aquatic.bot.api.staff.AssetAdminRoutes
+import gg.aquatic.bot.api.staff.AssetAdminServices
 import gg.aquatic.bot.api.staff.AuditRoutes
 import gg.aquatic.bot.api.staff.LicenseAdminRoutes
 import gg.aquatic.bot.api.staff.MemberSearchRoutes
@@ -60,6 +62,7 @@ object ServiceRoutes {
         audit: RejectionAudit,
         trail: StaffAuditTrail,
         versions: MarketplaceVersionService?,
+        assets: AssetAdminServices,
         trustProxy: Boolean,
         clock: Clock,
     ): List<HttpRoutes> {
@@ -78,6 +81,7 @@ object ServiceRoutes {
             StaffListRoutes(signature, replay, directory, permissions, lists, catalog, audit, guard()),
             ReviewAdminRoutes(signature, replay, directory, permissions, reviewSearch, reviewModeration, reviewImporter, catalog, audit, guard()),
             MemberSearchRoutes(signature, replay, directory, permissions, memberSearch, audit, guard()),
+            AssetAdminRoutes(signature, replay, directory, permissions, assets, catalog, trail, audit, guard(), clock),
         )
     }
 }

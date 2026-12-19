@@ -1095,6 +1095,235 @@
         }
       }
     },
+    "/api/v1/admin/assets/search": {
+      "post": {
+        "operationId": "searchAssets",
+        "summary": "One page of free assets, newest first, archived ones included unless archived is false; needs assets.read. Filters and paging come from the signed body only (a query string has no effect) and the body takes no reason. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. nextCursor is set when the page is full; the next page may be empty. The read is recorded as a staff access (staff.asset_list) that names the filter kinds only",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetSearchRequest" } } } },
+        "responses": {
+          "200": { "description": "The page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetPage" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/assets": {
+      "post": {
+        "operationId": "createAsset",
+        "summary": "Create a free asset of a product without a file; needs assets.manage and a reason. A review-locked asset names the marketplace whose review unlocks it and an open asset names none. The file comes through the upload routes; until it is attached the asset is not listed to members",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetCreateRequest" } } } },
+        "responses": {
+          "200": { "description": "The created asset", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Asset" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/assets/{assetId}": {
+      "post": {
+        "operationId": "updateAsset",
+        "summary": "Change the given fields of an asset; needs assets.manage and a reason. Switching to open drops the marketplace; switching to review-locked needs a marketplace unless the asset has one, otherwise 400 invalid_field unlockMarketplace. A call that changes nothing answers 409 nothing_to_change and writes no audit entry",
+        "parameters": [
+          { "$ref": "#/components/parameters/AssetId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetUpdateRequest" } } } },
+        "responses": {
+          "200": { "description": "The asset after the change", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Asset" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundAsset" },
+          "409": { "$ref": "#/components/responses/AssetConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/assets/{assetId}/archive": {
+      "post": {
+        "operationId": "archiveAsset",
+        "summary": "Take an asset out of every member's list and downloads; needs assets.manage and a reason. The file stays. Archiving an archived asset answers 409 already_archived",
+        "parameters": [
+          { "$ref": "#/components/parameters/AssetId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
+        "responses": {
+          "200": { "description": "The archived asset", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Asset" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundAsset" },
+          "409": { "$ref": "#/components/responses/AssetConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/assets/{assetId}/upload": {
+      "post": {
+        "operationId": "uploadAsset",
+        "summary": "Declare a file for an asset and get a presigned PUT target valid for 15 minutes; needs assets.manage and takes no reason (nothing a member can see changes yet, the attach is audited). The file name is cleaned to letters, digits, dot, underscore, space and hyphen; size is 1 byte up to ASSET_MAX_BYTES and sha256 is the 64 hex characters of the file. PUT exactly the returned headers to the url, then call the complete route. The answer carries a presigned URL: it is never cached, logged or audited. Without an object store 503 unavailable",
+        "parameters": [
+          { "$ref": "#/components/parameters/AssetId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetUploadRequest" } } } },
+        "responses": {
+          "200": { "description": "The upload target", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetUpload" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundAsset" },
+          "409": { "$ref": "#/components/responses/AssetConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete": {
+      "post": {
+        "operationId": "completeAssetUpload",
+        "summary": "Check the uploaded object against the declared size and SHA-256 and attach it as the asset's file; needs assets.manage and a reason. A missing object, or one that differs, answers 422 file_mismatch; a differing object is deleted and the upload fails for good, a missing one can be completed again after the PUT. A file replaced by this call is deleted only after every link to it has expired. A finished or failed upload answers 409 nothing_to_change, an upload past its 15 minutes 409 upload_expired. Without an object store, or while it cannot be read, 503 unavailable",
+        "parameters": [
+          { "$ref": "#/components/parameters/AssetId" },
+          { "$ref": "#/components/parameters/UploadId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
+        "responses": {
+          "200": { "description": "The asset with its new file", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Asset" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundAsset" },
+          "409": { "$ref": "#/components/responses/AssetConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "422": { "$ref": "#/components/responses/FileMismatch" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/asset-grants/search": {
+      "post": {
+        "operationId": "searchAssetGrants",
+        "summary": "One page of unlock grants, newest first, live ones only unless includeRevoked is true; needs assets.read. Filters and paging come from the signed body only and the body takes no reason. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. nextCursor is set when the page is full; the next page may be empty. A grant holds no review text, rating or marketplace buyer reference. The read is recorded as a staff access (staff.asset_grant_list) that names the filter kinds only",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetGrantSearchRequest" } } } },
+        "responses": {
+          "200": { "description": "The page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetGrantPage" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/asset-grants": {
+      "post": {
+        "operationId": "grantAsset",
+        "summary": "Unlock review-locked assets for a member by hand; needs assets.manage and a reason. Without asset the grant covers every locked asset of the product, with asset only that one, which must belong to the product (otherwise 400 invalid_field asset). A live grant of the same scope answers 409 already_granting. This is how Voxel.shop, Polymart and SpigotMC assets are unlocked",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetGrantRequest" } } } },
+        "responses": {
+          "200": { "description": "The grant", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetGrant" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "409": { "$ref": "#/components/responses/AssetConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/asset-grants/{grantId}/revoke": {
+      "post": {
+        "operationId": "revokeAssetGrant",
+        "summary": "End an unlock grant; needs assets.manage and a reason. Revoking a revoked grant answers 409 nothing_to_revoke",
+        "parameters": [
+          { "$ref": "#/components/parameters/GrantId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
+        "responses": {
+          "200": { "description": "The revoked grant", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetGrant" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundAsset" },
+          "409": { "$ref": "#/components/responses/AssetConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/v1/admin/users/search": {
       "post": {
         "operationId": "searchMembers",
@@ -1193,6 +1422,27 @@
         "description": "A punishment id as digits, 1 to 19 characters, above zero",
         "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" }
       },
+      "AssetId": {
+        "name": "assetId",
+        "in": "path",
+        "required": true,
+        "description": "An asset id as digits, 1 to 19 characters, above zero",
+        "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" }
+      },
+      "UploadId": {
+        "name": "uploadId",
+        "in": "path",
+        "required": true,
+        "description": "An upload id as digits, 1 to 19 characters, above zero; it belongs to the asset in the path",
+        "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" }
+      },
+      "GrantId": {
+        "name": "grantId",
+        "in": "path",
+        "required": true,
+        "description": "An unlock grant id as digits, 1 to 19 characters, above zero",
+        "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" }
+      },
       "IfNoneMatch": { "name": "If-None-Match", "in": "header", "required": false, "schema": { "type": "string" } }
     },
     "headers": {
@@ -1208,6 +1458,18 @@
       },
       "ReviewDeleted": {
         "description": "review_deleted: the review was deleted for good and cannot be hidden or restored",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NotFoundAsset": {
+        "description": "not_found (unknown asset, upload or grant, or an upload of another asset)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "AssetConflict": {
+        "description": "already_archived (also an upload to an archived asset), nothing_to_change, already_granting, nothing_to_revoke or upload_expired",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "FileMismatch": {
+        "description": "file_mismatch: the uploaded object is missing or its size or SHA-256 differs from the declared one",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "ReviewVisible": {
@@ -1241,7 +1503,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Forbidden": {
-        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read, licenses.manage, audit.read or reviews.moderate), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
+        "description": "forbidden: the staff member does not have the permission the route needs (products.manage, licenses.read, licenses.manage, audit.read, reviews.moderate, assets.read or assets.manage), is not on the server, or self_action: staff may not grant, extend or remove a subuser of their own license",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "NotFoundWrite": {
@@ -1293,7 +1555,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Unavailable": {
-        "description": "discord_unavailable (staff roles, the member a punishment targets, or the members of a name search, could not be read) or unavailable (replay guard full); sign the retry afresh",
+        "description": "discord_unavailable (staff roles, the member a punishment targets, or the members of a name search, could not be read) or unavailable (replay guard full, or an asset route without a configured object store or while it cannot be read); sign the retry afresh",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       }
     },
@@ -1305,7 +1567,7 @@
           "userId": { "type": "string", "description": "The Discord user id that was asked about" },
           "permissions": {
             "type": "array",
-            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read", "tickets.read", "reviews.moderate"] },
+            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read", "tickets.read", "reviews.moderate", "assets.read", "assets.manage"] },
             "description": "Permission keys in a fixed order"
           }
         }
@@ -1994,13 +2256,14 @@
       "AuditTarget": {
         "type": "object",
         "required": ["kind"],
-        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), REVIEW has reviewId, ACCESS has none",
+        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), REVIEW has reviewId, ASSET has assetId (0 for a grant or revoke of a whole product, which names no single asset), ACCESS has none",
         "properties": {
-          "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS", "REVIEW"] },
+          "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS", "REVIEW", "ASSET"] },
           "productId": { "type": "string" },
           "slug": { "type": "string", "nullable": true },
           "licenseId": { "type": "string" },
           "reviewId": { "type": "string" },
+          "assetId": { "type": "string" },
           "userId": { "type": "string", "nullable": true }
         }
       },
@@ -2283,6 +2546,145 @@
           "id": { "type": "integer", "format": "int64" },
           "state": { "type": "string", "enum": ["DELETED"] },
           "alreadyDeleted": { "type": "boolean", "description": "True when the review was deleted before this call; no audit entry is written then" }
+        }
+      },
+      "AssetFile": {
+        "type": "object",
+        "required": ["name", "size", "sha256"],
+        "properties": {
+          "name": { "type": "string", "description": "The cleaned file name members download it as" },
+          "size": { "type": "integer", "format": "int64" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      },
+      "Asset": {
+        "type": "object",
+        "required": ["id", "product", "title", "description", "version", "kind", "access", "unlockMarketplace", "file", "downloadCount", "activeGrants", "archived", "createdAt", "updatedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "product": { "type": "string", "description": "Product slug" },
+          "title": { "type": "string", "maxLength": 100 },
+          "description": { "type": "string", "maxLength": 1000 },
+          "version": { "type": "string", "maxLength": 64 },
+          "kind": { "type": "string", "enum": ["CONFIG", "SCHEMATIC", "RESOURCE_PACK", "MODEL", "OTHER"] },
+          "access": { "type": "string", "enum": ["OPEN", "REVIEW_LOCKED"] },
+          "unlockMarketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"], "nullable": true, "description": "Set exactly when access is REVIEW_LOCKED" },
+          "file": { "allOf": [ { "$ref": "#/components/schemas/AssetFile" } ], "nullable": true, "description": "Null until an upload is completed; an asset without a file is not listed to members" },
+          "downloadCount": { "type": "integer", "format": "int64", "description": "Links handed out over the asset's lifetime" },
+          "activeGrants": { "type": "integer", "format": "int64", "description": "Live grants that open the asset: its own and, when it is locked, the product-wide staff grants and the review grants of the marketplace the asset is locked to" },
+          "archived": { "type": "boolean" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AssetPage": {
+        "type": "object",
+        "required": ["assets", "nextCursor"],
+        "properties": {
+          "assets": { "type": "array", "items": { "$ref": "#/components/schemas/Asset" } },
+          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null when this page was not full" }
+        }
+      },
+      "AssetSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional; no field is a reason",
+        "properties": {
+          "product": { "type": "string", "description": "Product slug, archived ones included; an unknown slug answers 404" },
+          "archived": { "type": "boolean", "description": "True lists archived assets only, false the others, absent both" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "A limit over 50 answers 400 invalid_field and is audited" },
+          "cursor": { "type": "string" }
+        }
+      },
+      "AssetCreateRequest": {
+        "type": "object",
+        "required": ["reason", "product", "title", "kind", "access"],
+        "properties": {
+          "reason": { "$ref": "#/components/schemas/Reason" },
+          "product": { "type": "string", "description": "Product slug, archived ones included" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Plain text without control characters" },
+          "description": { "type": "string", "maxLength": 1000 },
+          "version": { "type": "string", "maxLength": 64 },
+          "kind": { "type": "string", "enum": ["CONFIG", "SCHEMATIC", "RESOURCE_PACK", "MODEL", "OTHER"] },
+          "access": { "type": "string", "enum": ["OPEN", "REVIEW_LOCKED"] },
+          "unlockMarketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"], "description": "Required for REVIEW_LOCKED, forbidden for OPEN; only BUILTBYBIT unlocks automatically, the others are unlocked by staff" }
+        }
+      },
+      "AssetUpdateRequest": {
+        "type": "object",
+        "required": ["reason"],
+        "description": "A missing field stays as it is",
+        "properties": {
+          "reason": { "$ref": "#/components/schemas/Reason" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "description": { "type": "string", "maxLength": 1000 },
+          "version": { "type": "string", "maxLength": 64 },
+          "kind": { "type": "string", "enum": ["CONFIG", "SCHEMATIC", "RESOURCE_PACK", "MODEL", "OTHER"] },
+          "access": { "type": "string", "enum": ["OPEN", "REVIEW_LOCKED"] },
+          "unlockMarketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"] }
+        }
+      },
+      "AssetUploadRequest": {
+        "type": "object",
+        "required": ["fileName", "size", "sha256"],
+        "description": "The body takes no reason",
+        "properties": {
+          "fileName": { "type": "string", "maxLength": 256 },
+          "size": { "type": "integer", "format": "int64", "minimum": 1, "description": "At most ASSET_MAX_BYTES" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" }
+        }
+      },
+      "AssetUpload": {
+        "type": "object",
+        "required": ["uploadId", "url", "headers", "expiresAt"],
+        "properties": {
+          "uploadId": { "type": "string" },
+          "url": { "type": "string", "description": "A presigned PUT URL; treat it as a secret" },
+          "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Send exactly these headers with the PUT" },
+          "expiresAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AssetGrant": {
+        "type": "object",
+        "required": ["id", "userId", "product", "asset", "source", "grantedAt", "reason", "revoked"],
+        "properties": {
+          "id": { "type": "string" },
+          "userId": { "type": "string", "description": "The member's Discord user id" },
+          "product": { "type": "string", "description": "Product slug" },
+          "asset": { "type": "string", "nullable": true, "description": "Null for a product-wide grant: a staff grant covers every locked asset of the product, a review grant only those locked to its marketplace" },
+          "source": { "type": "string", "enum": ["MARKETPLACE_REVIEW", "STAFF"] },
+          "grantedAt": { "type": "string", "format": "date-time" },
+          "reason": { "type": "string", "nullable": true, "description": "The staff member's reason; null for a grant the bot made after a marketplace review" },
+          "revoked": { "type": "boolean" }
+        }
+      },
+      "AssetGrantPage": {
+        "type": "object",
+        "required": ["grants", "nextCursor"],
+        "properties": {
+          "grants": { "type": "array", "items": { "$ref": "#/components/schemas/AssetGrant" } },
+          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null when this page was not full" }
+        }
+      },
+      "AssetGrantSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional; no field is a reason",
+        "properties": {
+          "userId": { "type": "string", "pattern": "^[0-9]{1,19}$" },
+          "product": { "type": "string", "description": "Product slug, archived ones included; an unknown slug answers 404" },
+          "asset": { "type": "string", "pattern": "^[0-9]{1,19}$" },
+          "includeRevoked": { "type": "boolean", "default": false },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "A limit over 50 answers 400 invalid_field and is audited" },
+          "cursor": { "type": "string" }
+        }
+      },
+      "AssetGrantRequest": {
+        "type": "object",
+        "required": ["reason", "userId", "product"],
+        "properties": {
+          "reason": { "$ref": "#/components/schemas/Reason" },
+          "userId": { "type": "string", "pattern": "^[0-9]{1,19}$" },
+          "product": { "type": "string", "description": "Product slug" },
+          "asset": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Absent grants every locked asset of the product" }
         }
       },
       "MemberSearchRequest": {

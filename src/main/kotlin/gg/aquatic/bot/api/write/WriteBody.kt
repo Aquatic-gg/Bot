@@ -9,7 +9,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 
 /**
  * A strictly read JSON request body: an object, only the fields the route knows, each of the type it expects.
@@ -41,6 +43,21 @@ class WriteBody private constructor(private val fields: JsonObject) {
 
     /** Null when the field is missing; a string, a fraction or a JSON `null` is refused. */
     fun optionalInt(name: String): Int? = if (fields.containsKey(name)) int(name) else null
+
+    /** A whole number that may not fit an Int; a string, a fraction or a JSON `null` is refused. */
+    fun long(name: String): Long {
+        val value = fields[name] as? JsonPrimitive
+        if (value == null || value.isString) throw Invalid(ApiError.INVALID_FIELD, name)
+        return value.longOrNull ?: throw Invalid(ApiError.INVALID_FIELD, name)
+    }
+
+    /** Null when the field is missing; anything but `true` or `false` is refused. */
+    fun optionalBoolean(name: String): Boolean? {
+        val value = fields[name] ?: return null
+        val primitive = value as? JsonPrimitive
+        if (primitive == null || primitive.isString) throw Invalid(ApiError.INVALID_FIELD, name)
+        return primitive.booleanOrNull ?: throw Invalid(ApiError.INVALID_FIELD, name)
+    }
 
     private fun stringOf(name: String, element: JsonElement): String {
         val primitive = element as? JsonPrimitive
