@@ -11,6 +11,7 @@ import gg.aquatic.bot.reviews.moderation.ReviewModeration
 import gg.aquatic.bot.reviews.moderation.ReviewSearch
 import gg.aquatic.bot.config.EnvConfig
 import gg.aquatic.bot.license.LicenseService
+import gg.aquatic.bot.lookup.MemberSearch
 import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.persistence.PostgresTestDatabase
@@ -74,6 +75,7 @@ class StaffPermissionsIT {
             mockk<ReviewSearch>(),
             mockk<ReviewModeration>(),
             mockk<ReviewImporter>(),
+            mockk<MemberSearch>(),
             ProductCatalog(database),
             RejectionAudit(RecordingAuditTrail(), clock),
             RecordingAuditTrail(),

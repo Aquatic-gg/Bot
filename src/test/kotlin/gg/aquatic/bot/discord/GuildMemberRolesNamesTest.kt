@@ -18,6 +18,7 @@ class GuildMemberRolesNamesTest {
     private fun member(id: Long): Member = mockk {
         every { idLong } returns id
         every { effectiveName } returns "name-$id"
+        every { effectiveAvatarUrl } returns "https://cdn.example/$id.png"
     }
 
     private fun task(settle: (Consumer<List<Member>>, Consumer<Throwable>) -> Unit): Task<List<Member>> {
