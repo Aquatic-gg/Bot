@@ -1,5 +1,6 @@
 package gg.aquatic.bot.privacy
 
+import gg.aquatic.bot.assets.AssetTable
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.junit.jupiter.api.Tag
 import java.time.Duration
@@ -190,6 +192,38 @@ class ErasureServiceIT {
         assertEquals(0, audit.historyOfUser(member).count { it.action.value == "privacy.erase" })
         database.transaction { exec("ALTER TABLE subjects DROP CONSTRAINT force_rollback") }
         assertEquals(ErasureResult.ERASED, service.confirm(id, staff, reviewed = true))
+    }
+
+    @Test
+    fun `erasure deletes the member's unlock grants and download records and keeps those of others`() = runBlocking {
+        val productId = fixture.product()
+        val other = 5150L
+        val assetId = database.transaction {
+            AssetTable.insert {
+                it[AssetTable.productId] = productId
+                it[title] = "Pack"
+                it[kind] = "CONFIG"
+                it[access] = "OPEN"
+            }[AssetTable.id]
+        }
+        database.transaction {
+            for (user in listOf(member, other)) {
+                exec("INSERT INTO asset_unlock_grants (member_discord_id, product_id, source) VALUES ($user, $productId, 'STAFF')")
+                exec(
+                    "INSERT INTO asset_downloads (id, asset_id, member_discord_id, expires_at) " +
+                        "VALUES (gen_random_uuid(), $assetId, $user, now() + interval '5 minutes')",
+                )
+            }
+        }
+
+        assertEquals(ErasureResult.ERASED, service.confirm(service.request(member), staff, reviewed = true))
+
+        val remaining = database.transaction {
+            val grants = exec("SELECT member_discord_id FROM asset_unlock_grants") { rs -> buildList { while (rs.next()) add(rs.getLong(1)) } }
+            val downloads = exec("SELECT member_discord_id FROM asset_downloads") { rs -> buildList { while (rs.next()) add(rs.getLong(1)) } }
+            grants to downloads
+        }
+        assertEquals(listOf(other) to listOf(other), remaining)
     }
 
     @Test

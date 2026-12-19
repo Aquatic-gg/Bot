@@ -13,6 +13,7 @@ import gg.aquatic.bot.api.hook.RebuildHook
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.api.read.PublicReviewRoutes
+import gg.aquatic.bot.assets.AssetMaintenanceJob
 import gg.aquatic.bot.assets.command.AssetsModule
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
@@ -465,6 +466,7 @@ class BotApplication(private val config: BotConfig) {
     private val jobs: List<ScheduledJob> = listOfNotNull(
         ErasureRetentionJob(erasure),
         config.auditRetentionDays?.let { AuditRetentionJob(database, it) },
+        AssetMaintenanceJob(database, assets.storage, clock),
         RoleReconcileJob(roleReconciler, config.reconcileIntervalMinutes),
         ExpiryJob(
             listOf(
