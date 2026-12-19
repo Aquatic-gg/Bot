@@ -224,7 +224,7 @@ class AssetAdminRoutesTest {
     private companion object {
         const val ASSETS = "/api/v1/admin/assets"
         const val CHECKS = "/api/v1/admin/asset-review-checks/search"
-        const val GRANTS ="/api/v1/admin/asset-grants"
+        const val GRANTS = "/api/v1/admin/asset-grants"
         const val MANAGER_ROLE = 3001L
         const val READER_ROLE = 3002L
         const val NOBODY_ROLE = 3003L

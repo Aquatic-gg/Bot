@@ -200,20 +200,24 @@ class AssetUnlockServiceIT {
     @Test
     fun `a check that asked nothing stores nothing`() = runBlocking {
         setup(marketplace = Marketplace.POLYMART).let { it.service.check(member, it.asset) }
-        setup(state = PurchaseLinkStatus.REFUNDED, slug = "b").let { it.service.check(member, it.asset) }
-        setup(state = null, slug = "c").let { it.service.check(member, it.asset) }
-        setup(listed = false, slug = "d").let { it.service.check(member, it.asset) }
-        setup(slug = "e").let { it.service.check(member + 1, it.asset) }
-        setup(ProviderResult.Ok(false), slug = "f").let {
+        setup(state = PurchaseLinkStatus.REFUNDED, slug = "crates-b").let { it.service.check(member, it.asset) }
+        setup(state = null, slug = "crates-c").let { it.service.check(member, it.asset) }
+        setup(listed = false, slug = "crates-d").let { it.service.check(member, it.asset) }
+        setup(slug = "crates-e").let { it.service.check(member + 1, it.asset) }
+        val notReviewed = setup(ProviderResult.Ok(false), slug = "crates-f").let {
             it.service.check(member, it.asset)
             assertIs<UnlockResult.Cooldown>(it.service.check(member, it.asset))
+            it.product
         }
-        setup(slug = "g").let {
+        val granted = setup(slug = "crates-g").let {
             it.service.check(member, it.asset)
             assertEquals(UnlockResult.AlreadyOpen, it.service.check(member, it.asset))
+            it.product
         }
 
-        assertEquals(2, stored().size)
+        val rows = fixture.checks.search(ReviewCheckFilter(memberDiscordId = member, productId = null, before = null, limit = 10))
+            .associate { it.second.productId to it.second.outcome }
+        assertEquals(mapOf(notReviewed to ReviewCheckOutcome.NOT_REVIEWED, granted to ReviewCheckOutcome.GRANTED), rows)
     }
 
     @Test
@@ -223,7 +227,7 @@ class AssetUnlockServiceIT {
 
         val unlocked = setup(checks = broken)
         assertEquals(UnlockResult.Unlocked, unlocked.service.check(member, unlocked.asset))
-        val notFound = setup(ProviderResult.Ok(false), slug = "b", checks = broken)
+        val notFound = setup(ProviderResult.Ok(false), slug = "crates-b", checks = broken)
         assertEquals(UnlockResult.NotFound, notFound.service.check(member, notFound.asset))
     }
 }

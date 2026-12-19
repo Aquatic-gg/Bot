@@ -170,7 +170,7 @@ class AssetAdminApiIT {
         assertEquals("BUILTBYBIT", check.getValue("marketplace").jsonPrimitive.content)
         assertEquals("NOT_REVIEWED", check.getValue("outcome").jsonPrimitive.content)
         assertEquals(checkedAt.toString(), check.getValue("checkedAt").jsonPrimitive.content)
-        val listed = json(call(HttpMethod.Post, "$GRANTS/search", """{"userId":"4242"}""").bodyAsText()).getValue("grants").jsonArray.single().jsonObject
+        val listed = json(call(HttpMethod.Post, "$GRANTS/search", """{"userId":"4242","limit":20}""").bodyAsText()).getValue("grants").jsonArray.single().jsonObject
         assertEquals(check, listed.getValue("lastReviewCheck"))
 
         val byUser = json(call(HttpMethod.Post, CHECKS, """{"userId":"4343"}""").bodyAsText())

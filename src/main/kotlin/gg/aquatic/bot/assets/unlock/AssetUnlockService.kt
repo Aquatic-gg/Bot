@@ -97,6 +97,10 @@ class AssetUnlockService(
         return result
     }
 
+    /**
+     * Records the last check; a failure is logged and never changes the answer. A check still in flight when the member's
+     * erasure is confirmed may record a row after it (the same residual risk as a grant made from a review).
+     */
     private suspend fun remember(
         memberDiscordId: Long,
         assetId: Long,

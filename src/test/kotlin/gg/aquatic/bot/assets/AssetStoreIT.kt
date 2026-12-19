@@ -63,7 +63,7 @@ class AssetStoreIT {
         fixture.grants.grantFromReview(member, product, Marketplace.BUILTBYBIT)
         val before = store.get(asset.id)
         store.archive(fixture.staff, fixture.reason, asset.id)
-        assertNull(store.candidate(member, asset.id))
+        assertEquals(AssetPolicy.Decision.Hidden, store.candidate(member, asset.id)?.decision(Instant.now()))
 
         val restored = assertIs<AssetChange.Changed>(store.restore(fixture.staff, fixture.reason, asset.id)).asset
 
@@ -71,7 +71,7 @@ class AssetStoreIT {
         assertEquals(before?.file, restored.file)
         assertEquals(before?.downloadCount, restored.downloadCount)
         assertEquals(AssetPolicy.Decision.Downloadable, store.candidate(member, asset.id)?.decision(Instant.now()))
-        assertEquals(listOf("asset.create", "asset.archive", "asset.restore"), fixture.history(asset.id).map { it.action.value })
+        assertEquals(listOf("asset.create", "asset.upload", "asset.archive", "asset.restore"), fixture.history(asset.id).map { it.action.value })
     }
 
     @Test

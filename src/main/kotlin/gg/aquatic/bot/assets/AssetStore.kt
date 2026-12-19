@@ -388,6 +388,6 @@ class AssetStore(
         private val UPDATE = AuditAction("asset.update")
         private val ARCHIVE = AuditAction("asset.archive")
         private val RESTORE = AuditAction("asset.restore")
-        private val UPLOAD =AuditAction("asset.upload")
+        private val UPLOAD = AuditAction("asset.upload")
     }
 }

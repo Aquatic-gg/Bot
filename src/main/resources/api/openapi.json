@@ -2708,7 +2708,7 @@
           "lastReviewCheck": {
             "nullable": true,
             "allOf": [{ "$ref": "#/components/schemas/AssetLastReviewCheck" }],
-            "description": "The member's last marketplace review check for this product (the grant's marketplace, or the newest of the two for a staff grant); null until the member has asked a marketplace"
+            "description": "The member's last marketplace review check for this product (the grant's marketplace, or the newest across marketplaces for a staff grant); null until the member has asked a marketplace"
           }
         }
       },
@@ -2717,14 +2717,9 @@
         "required": ["marketplace", "outcome", "checkedAt"],
         "properties": {
           "marketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"] },
-          "outcome": { "$ref": "#/components/schemas/AssetReviewCheckOutcome" },
+          "outcome": { "type": "string", "enum": ["GRANTED", "NOT_REVIEWED", "LOOKUP_UNAVAILABLE"], "description": "GRANTED: a review was found; NOT_REVIEWED: the marketplace answered without one; LOOKUP_UNAVAILABLE: the marketplace could not be asked, or a review was found but the grant was refused" },
           "checkedAt": { "type": "string", "format": "date-time" }
         }
-      },
-      "AssetReviewCheckOutcome": {
-        "type": "string",
-        "enum": ["GRANTED", "NOT_REVIEWED", "LOOKUP_UNAVAILABLE"],
-        "description": "GRANTED: a review was found; NOT_REVIEWED: the marketplace answered without one; LOOKUP_UNAVAILABLE: the marketplace could not be asked"
       },
       "AssetReviewCheck": {
         "type": "object",
@@ -2733,7 +2728,7 @@
           "userId": { "type": "string", "description": "The member's Discord user id" },
           "product": { "type": "string", "description": "Product slug" },
           "marketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"] },
-          "outcome": { "$ref": "#/components/schemas/AssetReviewCheckOutcome" },
+          "outcome": { "type": "string", "enum": ["GRANTED", "NOT_REVIEWED", "LOOKUP_UNAVAILABLE"], "description": "GRANTED: a review was found; NOT_REVIEWED: the marketplace answered without one; LOOKUP_UNAVAILABLE: the marketplace could not be asked, or a review was found but the grant was refused" },
           "checkedAt": { "type": "string", "format": "date-time" }
         }
       },
