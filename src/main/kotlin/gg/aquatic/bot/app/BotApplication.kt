@@ -12,6 +12,7 @@ import gg.aquatic.bot.api.hook.RebuildHook
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
 import gg.aquatic.bot.api.read.PublicReviewRoutes
+import gg.aquatic.bot.assets.command.AssetsModule
 import gg.aquatic.bot.audit.AuditCommand
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditQuery
@@ -271,6 +272,19 @@ class BotApplication(private val config: BotConfig) {
         )
     }
 
+    // Always on: without a storage bucket downloads answer unavailable, without a BuiltByBit token locked assets are unlocked by staff.
+    private val assets = AssetsModule(
+        config.assets,
+        database,
+        AuditedTransactions(database),
+        LicenseStore(database, roleReconciler),
+        { productCatalog.adminList() },
+        stats.fetcher,
+        config.stats.builtByBitToken,
+        config.marketplace.authScheme,
+        clock,
+    )
+
     // Off unless SHOWCASE_CHANNEL_ID is set. The channel reaches Discord through a lambda: the service is built after it.
     private val showcase: ShowcaseService? = config.showcase?.let {
         ShowcaseService(
@@ -420,6 +434,9 @@ class BotApplication(private val config: BotConfig) {
             buttons.register(module.buttons)
             modals.register(module.modals)
         }
+        register(assets.command)
+        buttons.register(assets.buttons)
+        selects.register(assets.select)
         register(HealthCommand(healthCheck, { discord.gatewayPing() }, BotApplication::class.java.`package`?.implementationVersion ?: "dev"))
         register(AuditCommand(AuditLog(database), productCatalog))
         userLookup?.let { register(LookupCommand(it)) }
@@ -486,6 +503,7 @@ class BotApplication(private val config: BotConfig) {
         releaseAnnouncer,
         tickets,
         verify,
+        assets,
         roleReconciler,
         JobScheduler(jobs),
     )
