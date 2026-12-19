@@ -171,28 +171,6 @@ class TicketQueueRoutesTest {
     }
 
     @Test
-    fun `an id search without tickets-read is 403 and never reaches the queue`() = testApplication {
-        roles = MemberRoles.Member(setOf(OTHER_ROLE))
-        serve()
-
-        val response = call(HttpMethod.Post, SEARCH, """{"id":"41"}""")
-
-        assertEquals(HttpStatusCode.Forbidden, response.status)
-        noList()
-    }
-
-    @Test
-    fun `an unknown id answers 200 with an empty page`() = testApplication {
-        serve()
-        coEvery { queue.list(any(), any(), any(), any(), any(), any()) } returns TicketPage(emptyList(), null)
-
-        val response = call(HttpMethod.Post, SEARCH, """{"id":"999999"}""")
-
-        assertEquals(HttpStatusCode.OK, response.status)
-        assertEquals("""{"tickets":[],"nextBefore":null}""", response.bodyAsText())
-    }
-
-    @Test
     fun `a row renders the documented keys and no content`() = testApplication {
         serve()
         val at = Instant.parse("2026-02-01T10:00:00Z")

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import gg.aquatic.bot.product.ProductTable
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.QueryBuilder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
@@ -202,6 +203,8 @@ class TicketQueueIT {
             "closed and product" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, productId = rare) to listOf("tickets_status_product")),
             "closed and category" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = CATEGORY) to listOf("tickets_status_product")),
             "closed and assignee" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, assigneeId = 2L) to listOf("tickets_status_claimer")),
+            "opener in any state" to (TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 2L) to listOf("tickets_opener_newest")),
+            "opener on closed" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, openerId = 2L) to listOf("tickets_opener_newest")),
         )
 
         for ((name, case) in cases) {
@@ -214,11 +217,23 @@ class TicketQueueIT {
         }
 
         val several = TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = MULTI_CATEGORY)
-        val streams = explainStreams(setOf(scarce, scarcer))
+        val streams = explainStreams(emptyList(), listOf("CLOSED"), setOf(scarce, scarcer))
         assertEquals(2, streams.size)
         for (plan in streams) {
             assertTrue("tickets_status_product" in plan, "a product stream should use its index:\n$plan")
             assertFalse("tickets_pkey" in plan, "a product stream walks the primary key:\n$plan")
+        }
+        val any = listOf("OPEN", "CLOSED")
+        val byProduct = explainStreams(emptyList(), any, setOf(rare))
+        val byAssignee = explainStreams(listOf(TicketTable.claimedBySubject eq 2L), any, null)
+        assertEquals(2, byProduct.size)
+        assertEquals(2, byAssignee.size)
+        for (plan in byProduct) assertTrue("tickets_status_product" in plan && "tickets_pkey" !in plan, "an any stream walks its index:\n$plan")
+        for (plan in byAssignee) assertTrue("tickets_status_claimer" in plan && "tickets_pkey" !in plan, "an any stream walks its index:\n$plan")
+        for (filter in listOf(TicketQueueFilter(TicketQueueFilter.State.ANY, productId = rare), TicketQueueFilter(TicketQueueFilter.State.ANY, assigneeId = 2L))) {
+            val anyPage = explain(filter)
+            assertTrue("Index Cond: (id = ANY" in anyPage, "the any page should fetch its few ids by key:\n$anyPage")
+            assertFalse("Seq Scan on tickets" in anyPage, "the any page scans the table:\n$anyPage")
         }
         val page = explain(several)
         assertTrue("Index Cond: (id = ANY" in page, "the page should fetch its few ids by key:\n$page")
@@ -230,9 +245,9 @@ class TicketQueueIT {
         assertTrue(rows.all { it.productId in setOf(scarce, scarcer) })
     }
 
-    private fun explainStreams(products: Set<Long>): List<String> = runBlocking {
+    private fun explainStreams(conditions: List<Op<Boolean>>, statuses: List<String>, products: Set<Long>?): List<String> = runBlocking {
         fixtures.database.transaction {
-            TicketStore.productStreams(listOf(TicketTable.status eq "CLOSED"), products, 26).map { query ->
+            TicketStore.idStreams(conditions, statuses, products, 26).map { query ->
                 val lines = mutableListOf<String>()
                 exec("EXPLAIN ${query.prepareSQL(QueryBuilder(false))}", explicitStatementType = StatementType.SELECT) { rs ->
                     while (rs.next()) lines += rs.getString(1)

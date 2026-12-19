@@ -1577,8 +1577,8 @@
         "description": "Every field is optional; no reason is accepted",
         "properties": {
           "state": { "type": "string", "enum": ["open", "closed", "any"], "default": "open", "description": "any is open and closed together; the default is any when id or opener is given" },
-          "id": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The ticket with this id in any state except pending, or an empty page" },
-          "opener": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets opened by this Discord member, newest first; an unknown or erased member gives an empty page. Not indexed on closed tickets" },
+          "id": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The ticket with this id in any state except pending, or an empty page; an explicit state still applies" },
+          "opener": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets opened by this Discord member, newest first; an unknown or erased member gives an empty page. Indexed in every state (migration V28)" },
           "product": { "type": "string", "description": "Product slug, archived products too" },
           "category": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets of products that open in this ticket category" },
           "assignee": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "Tickets claimed by this staff member" },
