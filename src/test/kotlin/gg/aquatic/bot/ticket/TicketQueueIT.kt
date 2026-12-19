@@ -313,6 +313,34 @@ class TicketQueueIT {
     }
 
     @Test
+    fun `any state on one product merges open and closed tickets newest first across pages without a pending one`() {
+        val claim = { id: Long -> runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.claim(it, id, STAFF) } } }
+        val close = { id: Long -> runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, id, STAFF, CloseKind.STAFF) } } }
+        val unclaimed = open(991L)
+        val claimedOpen = open(992L).also { claim(it.id) }
+        val claimedClosed = open(993L).also { claim(it.id); close(it.id) }
+        val closed = open(994L).also { close(it.id) }
+        val pending = assertIs<OpenResult.Opened>(runBlocking { store.open(fixtures.newTicket(995L, crates)) }).ticket
+        val newest = open(996L).also { claim(it.id) }
+        val elsewhere = fixtures.product("wings")
+        runBlocking { store.open(fixtures.newTicket(997L, elsewhere)) }
+
+        fun pages(filter: TicketQueueFilter): List<TicketPage> {
+            val result = mutableListOf(list(filter, limit = 2))
+            while (result.last().nextBefore != null) result += list(filter, before = result.last().nextBefore, limit = 2)
+            return result
+        }
+        val all = pages(TicketQueueFilter(TicketQueueFilter.State.ANY, productId = crates))
+        val claimed = pages(TicketQueueFilter(TicketQueueFilter.State.ANY, productId = crates, assigneeId = STAFF))
+
+        assertEquals(listOf(listOf(newest.id, closed.id), listOf(claimedClosed.id, claimedOpen.id), listOf(unclaimed.id)), all.map { page -> page.tickets.map { it.id } })
+        assertEquals(listOf(listOf(newest.id, claimedClosed.id), listOf(claimedOpen.id)), claimed.map { page -> page.tickets.map { it.id } })
+        assertFalse(pending.id in (all + claimed).flatMap { page -> page.tickets.map { it.id } })
+        assertNull(all.last().nextBefore)
+        assertNull(claimed.last().nextBefore)
+    }
+
+    @Test
     fun `an erased opener is never matched by the id it had`() {
         val ticket = open(971L)
         runBlocking {
