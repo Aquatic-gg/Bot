@@ -1195,6 +1195,32 @@
         }
       }
     },
+    "/api/v1/admin/assets/{assetId}/restore": {
+      "post": {
+        "operationId": "restoreAsset",
+        "summary": "Put an archived asset back in members' lists and downloads; needs assets.manage and a reason. The file, grants and download count are kept. A live asset answers 409 nothing_to_change",
+        "parameters": [
+          { "$ref": "#/components/parameters/AssetId" },
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ReasonOnly" } } } },
+        "responses": {
+          "200": { "description": "The restored asset", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Asset" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundAsset" },
+          "409": { "$ref": "#/components/responses/AssetConflict" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/v1/admin/assets/{assetId}/upload": {
       "post": {
         "operationId": "uploadAsset",
@@ -1262,6 +1288,30 @@
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetGrantSearchRequest" } } } },
         "responses": {
           "200": { "description": "The page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetGrantPage" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFoundProduct" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/v1/admin/asset-review-checks/search": {
+      "post": {
+        "operationId": "searchAssetReviewChecks",
+        "summary": "One page of the last marketplace review check per member, product and marketplace, newest first; needs assets.read. Filters and paging come from the signed body only and the body takes no reason. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. nextCursor is set when the page is full; the next page may be empty. A check holds its time and outcome only: no review text, rating or marketplace buyer reference. The read is recorded as a staff access (staff.asset_review_check_list) that names the filter kinds only",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetReviewCheckSearchRequest" } } } },
+        "responses": {
+          "200": { "description": "The page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssetReviewCheckPage" } } } },
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
@@ -2645,7 +2695,7 @@
       },
       "AssetGrant": {
         "type": "object",
-        "required": ["id", "userId", "product", "asset", "source", "grantedAt", "reason", "revoked"],
+        "required": ["id", "userId", "product", "asset", "source", "grantedAt", "reason", "revoked", "lastReviewCheck"],
         "properties": {
           "id": { "type": "string" },
           "userId": { "type": "string", "description": "The member's Discord user id" },
@@ -2654,7 +2704,55 @@
           "source": { "type": "string", "enum": ["MARKETPLACE_REVIEW", "STAFF"] },
           "grantedAt": { "type": "string", "format": "date-time" },
           "reason": { "type": "string", "nullable": true, "description": "The staff member's reason; null for a grant the bot made after a marketplace review" },
-          "revoked": { "type": "boolean" }
+          "revoked": { "type": "boolean" },
+          "lastReviewCheck": {
+            "nullable": true,
+            "allOf": [{ "$ref": "#/components/schemas/AssetLastReviewCheck" }],
+            "description": "The member's last marketplace review check for this product (the grant's marketplace, or the newest of the two for a staff grant); null until the member has asked a marketplace"
+          }
+        }
+      },
+      "AssetLastReviewCheck": {
+        "type": "object",
+        "required": ["marketplace", "outcome", "checkedAt"],
+        "properties": {
+          "marketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"] },
+          "outcome": { "$ref": "#/components/schemas/AssetReviewCheckOutcome" },
+          "checkedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AssetReviewCheckOutcome": {
+        "type": "string",
+        "enum": ["GRANTED", "NOT_REVIEWED", "LOOKUP_UNAVAILABLE"],
+        "description": "GRANTED: a review was found; NOT_REVIEWED: the marketplace answered without one; LOOKUP_UNAVAILABLE: the marketplace could not be asked"
+      },
+      "AssetReviewCheck": {
+        "type": "object",
+        "required": ["userId", "product", "marketplace", "outcome", "checkedAt"],
+        "properties": {
+          "userId": { "type": "string", "description": "The member's Discord user id" },
+          "product": { "type": "string", "description": "Product slug" },
+          "marketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"] },
+          "outcome": { "$ref": "#/components/schemas/AssetReviewCheckOutcome" },
+          "checkedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AssetReviewCheckPage": {
+        "type": "object",
+        "required": ["checks", "nextCursor"],
+        "properties": {
+          "checks": { "type": "array", "items": { "$ref": "#/components/schemas/AssetReviewCheck" } },
+          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null when this page was not full" }
+        }
+      },
+      "AssetReviewCheckSearchRequest": {
+        "type": "object",
+        "description": "Every field is optional; no field is a reason",
+        "properties": {
+          "userId": { "type": "string", "pattern": "^[0-9]{1,19}$" },
+          "product": { "type": "string", "description": "Product slug, archived ones included; an unknown slug answers 404" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "A limit over 50 answers 400 invalid_field and is audited" },
+          "cursor": { "type": "string" }
         }
       },
       "AssetGrantPage": {
