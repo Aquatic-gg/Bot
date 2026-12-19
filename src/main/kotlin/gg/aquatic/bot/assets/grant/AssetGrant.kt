@@ -1,0 +1,26 @@
+package gg.aquatic.bot.assets.grant
+
+import gg.aquatic.bot.product.Marketplace
+import java.time.Instant
+
+/**
+ * A member's unlock of review-locked assets: of one asset, or of every locked asset of the product when [assetId] is null.
+ * It holds no review, rating or marketplace buyer reference, and it outlives the review it came from.
+ */
+data class AssetGrant(
+    val id: Long,
+    val memberDiscordId: Long,
+    val productId: Long,
+    val assetId: Long?,
+    val source: GrantSource,
+    val marketplace: Marketplace?,
+    val grantedAt: Instant,
+    val reason: String?,
+    val revokedAt: Instant?,
+) {
+    val revoked: Boolean get() = revokedAt != null
+
+    /** Whether this grant opens the locked asset [assetId] of [productId]. */
+    fun covers(productId: Long, assetId: Long): Boolean =
+        !revoked && this.productId == productId && (this.assetId == null || this.assetId == assetId)
+}
