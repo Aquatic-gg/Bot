@@ -361,6 +361,7 @@ class OpenApiContractTest {
                 auditEntry(3, null, AuditTarget(AuditTargetKind.USER, 9)),
                 auditEntry(2, null, AuditTarget(AuditTargetKind.ACCESS, 0)),
                 auditEntry(1, null, AuditTarget(AuditTargetKind.REVIEW, 41)),
+                auditEntry(0, null, AuditTarget(AuditTargetKind.ASSET, 12)),
             ),
             mapOf(9L to 1L),
             mapOf(7L to "aqua"),
@@ -384,7 +385,8 @@ class OpenApiContractTest {
         assertEquals(targets.flatMap { it.keys }.toSet(), propertyNames("AuditTarget"))
         assertEquals(setOf("kind"), requiredNames("AuditTarget"))
         assertEnum("AuditTarget", "kind", AuditTargetKind.entries)
-        assertEquals(JsonPrimitive("41"), targets.last().getValue("reviewId"))
+        assertEquals(JsonPrimitive("41"), targets.first { "reviewId" in it }.getValue("reviewId"))
+        assertEquals(JsonPrimitive("12"), targets.last().getValue("assetId"))
     }
 
     @Test

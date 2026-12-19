@@ -108,6 +108,7 @@ object EnvConfig {
             problems += "BuiltByBit OAuth requires BUILTBYBIT_API_TOKEN and VERIFY_REVIEW_CHANNEL_ID"
         }
         val reviewFeed = ReviewFeedEnvConfig.load(env, problems, tickets?.channelId, showcase?.channelId, release?.channelId, verify?.reviewChannelId)
+        val assets = AssetEnvConfig.load(env, problems)
 
         val forums = SupportEnvConfig.load(env, problems)
         if (problems.isNotEmpty()) throw ConfigException(problems)
@@ -137,6 +138,7 @@ object EnvConfig {
             marketplace = marketplace,
             verify = verify,
             reviewFeed = reviewFeed,
+            assets = assets,
             helpForumIds = forums,
         )
     }

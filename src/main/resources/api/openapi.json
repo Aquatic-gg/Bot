@@ -1276,7 +1276,7 @@
           "userId": { "type": "string", "description": "The Discord user id that was asked about" },
           "permissions": {
             "type": "array",
-            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read", "tickets.read", "reviews.moderate"] },
+            "items": { "type": "string", "enum": ["dashboard.view", "sessions.manage", "products.manage", "licenses.read", "licenses.manage", "punishments.manage", "audit.read", "tickets.read", "reviews.moderate", "assets.read", "assets.manage"] },
             "description": "Permission keys in a fixed order"
           }
         }
@@ -1965,13 +1965,14 @@
       "AuditTarget": {
         "type": "object",
         "required": ["kind"],
-        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), REVIEW has reviewId, ACCESS has none",
+        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), REVIEW has reviewId, ASSET has assetId, ACCESS has none",
         "properties": {
-          "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS", "REVIEW"] },
+          "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS", "REVIEW", "ASSET"] },
           "productId": { "type": "string" },
           "slug": { "type": "string", "nullable": true },
           "licenseId": { "type": "string" },
           "reviewId": { "type": "string" },
+          "assetId": { "type": "string" },
           "userId": { "type": "string", "nullable": true }
         }
       },
