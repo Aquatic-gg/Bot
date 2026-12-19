@@ -19,6 +19,7 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.slf4j.LoggerFactory
 import java.time.Clock
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 
 /**
@@ -26,12 +27,14 @@ import kotlin.math.max
  * product. [lookup] is null while no BuiltByBit token is configured. The marketplace is asked outside any transaction, and
  * anything but a complete answer grants nothing. Checks are limited to one per member per [COOLDOWN_MILLIS] and
  * [CHECKS_PER_MINUTE] overall; the member's linked purchases are read before a check is counted, so a member who has not
- * linked one loses no cooldown.
+ * linked one loses no cooldown. A check that asked the marketplace is kept as the member's last check (time and outcome
+ * only); failing to keep it never changes the answer.
  */
 class AssetUnlockService(
     private val database: Database,
     private val assets: AssetStore,
     private val grants: AssetGrants,
+    private val checks: ReviewCheckStore,
     private val lookup: ReviewLookup?,
     private val listings: ListingRefs,
     private val clock: Clock = Clock.systemUTC(),
@@ -75,13 +78,38 @@ class AssetUnlockService(
                 is ProviderResult.Failed, is ProviderResult.RateLimited, ProviderResult.InvalidClaim -> failed = true
             }
         }
-        if (!found) return if (failed) UnlockResult.Unavailable else UnlockResult.NotFound
-        return when (grants.grantFromReview(memberDiscordId, productId, marketplace)) {
-            is GrantResult.Granted, GrantResult.AlreadyGranted -> UnlockResult.Unlocked
-            GrantResult.AssetMismatch, GrantResult.ProductMissing -> {
-                logger.warn("Asset {} could not be unlocked: its product {} is gone", assetId, productId)
-                UnlockResult.Unavailable
+        val result = when {
+            !found -> if (failed) UnlockResult.Unavailable else UnlockResult.NotFound
+            else -> when (grants.grantFromReview(memberDiscordId, productId, marketplace)) {
+                is GrantResult.Granted, GrantResult.AlreadyGranted -> UnlockResult.Unlocked
+                GrantResult.AssetMismatch, GrantResult.ProductMissing -> {
+                    logger.warn("Asset {} could not be unlocked: its product {} is gone", assetId, productId)
+                    UnlockResult.Unavailable
+                }
             }
+        }
+        val outcome = when (result) {
+            UnlockResult.Unlocked -> ReviewCheckOutcome.GRANTED
+            UnlockResult.NotFound -> ReviewCheckOutcome.NOT_REVIEWED
+            else -> ReviewCheckOutcome.LOOKUP_UNAVAILABLE
+        }
+        remember(memberDiscordId, assetId, productId, marketplace, outcome)
+        return result
+    }
+
+    private suspend fun remember(
+        memberDiscordId: Long,
+        assetId: Long,
+        productId: Long,
+        marketplace: Marketplace,
+        outcome: ReviewCheckOutcome,
+    ) {
+        try {
+            checks.record(memberDiscordId, productId, marketplace, outcome, clock.instant())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn("Review check of asset {} product {} not recorded", assetId, productId, e)
         }
     }
 

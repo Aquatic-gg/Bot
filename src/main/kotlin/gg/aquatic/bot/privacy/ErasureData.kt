@@ -81,6 +81,7 @@ internal class ErasureData(private val tx: JdbcTransaction, userId: Long) {
         tx.exec("UPDATE licenses SET holder_discord_id = NULL WHERE holder_discord_id = ?", listOf(member))
         tx.exec("DELETE FROM asset_unlock_grants WHERE member_discord_id = ?", listOf(member))
         tx.exec("DELETE FROM asset_downloads WHERE member_discord_id = ?", listOf(member))
+        tx.exec("DELETE FROM asset_review_checks WHERE member_discord_id = ?", listOf(member))
         erasePunishments(subject, at)
     }
 

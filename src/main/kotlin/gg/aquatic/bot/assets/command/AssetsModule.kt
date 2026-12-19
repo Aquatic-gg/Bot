@@ -9,6 +9,7 @@ import gg.aquatic.bot.assets.storage.S3AssetStorage
 import gg.aquatic.bot.assets.storage.UnconfiguredAssetStorage
 import gg.aquatic.bot.assets.unlock.AssetUnlockService
 import gg.aquatic.bot.assets.unlock.BuiltByBitReviewLookup
+import gg.aquatic.bot.assets.unlock.ReviewCheckStore
 import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.config.AssetConfig
 import gg.aquatic.bot.license.LicenseStore
@@ -42,10 +43,13 @@ class AssetsModule(
     val store = AssetStore(database, audited, licenses, grants, clock)
     val storage: AssetStorage = config.storage?.let { S3AssetStorage(it, config.maxBytes) } ?: UnconfiguredAssetStorage
 
+    val checks = ReviewCheckStore(database)
+
     private val unlock = AssetUnlockService(
         database,
         store,
         grants,
+        checks,
         builtByBitToken?.let { BuiltByBitReviewLookup(BuiltByBitClient(fetcher, it, authScheme)) },
         ListingRefs(products),
         clock,

@@ -1,6 +1,7 @@
 package gg.aquatic.bot.assets
 
 import gg.aquatic.bot.assets.grant.AssetGrants
+import gg.aquatic.bot.assets.unlock.ReviewCheckStore
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditLog
 import gg.aquatic.bot.audit.AuditTarget
@@ -28,6 +29,7 @@ internal class AssetFixture {
     val log = AuditLog(database)
     val licenses = LicenseStore(database)
     val grants = AssetGrants(database, audited)
+    val checks = ReviewCheckStore(database)
     val store = AssetStore(database, audited, licenses, grants)
     val staff = Actor.Staff(111L)
     val reason = checkNotNull(Reason.parse("because tests"))
