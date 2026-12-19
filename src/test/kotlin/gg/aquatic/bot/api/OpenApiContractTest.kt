@@ -172,7 +172,7 @@ class OpenApiContractTest {
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         RecordingAuditTrail(),
         null,
-        AssetAdminServices(mockk(), mockk(), mockk(), 1L),
+        AssetAdminServices(mockk(), mockk(), mockk(), mockk(), 1L),
         trustProxy = false,
         clock = MutableClock(),
     )
@@ -597,9 +597,9 @@ class OpenApiContractTest {
         for (item in page.getValue("assets").jsonArray.map { it.jsonObject }) assertShape("Asset", item)
         assertShape("AssetFile", page.getValue("assets").jsonArray.first().jsonObject.getValue("file").jsonObject)
         assertEquals(true, isNullable("AssetPage", "nextCursor"))
-        assertShape("AssetGrantPage", AssetAdminJson.grantPage(listOf(grant, automatic), products, null))
-        assertShape("AssetGrant", AssetAdminJson.grant(grant, "aqua"))
-        assertShape("AssetGrant", AssetAdminJson.grant(automatic, "aqua"))
+        assertShape("AssetGrantPage", AssetAdminJson.grantPage(listOf(grant, automatic), products, emptyMap(), null))
+        assertShape("AssetGrant", AssetAdminJson.grant(grant, "aqua", null))
+        assertShape("AssetGrant", AssetAdminJson.grant(automatic, "aqua", null))
         val upload = AssetAdminJson.upload(
             AssetUpload(3, 5, "key", "pack.zip", 10, "a".repeat(64), "application/octet-stream", AssetUploadState.PENDING, at),
             UploadTarget(URI.create("https://store.example/key"), mapOf("x-amz-content-sha256" to "a"), at),

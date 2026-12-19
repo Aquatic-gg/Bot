@@ -80,7 +80,7 @@ class StaffPermissionsIT {
             RejectionAudit(RecordingAuditTrail(), clock),
             RecordingAuditTrail(),
             null,
-            AssetAdminServices(mockk(), mockk(), mockk(), 1L),
+            AssetAdminServices(mockk(), mockk(), mockk(), mockk(), 1L),
             config.api.trustProxy,
             clock,
         )

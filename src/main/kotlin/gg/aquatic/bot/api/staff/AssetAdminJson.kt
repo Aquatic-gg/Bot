@@ -4,6 +4,7 @@ import gg.aquatic.bot.assets.AssetUpload
 import gg.aquatic.bot.assets.StaffAsset
 import gg.aquatic.bot.assets.grant.AssetGrant
 import gg.aquatic.bot.assets.storage.UploadTarget
+import gg.aquatic.bot.assets.unlock.ReviewCheck
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -50,7 +51,7 @@ internal object AssetAdminJson {
         ),
     )
 
-    fun grant(grant: AssetGrant, product: String): JsonObject = JsonObject(
+    fun grant(grant: AssetGrant, product: String, check: ReviewCheck?): JsonObject = JsonObject(
         linkedMapOf(
             "id" to JsonPrimitive(grant.id.toString()),
             "userId" to JsonPrimitive(grant.memberDiscordId.toString()),
@@ -60,12 +61,40 @@ internal object AssetAdminJson {
             "grantedAt" to JsonPrimitive(grant.grantedAt.toString()),
             "reason" to (grant.reason?.let { JsonPrimitive(it) } ?: JsonNull),
             "revoked" to JsonPrimitive(grant.revoked),
+            "lastReviewCheck" to (
+                check?.let {
+                    JsonObject(
+                        linkedMapOf(
+                            "marketplace" to JsonPrimitive(it.marketplace.name),
+                            "outcome" to JsonPrimitive(it.outcome.name),
+                            "checkedAt" to JsonPrimitive(it.checkedAt.toString()),
+                        ),
+                    )
+                } ?: JsonNull
+                ),
         ),
     )
 
-    fun grantPage(grants: List<AssetGrant>, products: Map<Long, String>, next: Long?): JsonObject = JsonObject(
+    fun grantPage(grants: List<AssetGrant>, products: Map<Long, String>, checks: Map<Long, ReviewCheck>, next: Long?): JsonObject = JsonObject(
         linkedMapOf(
-            "grants" to JsonArray(grants.map { grant(it, checkNotNull(products[it.productId]) { "Product ${it.productId} is missing" }) }),
+            "grants" to JsonArray(grants.map { grant(it, checkNotNull(products[it.productId]) { "Product ${it.productId} is missing" }, checks[it.id]) }),
+            "nextCursor" to (next?.let { JsonPrimitive(it.toString()) } ?: JsonNull),
+        ),
+    )
+
+    fun reviewCheck(check: ReviewCheck, product: String): JsonObject = JsonObject(
+        linkedMapOf(
+            "userId" to JsonPrimitive(check.memberDiscordId.toString()),
+            "product" to JsonPrimitive(product),
+            "marketplace" to JsonPrimitive(check.marketplace.name),
+            "outcome" to JsonPrimitive(check.outcome.name),
+            "checkedAt" to JsonPrimitive(check.checkedAt.toString()),
+        ),
+    )
+
+    fun reviewCheckPage(checks: List<ReviewCheck>, products: Map<Long, String>, next: Long?): JsonObject = JsonObject(
+        linkedMapOf(
+            "checks" to JsonArray(checks.map { reviewCheck(it, checkNotNull(products[it.productId]) { "Product ${it.productId} is missing" }) }),
             "nextCursor" to (next?.let { JsonPrimitive(it.toString()) } ?: JsonNull),
         ),
     )

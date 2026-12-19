@@ -9,6 +9,7 @@ import gg.aquatic.bot.api.staff.SignedCalls.call
 import gg.aquatic.bot.assets.AssetAccess
 import gg.aquatic.bot.assets.AssetFixture
 import gg.aquatic.bot.assets.storage.UnconfiguredAssetStorage
+import gg.aquatic.bot.assets.unlock.ReviewCheckOutcome
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditEntry
 import gg.aquatic.bot.audit.AuditTarget
@@ -20,6 +21,7 @@ import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.staff.RolePermissions
 import gg.aquatic.bot.staff.StaffDirectory
+import gg.aquatic.bot.staff.audit.StaffAuditAction
 import gg.aquatic.bot.testkit.MutableClock
 import gg.aquatic.bot.testkit.RecordingAuditTrail
 import io.ktor.client.statement.bodyAsText
@@ -53,7 +55,7 @@ class AssetAdminApiIT {
             ReplayGuard(clock),
             StaffDirectory { MemberRoles.Member(setOf(ROLE)) },
             RolePermissions(mapOf(ROLE to setOf(Permission.ASSETS_READ, Permission.ASSETS_MANAGE))),
-            AssetAdminServices(fixture.store, fixture.grants, UnconfiguredAssetStorage, 1_000_000L),
+            AssetAdminServices(fixture.store, fixture.grants, fixture.checks, UnconfiguredAssetStorage, 1_000_000L),
             ProductCatalog(fixture.database),
             trail,
             RejectionAudit(trail, clock),
@@ -149,9 +151,49 @@ class AssetAdminApiIT {
         assertEquals(emptyList(), json(call(HttpMethod.Post, "$GRANTS/search", """{"userId":"4242","limit":20}""").bodyAsText()).getValue("grants").jsonArray.toList())
     }
 
+    @Test
+    fun `the last review check shows on the grant and in the review-check search, audited by filter kinds only`() = testApplication {
+        serve()
+        val product = runBlocking { fixture.product() }
+        val checkedAt = Instant.parse("2026-03-04T05:06:07Z")
+        runBlocking {
+            fixture.checks.record(4242L, product, Marketplace.BUILTBYBIT, ReviewCheckOutcome.NOT_REVIEWED, checkedAt)
+            fixture.checks.record(4343L, product, Marketplace.BUILTBYBIT, ReviewCheckOutcome.LOOKUP_UNAVAILABLE, checkedAt)
+        }
+
+        val none = json(call(HttpMethod.Post, "$GRANTS/search", """{"userId":"4242"}""").bodyAsText())
+        assertEquals(emptyList(), none.getValue("grants").jsonArray.toList())
+
+        val granted = json(call(HttpMethod.Post, GRANTS, """{"reason":"reviewed elsewhere","userId":"4242","product":"crates"}""").bodyAsText())
+        val check = granted.getValue("lastReviewCheck").jsonObject
+        assertEquals(setOf("marketplace", "outcome", "checkedAt"), check.keys)
+        assertEquals("BUILTBYBIT", check.getValue("marketplace").jsonPrimitive.content)
+        assertEquals("NOT_REVIEWED", check.getValue("outcome").jsonPrimitive.content)
+        assertEquals(checkedAt.toString(), check.getValue("checkedAt").jsonPrimitive.content)
+        val listed = json(call(HttpMethod.Post, "$GRANTS/search", """{"userId":"4242"}""").bodyAsText()).getValue("grants").jsonArray.single().jsonObject
+        assertEquals(check, listed.getValue("lastReviewCheck"))
+
+        val byUser = json(call(HttpMethod.Post, CHECKS, """{"userId":"4343"}""").bodyAsText())
+        val row = byUser.getValue("checks").jsonArray.single().jsonObject
+        assertEquals(setOf("userId", "product", "marketplace", "outcome", "checkedAt"), row.keys)
+        assertEquals("LOOKUP_UNAVAILABLE", row.getValue("outcome").jsonPrimitive.content)
+        assertEquals("crates", row.getValue("product").jsonPrimitive.content)
+
+        val byProduct = json(call(HttpMethod.Post, CHECKS, """{"product":"crates","limit":1}""").bodyAsText())
+        assertEquals(listOf("4343"), byProduct.getValue("checks").jsonArray.map { it.jsonObject.getValue("userId").jsonPrimitive.content })
+        val next = byProduct.getValue("nextCursor").jsonPrimitive.content
+        val rest = json(call(HttpMethod.Post, CHECKS, """{"product":"crates","limit":1,"cursor":"$next"}""").bodyAsText())
+        assertEquals(listOf("4242"), rest.getValue("checks").jsonArray.map { it.jsonObject.getValue("userId").jsonPrimitive.content })
+
+        assertEquals(HttpStatusCode.NotFound, call(HttpMethod.Post, CHECKS, """{"product":"nothing"}""").status)
+        val audited = trail.events.filter { it.action == StaffAuditAction.ASSET_REVIEW_CHECK_LIST }
+        assertEquals(listOf("userId", "product", "product"), audited.map { it.detail })
+    }
+
     private companion object {
         const val ASSETS = "/api/v1/admin/assets"
         const val GRANTS = "/api/v1/admin/asset-grants"
+        const val CHECKS = "/api/v1/admin/asset-review-checks/search"
         const val ROLE = 4001L
     }
 }

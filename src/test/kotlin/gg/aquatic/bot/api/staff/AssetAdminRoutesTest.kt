@@ -11,6 +11,7 @@ import gg.aquatic.bot.assets.AssetKind
 import gg.aquatic.bot.assets.AssetStore
 import gg.aquatic.bot.assets.grant.AssetGrants
 import gg.aquatic.bot.assets.storage.UnconfiguredAssetStorage
+import gg.aquatic.bot.assets.unlock.ReviewCheckStore
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductCatalog
@@ -41,6 +42,7 @@ class AssetAdminRoutesTest {
     private val trail = RecordingAuditTrail()
     private val store = mockk<AssetStore>()
     private val grants = mockk<AssetGrants>()
+    private val checks = mockk<ReviewCheckStore>()
     private val catalog = mockk<ProductCatalog>()
     private var roles: MemberRoles = MemberRoles.Member(setOf(MANAGER_ROLE))
 
@@ -58,7 +60,7 @@ class AssetAdminRoutesTest {
             ReplayGuard(clock),
             StaffDirectory { roles },
             RolePermissions(mapOf(MANAGER_ROLE to setOf(Permission.ASSETS_MANAGE), READER_ROLE to setOf(Permission.ASSETS_READ))),
-            AssetAdminServices(store, grants, UnconfiguredAssetStorage, 1_000_000L),
+            AssetAdminServices(store, grants, checks, UnconfiguredAssetStorage, 1_000_000L),
             catalog,
             trail,
             RejectionAudit(trail, clock),
@@ -100,12 +102,14 @@ class AssetAdminRoutesTest {
         val answers = listOf(
             call(HttpMethod.Post, "$ASSETS/search", "{}"),
             call(HttpMethod.Post, "$GRANTS/search", "{}"),
+            call(HttpMethod.Post, CHECKS, "{}"),
             call(HttpMethod.Post, "$ASSETS/5/archive", reason),
             call(HttpMethod.Post, "$ASSETS/5/restore", reason),
             call(HttpMethod.Post, "$GRANTS/9/revoke", reason),
         )
 
-        assertEquals(List(5) { HttpStatusCode.Forbidden }, answers.map { it.status })
+        assertEquals(List(6) { HttpStatusCode.Forbidden }, answers.map { it.status })
+        coVerify(exactly = 0) { checks.search(any()) }
         nothingWasWritten()
     }
 
@@ -170,16 +174,21 @@ class AssetAdminRoutesTest {
         roles = MemberRoles.Member(setOf(READER_ROLE))
         serve()
 
-        val answers = listOf(call(HttpMethod.Post, "$ASSETS/search", """{"limit":51}"""), call(HttpMethod.Post, "$GRANTS/search", """{"limit":51}"""))
+        val answers = listOf(
+            call(HttpMethod.Post, "$ASSETS/search", """{"limit":51}"""),
+            call(HttpMethod.Post, "$GRANTS/search", """{"limit":51}"""),
+            call(HttpMethod.Post, CHECKS, """{"limit":51}"""),
+        )
 
         for (answer in answers) {
             assertEquals(HttpStatusCode.BadRequest, answer.status)
             assertEquals("""{"error":"invalid_field","field":"limit"}""", answer.bodyAsText())
         }
-        assertEquals(List(2) { StaffAuditAction.API_READ_DENIED }, trail.events.map { it.action })
-        assertEquals(List(2) { "limit_exceeded" }, trail.events.map { it.detail })
+        assertEquals(List(3) { StaffAuditAction.API_READ_DENIED }, trail.events.map { it.action })
+        assertEquals(List(3) { "limit_exceeded" }, trail.events.map { it.detail })
         coVerify(exactly = 0) { store.staffList(any()) }
         coVerify(exactly = 0) { grants.search(any()) }
+        coVerify(exactly = 0) { checks.search(any()) }
     }
 
     @Test
@@ -214,7 +223,8 @@ class AssetAdminRoutesTest {
 
     private companion object {
         const val ASSETS = "/api/v1/admin/assets"
-        const val GRANTS = "/api/v1/admin/asset-grants"
+        const val CHECKS = "/api/v1/admin/asset-review-checks/search"
+        const val GRANTS ="/api/v1/admin/asset-grants"
         const val MANAGER_ROLE = 3001L
         const val READER_ROLE = 3002L
         const val NOBODY_ROLE = 3003L
