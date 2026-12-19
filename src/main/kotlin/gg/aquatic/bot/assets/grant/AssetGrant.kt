@@ -4,7 +4,8 @@ import gg.aquatic.bot.product.Marketplace
 import java.time.Instant
 
 /**
- * A member's unlock of review-locked assets: of one asset, or of every locked asset of the product when [assetId] is null.
+ * A member's unlock of review-locked assets: of one asset, or of the product's locked assets when [assetId] is null. A staff grant
+ * ([marketplace] null) covers every locked asset of the product; a review grant covers only those locked to its [marketplace].
  * It holds no review, rating or marketplace buyer reference, and it outlives the review it came from.
  */
 data class AssetGrant(

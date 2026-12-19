@@ -39,7 +39,7 @@ class AssetGrants(
             insert(scope, memberDiscordId, productId, assetId, GrantSource.STAFF, null, scope.subject(actor.discordUserId), reason.text)
         }
 
-    /** An unlock the bot made itself after a marketplace review of [marketplace] was confirmed; covers every locked asset of the product. */
+    /** An unlock the bot made itself after a marketplace review of [marketplace] was confirmed; covers the product's assets locked to [marketplace], not those reserved for another one. */
     suspend fun grantFromReview(memberDiscordId: Long, productId: Long, marketplace: Marketplace): GrantResult =
         audited.write(MEMBER_ACTOR, REVIEW_REASON) { scope ->
             insert(scope, memberDiscordId, productId, null, GrantSource.MARKETPLACE_REVIEW, marketplace, null, null)

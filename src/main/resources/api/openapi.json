@@ -2628,7 +2628,7 @@
           "id": { "type": "string" },
           "userId": { "type": "string", "description": "The member's Discord user id" },
           "product": { "type": "string", "description": "Product slug" },
-          "asset": { "type": "string", "nullable": true, "description": "Null when the grant covers every locked asset of the product" },
+          "asset": { "type": "string", "nullable": true, "description": "Null for a product-wide grant: a staff grant covers every locked asset of the product, a review grant only those locked to its marketplace" },
           "source": { "type": "string", "enum": ["MARKETPLACE_REVIEW", "STAFF"] },
           "grantedAt": { "type": "string", "format": "date-time" },
           "reason": { "type": "string", "nullable": true, "description": "The staff member's reason; null for a grant the bot made after a marketplace review" },
