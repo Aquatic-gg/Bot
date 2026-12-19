@@ -1094,6 +1094,35 @@
           "503": { "$ref": "#/components/responses/Unavailable" }
         }
       }
+    },
+    "/api/v1/admin/users/search": {
+      "post": {
+        "operationId": "searchMembers",
+        "summary": "Find members by the start of a Discord username, global name, nickname or id; needs licenses.read. The query comes from the signed body only, is never logged and is never recorded. At least 3 and at most 32 characters, else 400 invalid_field. At most 10 members, newest activity first (the newest of their tickets and audit entries, members with none last). A query of digits also matches ids by prefix. Members who left the guild come back with a null name and avatarUrl. A member whose Discord id was erased is never returned. A Discord failure on a name query answers 503 discord_unavailable. The read is recorded as a staff access (staff.member_search) that names the kinds of match, never the query",
+        "parameters": [
+          { "$ref": "#/components/parameters/BotKey" },
+          { "$ref": "#/components/parameters/BotTimestamp" },
+          { "$ref": "#/components/parameters/BotActor" },
+          { "$ref": "#/components/parameters/BotSignature" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MemberSearchRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The matching members, at most 10",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MemberSearchPage" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthenticated" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/TooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
     }
   },
   "components": {
@@ -2254,6 +2283,31 @@
           "id": { "type": "integer", "format": "int64" },
           "state": { "type": "string", "enum": ["DELETED"] },
           "alreadyDeleted": { "type": "boolean", "description": "True when the review was deleted before this call; no audit entry is written then" }
+        }
+      },
+      "MemberSearchRequest": {
+        "type": "object",
+        "required": ["query"],
+        "description": "No reason is accepted",
+        "properties": {
+          "query": { "type": "string", "minLength": 3, "maxLength": 32, "description": "The start of a Discord name or id, trimmed; never logged" }
+        }
+      },
+      "MemberSearchPage": {
+        "type": "object",
+        "required": ["members"],
+        "properties": {
+          "members": { "type": "array", "maxItems": 10, "items": { "$ref": "#/components/schemas/MemberMatch" } }
+        }
+      },
+      "MemberMatch": {
+        "type": "object",
+        "required": ["id", "name", "avatarUrl", "lastActivityAt"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[0-9]{1,19}$", "description": "The Discord user id" },
+          "name": { "type": "string", "nullable": true, "description": "The display name; null when the member left the guild or Discord could not be read" },
+          "avatarUrl": { "type": "string", "nullable": true },
+          "lastActivityAt": { "type": "string", "format": "date-time", "nullable": true, "description": "The newest of the member's tickets and audit entries; null when there is none" }
         }
       }
     }

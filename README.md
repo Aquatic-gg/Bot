@@ -368,6 +368,9 @@ Lists are signed `POST` searches whose filters come from the signed body only (t
 | `POST /api/v1/admin/licenses/search` | `licenses.read` | `product` (slug), `state` (`active`, `suspended`, `expired`), `holder` (member id), `expiresBefore` (ISO-8601 instant, year 2000 to 2100), `sort` (`newest` default, `expiry`), `limit`, `cursor` |
 | `POST /api/v1/admin/subusers/search` | `licenses.read` | `holder`, `grantee`, `product`, `limit`, `before` |
 | `POST /api/v1/admin/punishments/search` | `licenses.read` | `limit`, `before` |
+| `POST /api/v1/admin/users/search` | `licenses.read` | `query` (required, 3 to 32 characters) |
+
+Member search finds up to 10 members whose Discord username, global name, nickname or id starts with `query` (a query of digits also matches ids by prefix), newest activity first (the newest of their tickets and audit entries). The answer is `{"members":[{"id","name","avatarUrl","lastActivityAt"}]}` with `id` a string; a member who left the guild has a null `name` and `avatarUrl`, and a member whose Discord id was erased is never returned. A Discord failure on a name query is `503 discord_unavailable`. The query stays in the signed body, is never logged, and the read is recorded as a `staff.member_search` access naming only the kinds of match (`name`, `id`).
 
 Writes:
 

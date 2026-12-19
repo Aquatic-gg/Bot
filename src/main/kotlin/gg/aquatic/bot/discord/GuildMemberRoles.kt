@@ -1,6 +1,7 @@
 package gg.aquatic.bot.discord
 
 import dev.minn.jda.ktx.coroutines.await
+import gg.aquatic.bot.staff.DirectoryMember
 import gg.aquatic.bot.staff.MemberRoles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,6 +31,43 @@ internal object GuildMemberRoles {
             throw failure
         } catch (failure: Exception) {
             logger.warn("Could not read {} member names: {}", ids.size, failure.javaClass.simpleName)
+            emptyMap()
+        }
+
+    /** Members whose username, global name or nickname starts with [prefix], or null when Discord did not answer in time. */
+    suspend fun search(guild: Guild, prefix: String, limit: Int): List<DirectoryMember>? =
+        try {
+            withTimeoutOrNull(TIMEOUT) {
+                guild.retrieveMembersByPrefix(prefix, limit).await()
+                    .filter { member ->
+                        listOfNotNull(member.user.name, member.user.globalName, member.nickname)
+                            .any { it.startsWith(prefix, ignoreCase = true) }
+                    }
+                    .map { DirectoryMember(it.idLong, it.effectiveName, it.effectiveAvatarUrl) }
+            } ?: run {
+                logger.warn("Searching members timed out after {}", TIMEOUT)
+                null
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            logger.warn("Could not search members: {}", failure.javaClass.simpleName)
+            null
+        }
+
+    suspend fun cards(guild: Guild, ids: Set<Long>): Map<Long, DirectoryMember> =
+        try {
+            withTimeoutOrNull(TIMEOUT) {
+                ids.chunked(NAME_CHUNK).flatMap { chunk -> guild.retrieveMembersByIds(false, *chunk.toLongArray()).await() }
+                    .associate { it.idLong to DirectoryMember(it.idLong, it.effectiveName, it.effectiveAvatarUrl) }
+            } ?: run {
+                logger.warn("Reading {} member cards timed out after {}", ids.size, TIMEOUT)
+                emptyMap()
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            logger.warn("Could not read {} member cards: {}", ids.size, failure.javaClass.simpleName)
             emptyMap()
         }
 

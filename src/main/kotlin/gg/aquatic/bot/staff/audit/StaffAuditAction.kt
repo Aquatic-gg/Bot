@@ -16,4 +16,5 @@ enum class StaffAuditAction(val key: String) {
     ACTIVE_PUNISHMENT_LIST("staff.active_punishment_list"),
     LISTING_VERSION_REFRESH("staff.listing_version_refresh"),
     REVIEW_LIST("staff.review_list"),
+    MEMBER_SEARCH("staff.member_search"),
 }

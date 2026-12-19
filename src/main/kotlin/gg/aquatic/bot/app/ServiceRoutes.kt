@@ -7,6 +7,7 @@ import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.service.StaffPermissionRoutes
 import gg.aquatic.bot.api.staff.AuditRoutes
 import gg.aquatic.bot.api.staff.LicenseAdminRoutes
+import gg.aquatic.bot.api.staff.MemberSearchRoutes
 import gg.aquatic.bot.api.staff.PunishmentRoutes
 import gg.aquatic.bot.api.staff.StaffListRoutes
 import gg.aquatic.bot.api.staff.ReviewAdminRoutes
@@ -18,6 +19,7 @@ import gg.aquatic.bot.audit.AuditQuery
 import gg.aquatic.bot.config.ServiceKeys
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.license.LicenseService
+import gg.aquatic.bot.lookup.MemberSearch
 import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.version.MarketplaceVersionService
@@ -53,6 +55,7 @@ object ServiceRoutes {
         reviewSearch: ReviewSearch,
         reviewModeration: ReviewModeration,
         reviewImporter: ReviewImporter,
+        memberSearch: MemberSearch,
         catalog: ProductCatalog,
         audit: RejectionAudit,
         trail: StaffAuditTrail,
@@ -74,6 +77,7 @@ object ServiceRoutes {
             AuditRoutes(signature, replay, directory, permissions, audits, catalog, audit, guard()),
             StaffListRoutes(signature, replay, directory, permissions, lists, catalog, audit, guard()),
             ReviewAdminRoutes(signature, replay, directory, permissions, reviewSearch, reviewModeration, reviewImporter, catalog, audit, guard()),
+            MemberSearchRoutes(signature, replay, directory, permissions, memberSearch, audit, guard()),
         )
     }
 }

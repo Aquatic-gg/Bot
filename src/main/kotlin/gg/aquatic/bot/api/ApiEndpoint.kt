@@ -33,4 +33,5 @@ enum class ApiEndpoint(val method: String, val path: String) {
     RESTORE_REVIEW("POST", "/api/v1/admin/reviews/{reviewId}/restore"),
     DELETE_REVIEW("DELETE", "/api/v1/admin/reviews/{reviewId}"),
     IMPORT_REVIEWS("POST", "/api/v1/admin/reviews/import"),
+    SEARCH_MEMBERS("POST", "/api/v1/admin/users/search"),
 }

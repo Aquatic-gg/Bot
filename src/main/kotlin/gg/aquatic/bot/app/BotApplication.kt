@@ -29,6 +29,7 @@ import gg.aquatic.bot.http.HealthRoutes
 import gg.aquatic.bot.http.HttpRoutes
 import gg.aquatic.bot.http.HttpServer
 import gg.aquatic.bot.discord.JdaDirectMessages
+import gg.aquatic.bot.discord.JdaMemberDirectory
 import gg.aquatic.bot.discord.JdaMemberModeration
 import gg.aquatic.bot.discord.JdaMemberStandings
 import gg.aquatic.bot.expiry.ExpiryJob
@@ -41,6 +42,7 @@ import gg.aquatic.bot.license.LicenseService
 import gg.aquatic.bot.license.LicenseStore
 import gg.aquatic.bot.license.LicenseSync
 import gg.aquatic.bot.lookup.LookupCommand
+import gg.aquatic.bot.lookup.MemberSearch
 import gg.aquatic.bot.lookup.StaffLists
 import gg.aquatic.bot.lookup.UserLookup
 import gg.aquatic.bot.marketplace.MarketplaceModule
@@ -369,6 +371,7 @@ class BotApplication(private val config: BotConfig) {
             ReviewSearch(storedReviews, checkNotNull(staffAuditTrail), clock),
             ReviewModeration(AuditedTransactions(database), storedReviews, clock),
             ReviewImporter(AuditedTransactions(database), storedReviews, productCatalog, clock),
+            MemberSearch(database, JdaMemberDirectory { discord.guild() }, checkNotNull(staffAuditTrail), clock),
             productCatalog,
             checkNotNull(rejectionAudit),
             checkNotNull(staffAuditTrail),
