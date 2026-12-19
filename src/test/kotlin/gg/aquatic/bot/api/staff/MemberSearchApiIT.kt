@@ -223,9 +223,9 @@ class MemberSearchApiIT {
 
         val found = members("cyn")
 
-        assertEquals(listOf("3002", "3001"), found.ids())
-        assertEquals(JsonNull, found[0].getValue("lastActivityAt"))
-        assertEquals("2020-01-01T00:00:00Z", found[1].getValue("lastActivityAt").jsonPrimitive.content)
+        assertEquals(listOf("3001", "3002"), found.ids())
+        assertEquals("2020-01-01T00:00:00Z", found[0].getValue("lastActivityAt").jsonPrimitive.content)
+        assertEquals(JsonNull, found[1].getValue("lastActivityAt"))
     }
 
     @Test
