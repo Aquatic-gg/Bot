@@ -219,9 +219,9 @@ class MemberSearchApiIT {
                 scope.record(AuditAction("staff.user_lookup"), AuditTarget(AuditTargetKind.ACCESS, 0L), null, null, 3002L)
             }
         }
-        directory.members = listOf(3001L, 3002L).map { DirectoryMember(it, "Cy$it", AVATAR) }
+        directory.members = listOf(3001L, 3002L).map { DirectoryMember(it, "Cyn$it", AVATAR) }
 
-        val found = members("cy")
+        val found = members("cyn")
 
         assertEquals(listOf("3002", "3001"), found.ids())
         assertEquals(JsonNull, found[0].getValue("lastActivityAt"))
