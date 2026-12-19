@@ -63,9 +63,9 @@ CREATE TABLE asset_unlock_grants (
     CONSTRAINT asset_unlock_grants_marketplace CHECK (marketplace IN ('BUILTBYBIT', 'SPIGOTMC', 'POLYMART'))
 );
 
--- One live grant per member and scope; asset_id NULL (the whole product) is folded to 0 so it takes part in the uniqueness.
+-- One live grant per member, scope and marketplace; asset_id NULL (the whole product) is folded to 0 and a NULL marketplace (staff) to '' so they take part in the uniqueness.
 CREATE UNIQUE INDEX asset_unlock_grants_live
-    ON asset_unlock_grants (member_discord_id, product_id, COALESCE(asset_id, 0))
+    ON asset_unlock_grants (member_discord_id, product_id, COALESCE(asset_id, 0), COALESCE(marketplace, ''))
     WHERE revoked_at IS NULL;
 CREATE INDEX asset_unlock_grants_product ON asset_unlock_grants (product_id, asset_id);
 

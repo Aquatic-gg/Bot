@@ -73,9 +73,9 @@ class AssetGrants(
             }
         }
 
-    /** Whether a live grant opens [assetId] of [productId] for the member. */
-    suspend fun has(memberDiscordId: Long, productId: Long, assetId: Long): Boolean = database.transaction {
-        liveOf(this, memberDiscordId).any { it.covers(productId, assetId) }
+    /** Whether a live grant opens [assetId] of [productId], reserved for [unlockMarketplace], for the member. */
+    suspend fun has(memberDiscordId: Long, productId: Long, assetId: Long, unlockMarketplace: Marketplace?): Boolean = database.transaction {
+        liveOf(this, memberDiscordId).any { it.covers(productId, assetId, unlockMarketplace) }
     }
 
     /** The live grants of the member, for the transaction the caller reads in. */

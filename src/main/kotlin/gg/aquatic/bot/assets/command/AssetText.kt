@@ -29,8 +29,10 @@ object AssetText {
         AssetPolicy.Decision.Downloadable -> if (asset.unlockMarketplace == null) "open" else "unlocked"
     }
 
-    fun line(asset: Asset, marker: String): String =
-        "**${asset.title}** v${asset.version}, ${asset.kind.name.lowercase(Locale.ROOT).replace('_', ' ')}, ${size(asset.file?.sizeBytes ?: 0)} - $marker".take(LINE_LIMIT)
+    fun line(asset: Asset, marker: String): String {
+        val version = if (asset.version.isBlank()) "" else " v${asset.version}"
+        return "**${asset.title}**$version, ${asset.kind.name.lowercase(Locale.ROOT).replace('_', ' ')}, ${size(asset.file?.sizeBytes ?: 0)} - $marker".take(LINE_LIMIT)
+    }
 
     fun listing(lines: List<String>): String = "$PICK\n${lines.joinToString("\n")}".take(LINES_LIMIT)
 
@@ -60,7 +62,7 @@ object AssetText {
         DownloadResult.Unavailable -> "Downloads are unavailable right now. Try again later."
         is DownloadResult.Link -> {
             val minutes = ((Duration.between(now, result.expiresAt).seconds + MINUTE - 1) / MINUTE).coerceAtLeast(1)
-            "Your download link expires in $minutes ${if (minutes == 1L) "minute" else "minutes"} and works only for you. Don't share it.\n<${result.uri}>"
+            "Your download link expires in $minutes ${if (minutes == 1L) "minute" else "minutes"}. It is meant for you only; don't share it.\n<${result.uri}>"
         }
     }
 

@@ -2227,7 +2227,7 @@
       "AuditTarget": {
         "type": "object",
         "required": ["kind"],
-        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), REVIEW has reviewId, ASSET has assetId, ACCESS has none",
+        "description": "PRODUCT has productId and slug (null when unknown), LICENSE has licenseId, USER has userId (null when erased), REVIEW has reviewId, ASSET has assetId (0 for a grant or revoke of a whole product, which names no single asset), ACCESS has none",
         "properties": {
           "kind": { "type": "string", "enum": ["PRODUCT", "LICENSE", "USER", "ACCESS", "REVIEW", "ASSET"] },
           "productId": { "type": "string" },
@@ -2549,7 +2549,7 @@
           "unlockMarketplace": { "type": "string", "enum": ["BUILTBYBIT", "SPIGOTMC", "POLYMART"], "nullable": true, "description": "Set exactly when access is REVIEW_LOCKED" },
           "file": { "allOf": [ { "$ref": "#/components/schemas/AssetFile" } ], "nullable": true, "description": "Null until an upload is completed; an asset without a file is not listed to members" },
           "downloadCount": { "type": "integer", "format": "int64", "description": "Links handed out over the asset's lifetime" },
-          "activeGrants": { "type": "integer", "format": "int64", "description": "Live grants that open the asset: its own and, when it is locked, the product-wide ones" },
+          "activeGrants": { "type": "integer", "format": "int64", "description": "Live grants that open the asset: its own and, when it is locked, the product-wide staff grants and the review grants of the marketplace the asset is locked to" },
           "archived": { "type": "boolean" },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" }

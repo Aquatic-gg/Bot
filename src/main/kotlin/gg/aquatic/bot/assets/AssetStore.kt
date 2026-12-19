@@ -16,6 +16,7 @@ import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNotNull
@@ -24,6 +25,7 @@ import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.javatime.CurrentTimestampWithTimeZone
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.time.Clock
@@ -267,14 +269,19 @@ class AssetStore(
             .limit(filter.limit)
             .map { it.toAsset() }
         if (assets.isEmpty()) return@transaction emptyList()
-        val live = AssetGrantTable.selectAll()
+        val total = AssetGrantTable.id.count()
+        val live = AssetGrantTable.select(AssetGrantTable.productId, AssetGrantTable.assetId, AssetGrantTable.marketplace, total)
             .where { (AssetGrantTable.productId inList assets.map { it.productId }.toSet()) and AssetGrantTable.revokedAt.isNull() }
-            .map { it[AssetGrantTable.productId] to it[AssetGrantTable.assetId] }
+            .groupBy(AssetGrantTable.productId, AssetGrantTable.assetId, AssetGrantTable.marketplace)
+            .map { Triple(it[AssetGrantTable.productId], it[AssetGrantTable.assetId], it[AssetGrantTable.marketplace]) to it[total] }
         assets.map { asset ->
-            val count = live.count { (product, grantAsset) ->
-                product == asset.productId && (grantAsset == asset.id || (grantAsset == null && asset.access == AssetAccess.REVIEW_LOCKED))
+            val count = live.sumOf { (scope, number) ->
+                val (product, grantAsset, marketplace) = scope
+                val opens = grantAsset == asset.id ||
+                    (grantAsset == null && asset.access == AssetAccess.REVIEW_LOCKED && (marketplace == null || marketplace == asset.unlockMarketplace?.name))
+                if (product == asset.productId && opens) number else 0L
             }
-            StaffAsset(asset, count.toLong())
+            StaffAsset(asset, count)
         }
     }
 
@@ -287,7 +294,7 @@ class AssetStore(
             AssetCandidate(
                 asset = asset,
                 licenses = held.filter { it.productId == asset.productId },
-                hasGrant = live.any { it.covers(asset.productId, asset.id) },
+                hasGrant = live.any { it.covers(asset.productId, asset.id, asset.unlockMarketplace) },
                 accessBlocked = blocks.blocks(asset.productId),
             )
         }

@@ -191,4 +191,19 @@ class AssetStoreIT {
         assertEquals(listOf(locked.id), store.staffList(AssetFilter(archived = false)).map { it.asset.id })
         assertEquals(listOf(locked.id), store.staffList(AssetFilter(before = open.id, limit = 1)).map { it.asset.id })
     }
+
+    @Test
+    fun `a review grant counts only for the assets locked to its marketplace and a staff product grant for all`() = runBlocking {
+        val crates = fixture.product("crates")
+        val bbb = fixture.asset(crates, AssetAccess.REVIEW_LOCKED, Marketplace.BUILTBYBIT)
+        val polymart = fixture.asset(crates, AssetAccess.REVIEW_LOCKED, Marketplace.POLYMART)
+        fixture.grants.grantFromReview(member, crates, Marketplace.BUILTBYBIT)
+
+        assertEquals(listOf(0L, 1L), store.staffList(AssetFilter(productId = crates)).map { it.activeGrants })
+
+        fixture.grants.grantStaff(fixture.staff, fixture.reason, 5L, crates, null)
+
+        val counts = store.staffList(AssetFilter(productId = crates)).associate { it.asset.id to it.activeGrants }
+        assertEquals(mapOf(bbb.id to 2L, polymart.id to 1L), counts)
+    }
 }
