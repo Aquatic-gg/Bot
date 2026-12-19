@@ -347,11 +347,13 @@ class TicketStore(
 
         /**
          * The statement behind [queuePage], or null when the filter cannot match anything (an assignee the bot has never seen,
-         * a category or product pair no product satisfies). A category and an assignee are resolved to product and subject ids
+         * a category or product pair no product satisfies, an opener unknown or erased). A category and an assignee are resolved to product and subject ids
          * first, so every filter lands on `tickets_status_product` or `tickets_status_claimer`; only `olderThan` is not indexed
-         * and walks the ids of its state newest first until the page fills. A category of several products reads the newest
-         * [limit] ids of each product ([productStreams]) and the page is those ids' rows, so the cost is that many index reads.
-         * The caller passes its page size plus one, so that is the page size plus one entry per product.
+         * and walks the ids of its state newest first until the page fills. A ticket id is the primary key; an opener is
+         * indexed by `tickets_open_by_opener` on open tickets and by `tickets_opener_newest` (V28) on every state. A category of
+         * several products, and a product or assignee over both states of `any`, read the newest [limit] ids of each
+         * status and product ([idStreams]) and the page is those ids' rows, so the cost is that many index reads.
+         * The caller passes its page size plus one, so that is the page size plus one entry per stream.
          */
         fun queueQuery(tx: JdbcTransaction, filter: TicketQueueFilter, before: Long?, limit: Int): Query? =
             tx.run {
@@ -369,19 +371,26 @@ class TicketStore(
                     SubjectTable.select(SubjectTable.id).where { SubjectTable.discordUserId eq discordId }
                         .singleOrNull()?.get(SubjectTable.id) ?: return@run null
                 }
-                val conditions = mutableListOf<Op<Boolean>>(TicketTable.status eq filter.state.status.name)
+                val openerSubject = filter.openerId?.let { discordId ->
+                    SubjectTable.select(SubjectTable.id).where { SubjectTable.discordUserId eq discordId }
+                        .singleOrNull()?.get(SubjectTable.id) ?: return@run null
+                }
+                val statuses = filter.state.statuses.map { it.name }
+                val streamed = statuses.size > 1 && (products != null || claimerSubject != null) || products != null && products.size > 1
+                val conditions = mutableListOf<Op<Boolean>>()
+                filter.ticketId?.let { conditions += TicketTable.id eq it }
+                openerSubject?.let { conditions += TicketTable.openerSubject eq it }
                 claimerSubject?.let { conditions += TicketTable.claimedBySubject eq it }
                 filter.openedBefore?.let { conditions += TicketTable.openedAt less it.utc() }
                 before?.let { conditions += TicketTable.id less it }
-                when {
-                    products == null -> Unit
-                    products.size == 1 -> conditions += TicketTable.productId eq products.first()
-                    else -> {
-                        val newest = productStreams(conditions, products, limit).flatMap { stream -> stream.map { it[TicketTable.id] } }
-                            .sortedDescending().take(limit)
-                        if (newest.isEmpty()) return@run null
-                        conditions += TicketTable.id inList newest
-                    }
+                if (streamed) {
+                    val newest = idStreams(conditions, statuses, products, limit).flatMap { stream -> stream.map { it[TicketTable.id] } }
+                        .sortedDescending().take(limit)
+                    if (newest.isEmpty()) return@run null
+                    conditions += TicketTable.id inList newest
+                } else {
+                    conditions += TicketTable.status inList statuses
+                    products?.let { conditions += TicketTable.productId eq it.first() }
                 }
                 TicketTable
                     .join(SubjectTable, JoinType.INNER, TicketTable.openerSubject, SubjectTable.id)
@@ -398,16 +407,20 @@ class TicketStore(
             }
 
         /**
-         * One statement per product of a category, each the [limit] newest matching ids of that product on
-         * `tickets_status_product`: that index cannot give one id-ordered stream across products, and a plain `product IN (...)`
-         * would be planned as a walk of the primary key that reads every closed ticket of other products on the way.
+         * One statement per status and product, each the [limit] newest matching ids on `tickets_status_product` (or
+         * `tickets_status_claimer` without products): those indexes lead with the status and cannot give one id-ordered stream
+         * across statuses or products, and a plain `IN (...)` would be planned as a walk of the primary key that reads every
+         * closed ticket of other products on the way.
          */
-        fun productStreams(conditions: List<Op<Boolean>>, products: Set<Long>, limit: Int): List<Query> =
-            products.map { product ->
-                TicketTable.select(TicketTable.id)
-                    .where(conditions.fold(TicketTable.productId eq product) { all, next -> all and next })
-                    .orderBy(TicketTable.id, SortOrder.DESC)
-                    .limit(limit)
+        fun idStreams(conditions: List<Op<Boolean>>, statuses: List<String>, products: Set<Long>?, limit: Int): List<Query> =
+            statuses.flatMap { status ->
+                (products ?: setOf(null)).map { product ->
+                    val scope = product?.let { (TicketTable.status eq status) and (TicketTable.productId eq it) } ?: (TicketTable.status eq status)
+                    TicketTable.select(TicketTable.id)
+                        .where(conditions.fold(scope) { all, next -> all and next })
+                        .orderBy(TicketTable.id, SortOrder.DESC)
+                        .limit(limit)
+                }
             }
 
         private fun Instant.utc(): OffsetDateTime = atOffset(ZoneOffset.UTC)

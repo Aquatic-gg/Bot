@@ -113,6 +113,10 @@ class TicketQueueRoutesTest {
             """{"category":"0"}""" to "category",
             """{"assignee":5}""" to "assignee",
             """{"before":"abc"}""" to "before",
+            """{"id":"abc"}""" to "id",
+            """{"id":"0"}""" to "id",
+            """{"opener":"12x"}""" to "opener",
+            """{"opener":5}""" to "opener",
             """{"product":"Bad Slug"}""" to "product",
             """{"olderThan":"yesterday"}""" to "olderThan",
             """{"olderThan":"1999-12-31T23:59:59Z"}""" to "olderThan",
@@ -145,6 +149,25 @@ class TicketQueueRoutesTest {
         assertEquals("""{"tickets":[],"nextBefore":null}""", response.bodyAsText())
         val filter = TicketQueueFilter(TicketQueueFilter.State.CLOSED, 7L, 3L, 4L, Instant.parse("2026-01-01T00:00:00Z"))
         coVerify(exactly = 1) { queue.list(Actor.Staff(STAFF), setOf(READER_ROLE), filter, 99L, 10, SEARCH) }
+    }
+
+    @Test
+    fun `an id or an opener without a state searches every state, with a state it is kept`() = testApplication {
+        serve()
+        coEvery { queue.list(any(), any(), any(), any(), any(), any()) } returns TicketPage(emptyList(), null)
+
+        for (body in listOf("""{"id":"41"}""", """{"opener":"900"}""", """{"id":"41","opener":"900","state":"any"}""")) {
+            assertEquals(HttpStatusCode.OK, call(HttpMethod.Post, SEARCH, body).status, body)
+        }
+        assertEquals(HttpStatusCode.OK, call(HttpMethod.Post, SEARCH, """{"id":"42","state":"closed"}""").status)
+        assertEquals(HttpStatusCode.OK, call(HttpMethod.Post, SEARCH, """{"state":"any"}""").status)
+
+        val anyState = TicketQueueFilter.State.ANY
+        coVerify(exactly = 1) { queue.list(any(), any(), TicketQueueFilter(anyState, ticketId = 41L), null, 25, SEARCH) }
+        coVerify(exactly = 1) { queue.list(any(), any(), TicketQueueFilter(anyState, openerId = 900L), null, 25, SEARCH) }
+        coVerify(exactly = 1) { queue.list(any(), any(), TicketQueueFilter(anyState, ticketId = 41L, openerId = 900L), null, 25, SEARCH) }
+        coVerify(exactly = 1) { queue.list(any(), any(), TicketQueueFilter(TicketQueueFilter.State.CLOSED, ticketId = 42L), null, 25, SEARCH) }
+        coVerify(exactly = 1) { queue.list(any(), any(), TicketQueueFilter(anyState), null, 25, SEARCH) }
     }
 
     @Test

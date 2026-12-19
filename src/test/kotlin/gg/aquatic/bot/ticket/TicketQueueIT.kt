@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import gg.aquatic.bot.product.ProductTable
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.QueryBuilder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
@@ -202,6 +203,8 @@ class TicketQueueIT {
             "closed and product" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, productId = rare) to listOf("tickets_status_product")),
             "closed and category" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = CATEGORY) to listOf("tickets_status_product")),
             "closed and assignee" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, assigneeId = 2L) to listOf("tickets_status_claimer")),
+            "opener in any state" to (TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 2L) to listOf("tickets_opener_newest")),
+            "opener on closed" to (TicketQueueFilter(TicketQueueFilter.State.CLOSED, openerId = 2L) to listOf("tickets_opener_newest")),
         )
 
         for ((name, case) in cases) {
@@ -214,11 +217,23 @@ class TicketQueueIT {
         }
 
         val several = TicketQueueFilter(TicketQueueFilter.State.CLOSED, categoryId = MULTI_CATEGORY)
-        val streams = explainStreams(setOf(scarce, scarcer))
+        val streams = explainStreams(emptyList(), listOf("CLOSED"), setOf(scarce, scarcer))
         assertEquals(2, streams.size)
         for (plan in streams) {
             assertTrue("tickets_status_product" in plan, "a product stream should use its index:\n$plan")
             assertFalse("tickets_pkey" in plan, "a product stream walks the primary key:\n$plan")
+        }
+        val any = listOf("OPEN", "CLOSED")
+        val byProduct = explainStreams(emptyList(), any, setOf(rare))
+        val byAssignee = explainStreams(listOf(TicketTable.claimedBySubject eq 2L), any, null)
+        assertEquals(2, byProduct.size)
+        assertEquals(2, byAssignee.size)
+        for (plan in byProduct) assertTrue("tickets_status_product" in plan && "tickets_pkey" !in plan, "an any stream walks its index:\n$plan")
+        for (plan in byAssignee) assertTrue("tickets_status_claimer" in plan && "tickets_pkey" !in plan, "an any stream walks its index:\n$plan")
+        for (filter in listOf(TicketQueueFilter(TicketQueueFilter.State.ANY, productId = rare), TicketQueueFilter(TicketQueueFilter.State.ANY, assigneeId = 2L))) {
+            val anyPage = explain(filter)
+            assertTrue("Index Cond: (id = ANY" in anyPage, "the any page should fetch its few ids by key:\n$anyPage")
+            assertFalse("Seq Scan on tickets" in anyPage, "the any page scans the table:\n$anyPage")
         }
         val page = explain(several)
         assertTrue("Index Cond: (id = ANY" in page, "the page should fetch its few ids by key:\n$page")
@@ -230,9 +245,9 @@ class TicketQueueIT {
         assertTrue(rows.all { it.productId in setOf(scarce, scarcer) })
     }
 
-    private fun explainStreams(products: Set<Long>): List<String> = runBlocking {
+    private fun explainStreams(conditions: List<Op<Boolean>>, statuses: List<String>, products: Set<Long>?): List<String> = runBlocking {
         fixtures.database.transaction {
-            TicketStore.productStreams(listOf(TicketTable.status eq "CLOSED"), products, 26).map { query ->
+            TicketStore.idStreams(conditions, statuses, products, 26).map { query ->
                 val lines = mutableListOf<String>()
                 exec("EXPLAIN ${query.prepareSQL(QueryBuilder(false))}", explicitStatementType = StatementType.SELECT) { rs ->
                     while (rs.next()) lines += rs.getString(1)
@@ -263,6 +278,89 @@ class TicketQueueIT {
         assertEquals("state,category,assignee", event.detail)
         assertNull(event.subjectId)
         assertEquals(PATH, event.path)
+    }
+
+    @Test
+    fun `an id finds a closed ticket in any state, an unknown id and a pending ticket give an empty page`() {
+        val ticket = open(951L)
+        runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) } }
+        val pending = assertIs<OpenResult.Opened>(runBlocking { store.open(fixtures.newTicket(952L, crates)) }).ticket
+        val anyState = TicketQueueFilter.State.ANY
+
+        assertEquals(listOf(ticket.id), list(TicketQueueFilter(anyState, ticketId = ticket.id)).tickets.map { it.id })
+        assertEquals(emptyList(), list(TicketQueueFilter(TicketQueueFilter.State.OPEN, ticketId = ticket.id)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(anyState, ticketId = 987_654L)).tickets)
+        assertEquals(emptyList(), list(TicketQueueFilter(anyState, ticketId = pending.id)).tickets)
+    }
+
+    @Test
+    fun `an opener lists open and closed tickets newest first across pages and never another member's`() {
+        val first = open(961L)
+        val other = open(962L)
+        val second = open(961L)
+        runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, first.id, STAFF, CloseKind.STAFF) } }
+        val third = open(961L)
+        val filter = TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 961L)
+
+        val one = list(filter, limit = 2)
+        val two = list(filter, before = one.nextBefore, limit = 2)
+
+        assertEquals(listOf(third.id, second.id), one.tickets.map { it.id })
+        assertEquals(listOf(first.id), two.tickets.map { it.id })
+        assertNull(two.nextBefore)
+        assertFalse(other.id in (one.tickets + two.tickets).map { it.id })
+        assertEquals(emptyList(), list(TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 999_999L)).tickets)
+    }
+
+    @Test
+    fun `any state on one product merges open and closed tickets newest first across pages without a pending one`() {
+        val claim = { id: Long -> runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.claim(it, id, STAFF) } } }
+        val close = { id: Long -> runBlocking { fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, id, STAFF, CloseKind.STAFF) } } }
+        val unclaimed = open(991L)
+        val claimedOpen = open(992L).also { claim(it.id) }
+        val claimedClosed = open(993L).also { claim(it.id); close(it.id) }
+        val closed = open(994L).also { close(it.id) }
+        val pending = assertIs<OpenResult.Opened>(runBlocking { store.open(fixtures.newTicket(995L, crates)) }).ticket
+        val newest = open(996L).also { claim(it.id) }
+        val elsewhere = fixtures.product("wings")
+        runBlocking { store.open(fixtures.newTicket(997L, elsewhere)) }
+
+        fun pages(filter: TicketQueueFilter): List<TicketPage> {
+            val result = mutableListOf(list(filter, limit = 2))
+            while (result.last().nextBefore != null) result += list(filter, before = result.last().nextBefore, limit = 2)
+            return result
+        }
+        val all = pages(TicketQueueFilter(TicketQueueFilter.State.ANY, productId = crates))
+        val claimed = pages(TicketQueueFilter(TicketQueueFilter.State.ANY, productId = crates, assigneeId = STAFF))
+
+        assertEquals(listOf(listOf(newest.id, closed.id), listOf(claimedClosed.id, claimedOpen.id), listOf(unclaimed.id)), all.map { page -> page.tickets.map { it.id } })
+        assertEquals(listOf(listOf(newest.id, claimedClosed.id), listOf(claimedOpen.id)), claimed.map { page -> page.tickets.map { it.id } })
+        assertFalse(pending.id in (all + claimed).flatMap { page -> page.tickets.map { it.id } })
+        assertNull(all.last().nextBefore)
+        assertNull(claimed.last().nextBefore)
+    }
+
+    @Test
+    fun `an erased opener is never matched by the id it had`() {
+        val ticket = open(971L)
+        runBlocking {
+            fixtures.audited.write(Actor.Staff(STAFF), fixtures.reason) { store.close(it, ticket.id, STAFF, CloseKind.STAFF) }
+            erasure.transcripts.save(ticket, ThreadHistory(listOf(TranscriptLine(fixtures.clock.instant(), "Sam", "hello", authorId = 971L)), truncated = false))
+            erasure.transcripts.settle(ticket.id, TranscriptState.DELIVERED)
+            assertEquals(ErasureResult.ERASED, erasure.confirm(erasure.request(971L), STAFF, true))
+        }
+
+        assertEquals(emptyList(), list(TicketQueueFilter(TicketQueueFilter.State.ANY, openerId = 971L)).tickets)
+    }
+
+    @Test
+    fun `an id and an opener are recorded as kinds, never as values`() {
+        val ticket = open(981L)
+
+        list(TicketQueueFilter(TicketQueueFilter.State.ANY, ticketId = ticket.id, openerId = 981L))
+
+        val event = trail.of(StaffAuditAction.TICKET_LIST).single()
+        assertEquals("state,id,opener", event.detail)
     }
 
     private companion object {

@@ -275,8 +275,8 @@ class OpenApiContractTest {
         assertEquals(row.keys, requiredNames("TicketRow"))
         assertEquals(member.keys, propertyNames("TicketMember"))
         assertEquals(member.keys, requiredNames("TicketMember"))
-        for ((schema, field) in listOf("TicketSearchRequest" to "state", "TicketRow" to "state")) {
-            assertEquals(listOf("open", "closed"), property(schema, field).getValue("enum").jsonArray.map { it.jsonPrimitive.content }, schema)
+        for ((schema, expected) in listOf("TicketSearchRequest" to listOf("open", "closed", "any"), "TicketRow" to listOf("open", "closed"))) {
+            assertEquals(expected, property(schema, "state").getValue("enum").jsonArray.map { it.jsonPrimitive.content }, schema)
         }
     }
 
