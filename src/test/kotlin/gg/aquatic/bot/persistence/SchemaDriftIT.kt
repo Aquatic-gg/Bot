@@ -4,6 +4,7 @@ import gg.aquatic.bot.assets.AssetDownloadTable
 import gg.aquatic.bot.assets.AssetTable
 import gg.aquatic.bot.assets.AssetUploadTable
 import gg.aquatic.bot.assets.grant.AssetGrantTable
+import gg.aquatic.bot.assets.unlock.ReviewCheckTable
 import gg.aquatic.bot.audit.AuditTable
 import gg.aquatic.bot.audit.SubjectTable
 import gg.aquatic.bot.expiry.LicenseNoticeTable
@@ -45,7 +46,7 @@ class SchemaDriftIT {
         TicketTable, TicketTranscriptTable, ProductStatsTable, ShowcaseMessageTable, ReleaseClaimTable,
         MarketplacePurchaseTable, MarketplacePollStateTable, VerificationReviewTable,
         ReviewFeedTable, ReviewSourceTable, ErasureRequestTable, ErasedPaymentTable, ErasureCutoffTable, TranscriptPartTable,
-        MarketplaceVersionTable, ReviewTable, AssetTable, AssetUploadTable, AssetDownloadTable, AssetGrantTable,
+        MarketplaceVersionTable, ReviewTable, AssetTable, AssetUploadTable, AssetDownloadTable, AssetGrantTable, ReviewCheckTable,
     )
 
     @Test
