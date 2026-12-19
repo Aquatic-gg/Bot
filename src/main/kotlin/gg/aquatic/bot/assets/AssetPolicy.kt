@@ -25,8 +25,9 @@ object AssetPolicy {
     private val VISIBLE = setOf(LicenseState.ACTIVE, LicenseState.EXPIRED)
 
     /**
-     * [licenses] are the member's, only those of the asset's product count. [hasGrant] is a live grant of the asset or of
-     * its whole product; [accessBlocked] is an active license suspension or blacklist that reaches the asset's product.
+     * [licenses] are the member's, only those of the asset's product count. [hasGrant] is a live grant that covers the asset
+     * (AssetGrant.covers: a review grant only reaches the assets locked to its marketplace);
+     * [accessBlocked] is an active license suspension or blacklist that reaches the asset's product.
      */
     fun of(licenses: Collection<License>, asset: Asset, hasGrant: Boolean, accessBlocked: Boolean, now: Instant): Decision {
         if (accessBlocked || asset.archived || asset.file == null) return Decision.Hidden
