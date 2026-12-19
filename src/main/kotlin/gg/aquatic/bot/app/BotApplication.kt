@@ -8,6 +8,7 @@ import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.api.OpenApiRoutes
 import gg.aquatic.bot.api.hook.KtorHookTransport
 import gg.aquatic.bot.api.service.RejectionAudit
+import gg.aquatic.bot.api.staff.AssetAdminServices
 import gg.aquatic.bot.api.hook.RebuildHook
 import gg.aquatic.bot.api.read.CatalogCache
 import gg.aquatic.bot.api.read.PublicProductRoutes
@@ -387,6 +388,7 @@ class BotApplication(private val config: BotConfig) {
             checkNotNull(rejectionAudit),
             checkNotNull(staffAuditTrail),
             marketplace?.versions,
+            AssetAdminServices(assets.store, assets.grants, assets.storage, config.assets.maxBytes),
             config.api.trustProxy,
             Clock.systemUTC(),
         )

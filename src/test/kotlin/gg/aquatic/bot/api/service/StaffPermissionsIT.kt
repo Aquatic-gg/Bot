@@ -1,5 +1,6 @@
 package gg.aquatic.bot.api.service
 
+import gg.aquatic.bot.api.staff.AssetAdminServices
 import gg.aquatic.bot.app.ServiceRoutes
 import gg.aquatic.bot.audit.AuditQuery
 import gg.aquatic.bot.audit.AuditedTransactions
@@ -77,6 +78,7 @@ class StaffPermissionsIT {
             RejectionAudit(RecordingAuditTrail(), clock),
             RecordingAuditTrail(),
             null,
+            AssetAdminServices(mockk(), mockk(), mockk(), 1L),
             config.api.trustProxy,
             clock,
         )

@@ -38,6 +38,8 @@ enum class ApiError(val code: String, val status: HttpStatusCode) {
     REVIEW_VISIBLE("review_visible", HttpStatusCode.Conflict),
     REVIEW_DELETED("review_deleted", HttpStatusCode.Conflict),
     INVALID_ROWS("invalid_rows", HttpStatusCode.BadRequest),
+    FILE_MISMATCH("file_mismatch", HttpStatusCode.UnprocessableEntity),
+    UPLOAD_EXPIRED("upload_expired", HttpStatusCode.Conflict),
     ;
 
     /** Body `{"error":"<code>"}`, plus `"field"` when the error is about one request field. */
