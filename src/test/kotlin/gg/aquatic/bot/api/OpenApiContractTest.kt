@@ -21,6 +21,7 @@ import gg.aquatic.bot.api.staff.AssetAdminRoutes
 import gg.aquatic.bot.api.staff.AssetAdminServices
 import gg.aquatic.bot.api.staff.AuditRoutes
 import gg.aquatic.bot.api.read.ReviewJson
+import gg.aquatic.bot.api.staff.MemberSearchRoutes
 import gg.aquatic.bot.api.staff.PunishmentRoutes
 import gg.aquatic.bot.api.staff.ReviewAdminJson
 import gg.aquatic.bot.api.staff.ReviewAdminRoutes
@@ -38,6 +39,8 @@ import gg.aquatic.bot.license.LicenseStatus
 import gg.aquatic.bot.lookup.ActivePunishmentRow
 import gg.aquatic.bot.lookup.LicenseDetail
 import gg.aquatic.bot.lookup.LicenseRow
+import gg.aquatic.bot.lookup.MemberMatch
+import gg.aquatic.bot.lookup.MemberSearch
 import gg.aquatic.bot.lookup.Page
 import gg.aquatic.bot.lookup.SubuserRow
 import gg.aquatic.bot.lookup.StaffLists
@@ -164,6 +167,7 @@ class OpenApiContractTest {
         mockk<ReviewSearch>(),
         mockk<ReviewModeration>(),
         mockk<ReviewImporter>(),
+        mockk<MemberSearch>(),
         mockk<ProductCatalog>(),
         RejectionAudit(RecordingAuditTrail(), MutableClock()),
         RecordingAuditTrail(),
@@ -272,6 +276,19 @@ class OpenApiContractTest {
         for ((schema, expected) in listOf("TicketSearchRequest" to listOf("open", "closed", "any"), "TicketRow" to listOf("open", "closed"))) {
             assertEquals(expected, property(schema, "state").getValue("enum").jsonArray.map { it.jsonPrimitive.content }, schema)
         }
+    }
+
+    @Test
+    fun `the member search schemas match the request field and the wire format, all rendered keys required`() {
+        val wire = StaffJson.memberMatches(listOf(MemberMatch(5, "Sam", "https://cdn.example/a.png", Instant.EPOCH)))
+        val member = wire.getValue("members").jsonArray.single().jsonObject
+
+        assertEquals(MemberSearchRoutes.FIELDS, propertyNames("MemberSearchRequest"))
+        assertEquals(MemberSearchRoutes.FIELDS, requiredNames("MemberSearchRequest"))
+        assertEquals(wire.keys, propertyNames("MemberSearchPage"))
+        assertEquals(wire.keys, requiredNames("MemberSearchPage"))
+        assertEquals(member.keys, propertyNames("MemberMatch"))
+        assertEquals(member.keys, requiredNames("MemberMatch"))
     }
 
     @Test

@@ -11,6 +11,7 @@ import gg.aquatic.bot.license.License
 import gg.aquatic.bot.lookup.ActivePunishmentRow
 import gg.aquatic.bot.lookup.LicenseDetail
 import gg.aquatic.bot.lookup.LicenseRow
+import gg.aquatic.bot.lookup.MemberMatch
 import gg.aquatic.bot.lookup.Page
 import gg.aquatic.bot.lookup.PunishmentHistory
 import gg.aquatic.bot.lookup.SubuserRow
@@ -207,6 +208,23 @@ object StaffJson {
                 },
             ),
             "nextBefore" to next(page),
+        ),
+    )
+
+    fun memberMatches(matches: List<MemberMatch>): JsonObject = JsonObject(
+        linkedMapOf(
+            "members" to JsonArray(
+                matches.map {
+                    JsonObject(
+                        linkedMapOf(
+                            "id" to id(it.id),
+                            "name" to (it.name?.let(::JsonPrimitive) ?: JsonNull),
+                            "avatarUrl" to (it.avatarUrl?.let(::JsonPrimitive) ?: JsonNull),
+                            "lastActivityAt" to instant(it.lastActivityAt),
+                        ),
+                    )
+                },
+            ),
         ),
     )
 
