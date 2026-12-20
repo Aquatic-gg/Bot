@@ -970,7 +970,7 @@
     "/api/v1/admin/reviews/search": {
       "post": {
         "operationId": "searchReviews",
-        "summary": "One page of stored reviews of any state, newest first; needs reviews.moderate. Filters (product, rating, state, origin, limit 1 to 50, cursor) come from the signed body only and the body takes no reason. The read is recorded as a staff access (staff.review_list) that names the filter kinds only",
+        "summary": "One page of stored reviews of any state, newest first; needs reviews.moderate. Filters (product, rating, state, origin, limit 1 to 50, cursor) come from the signed body only and the body takes no reason. The read is recorded as a staff access (staff.review_list) that names the filter kinds only; every read writes one row, so a retried read adds a row",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
@@ -1098,7 +1098,7 @@
     "/api/v1/admin/assets/search": {
       "post": {
         "operationId": "searchAssets",
-        "summary": "One page of free assets, newest first, archived ones included unless archived is false; needs assets.read. Filters and paging come from the signed body only (a query string has no effect) and the body takes no reason. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. nextCursor is set when the page is full; the next page may be empty. The read is recorded as a staff access (staff.asset_list) that names the filter kinds only",
+        "summary": "One page of free assets, newest first, archived ones included unless archived is false, narrowed by product, archived, kind and access; needs assets.read. Filters and paging come from the signed body only (a query string has no effect) and the body takes no reason. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. nextCursor is set when the page is full; the next page may be empty. The read is recorded as a staff access (staff.asset_list) that names the filter kinds only",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
@@ -1250,7 +1250,7 @@
     "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete": {
       "post": {
         "operationId": "completeAssetUpload",
-        "summary": "Check the uploaded object against the declared size and SHA-256 and attach it as the asset's file; needs assets.manage and a reason. A missing object, or one that differs, answers 422 file_mismatch; a differing object is deleted and the upload fails for good, a missing one can be completed again after the PUT. A file replaced by this call is deleted only after every link to it has expired. A finished or failed upload answers 409 nothing_to_change, an upload past its 15 minutes 409 upload_expired. Without an object store, or while it cannot be read, 503 unavailable",
+        "summary": "Check the uploaded object against the declared size and SHA-256 and attach it as the asset's file; needs assets.manage and a reason. A missing object answers 422 file_missing and the upload stays pending, so it can be completed again after the PUT; an object whose size or SHA-256 differs answers 422 file_mismatch, is deleted and the upload fails for good. A file replaced by this call is deleted only after every link to it has expired. A finished or failed upload answers 409 nothing_to_change, an upload past its 15 minutes 409 upload_expired. Without an object store, or while it cannot be read, 503 unavailable",
         "parameters": [
           { "$ref": "#/components/parameters/AssetId" },
           { "$ref": "#/components/parameters/UploadId" },
@@ -1519,7 +1519,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "FileMismatch": {
-        "description": "file_mismatch: the uploaded object is missing or its size or SHA-256 differs from the declared one",
+        "description": "file_mismatch (the uploaded object's size or SHA-256 differs from the declared one; the object is deleted and the upload fails) or file_missing (no object in the bucket yet; the upload stays pending)",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "ReviewVisible": {
@@ -2643,6 +2643,8 @@
         "properties": {
           "product": { "type": "string", "description": "Product slug, archived ones included; an unknown slug answers 404" },
           "archived": { "type": "boolean", "description": "True lists archived assets only, false the others, absent both" },
+          "kind": { "type": "string", "enum": ["CONFIG", "SCHEMATIC", "RESOURCE_PACK", "MODEL", "OTHER"], "description": "Only assets of this kind; another value answers 400 invalid_field" },
+          "access": { "type": "string", "enum": ["OPEN", "REVIEW_LOCKED"], "description": "Only assets with this access; another value answers 400 invalid_field" },
           "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "A limit over 50 answers 400 invalid_field and is audited" },
           "cursor": { "type": "string" }
         }

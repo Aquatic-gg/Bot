@@ -577,6 +577,8 @@ class OpenApiContractTest {
         assertEquals(AssetAdminRoutes.GRANT_FIELDS + WriteBody.REASON, propertyNames("AssetGrantRequest"))
         assertEquals(AssetAdminRoutes.SEARCH_CHECKS_FIELDS, propertyNames("AssetReviewCheckSearchRequest"))
         assertEquals(setOf(WriteBody.REASON), propertyNames("ReasonOnly"))
+        assertEnum("AssetSearchRequest", "kind", AssetKind.entries)
+        assertEnum("AssetSearchRequest", "access", AssetAccess.entries)
         assertEnum("AssetCreateRequest", "kind", AssetKind.entries)
         assertEnum("AssetCreateRequest", "access", AssetAccess.entries)
         assertEnum("AssetCreateRequest", "unlockMarketplace", Marketplace.entries)
@@ -642,6 +644,7 @@ class OpenApiContractTest {
             "/api/v1/admin/assets/{assetId}/restore" to ApiError.NOTHING_TO_CHANGE,
             "/api/v1/admin/assets/{assetId}/upload" to ApiError.ALREADY_ARCHIVED,
             "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.FILE_MISMATCH,
+            "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.FILE_MISSING,
             "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.UPLOAD_EXPIRED,
             "/api/v1/admin/assets/{assetId}/uploads/{uploadId}/complete" to ApiError.NOTHING_TO_CHANGE,
             "/api/v1/admin/asset-grants" to ApiError.ALREADY_GRANTING,
@@ -786,6 +789,8 @@ class OpenApiContractTest {
             ApiError.REVIEW_VISIBLE,
             ApiError.REVIEW_DELETED,
             ApiError.INVALID_ROWS,
+            ApiError.FILE_MISMATCH,
+            ApiError.FILE_MISSING,
         )
         for (error in codes) {
             assertEquals(true, error.code in documented, error.code)

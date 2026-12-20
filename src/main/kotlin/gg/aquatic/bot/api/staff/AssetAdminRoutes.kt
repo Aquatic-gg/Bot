@@ -186,9 +186,16 @@ class AssetAdminRoutes(
         val slug = body.optionalString(PRODUCT)?.let(::slug)
         val product = slug?.let { catalog.admin(it) ?: return Reply.Refused(ApiError.NOT_FOUND) }
         val before = body.optionalString(CURSOR)?.let { PathParams.id(it, CURSOR) }
-        val filter = AssetFilter(product?.id, body.optionalBoolean(ARCHIVED), before, limit)
+        val kind = body.optionalString(KIND)?.let { enumOf<AssetKind>(it, KIND) }
+        val access = body.optionalString(ACCESS)?.let { enumOf<AssetAccess>(it, ACCESS) }
+        val filter = AssetFilter(product?.id, body.optionalBoolean(ARCHIVED), before, limit, kind = kind, access = access)
         val page = services.store.staffList(filter)
-        recordAccess(caller, StaffAuditAction.ASSET_LIST, endpoint, listOfNotNull(PRODUCT.takeIf { slug != null }, ARCHIVED.takeIf { filter.archived != null }))
+        recordAccess(caller, StaffAuditAction.ASSET_LIST, endpoint, listOfNotNull(
+            PRODUCT.takeIf { slug != null },
+            ARCHIVED.takeIf { filter.archived != null },
+            KIND.takeIf { kind != null },
+            ACCESS.takeIf { access != null },
+        ))
         return Reply.Ok(AssetAdminJson.assetPage(page, slugs(), page.lastOrNull()?.asset?.id.takeIf { page.size == limit }))
     }
 
@@ -256,7 +263,7 @@ class AssetAdminRoutes(
                 services.store.failUpload(uploadId)
                 return Reply.Refused(ApiError.FILE_MISMATCH)
             }
-            StoredCheck.MISSING -> return Reply.Refused(ApiError.FILE_MISMATCH)
+            StoredCheck.MISSING -> return Reply.Refused(ApiError.FILE_MISSING)
             StoredCheck.UNAVAILABLE -> return Reply.Refused(ApiError.UNAVAILABLE)
         }
         return when (val done = services.store.completeUpload(caller.actor, reason, uploadId)) {
@@ -408,7 +415,7 @@ class AssetAdminRoutes(
         private val UPLOAD_TTL: Duration = Duration.ofMinutes(15)
 
         /** The body fields each route reads, without the reason; the contract test holds the spec to them. */
-        val SEARCH_ASSETS_FIELDS = setOf(PRODUCT, ARCHIVED, LIMIT, CURSOR)
+        val SEARCH_ASSETS_FIELDS = setOf(PRODUCT, ARCHIVED, KIND, ACCESS, LIMIT, CURSOR)
         val CREATE_FIELDS = setOf(PRODUCT, TITLE, DESCRIPTION, VERSION, KIND, ACCESS, UNLOCK_MARKETPLACE)
         val UPDATE_FIELDS = setOf(TITLE, DESCRIPTION, VERSION, KIND, ACCESS, UNLOCK_MARKETPLACE)
         val UPLOAD_FIELDS = setOf(FILE_NAME, SIZE, SHA256)
