@@ -35,7 +35,6 @@ enum class ApiError(val code: String, val status: HttpStatusCode) {
     PROTECTED_MEMBER("protected_member", HttpStatusCode.Forbidden),
     OUTRANKED("outranked", HttpStatusCode.Forbidden),
     NOT_IN_GUILD("not_in_guild", HttpStatusCode.Conflict),
-    REVIEW_VISIBLE("review_visible", HttpStatusCode.Conflict),
     REVIEW_DELETED("review_deleted", HttpStatusCode.Conflict),
     INVALID_ROWS("invalid_rows", HttpStatusCode.BadRequest),
     FILE_MISMATCH("file_mismatch", HttpStatusCode.UnprocessableEntity),

@@ -386,7 +386,7 @@ class BotApplication(private val config: BotConfig) {
             checkNotNull(staffLists),
             ReviewSearch(storedReviews, checkNotNull(staffAuditTrail), clock),
             ReviewModeration(AuditedTransactions(database), storedReviews, clock),
-            ReviewImporter(AuditedTransactions(database), storedReviews, productCatalog, clock),
+            ReviewImporter(AuditedTransactions(database), storedReviews, clock),
             MemberSearch(database, JdaMemberDirectory { discord.guild() }, checkNotNull(staffAuditTrail), clock),
             productCatalog,
             checkNotNull(rejectionAudit),
@@ -403,7 +403,7 @@ class BotApplication(private val config: BotConfig) {
         HealthRoutes(healthCheck),
         verify?.routes,
         PublicProductRoutes(catalogCache, apiGuard),
-        PublicReviewRoutes(storedReviews, productCatalog, apiGuard),
+        PublicReviewRoutes(storedReviews, apiGuard),
         OpenApiRoutes(apiGuard),
         releaseAnnouncer?.let { announcer ->
             ReleaseWebhookRoutes(

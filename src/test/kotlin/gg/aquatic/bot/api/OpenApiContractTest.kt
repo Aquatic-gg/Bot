@@ -63,13 +63,10 @@ import gg.aquatic.bot.punishment.PunishmentEndKind
 import gg.aquatic.bot.punishment.MemberStandings
 import gg.aquatic.bot.punishment.PunishmentService
 import gg.aquatic.bot.punishment.PunishmentType
-import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.reviews.ModerationMark
 import gg.aquatic.bot.reviews.Review
 import gg.aquatic.bot.reviews.ReviewAggregate
-import gg.aquatic.bot.reviews.ReviewOrigin
 import gg.aquatic.bot.reviews.ReviewPage
-import gg.aquatic.bot.reviews.ReviewProduct
 import gg.aquatic.bot.reviews.ReviewState
 import gg.aquatic.bot.reviews.importing.ImportProblem
 import gg.aquatic.bot.reviews.importing.ImportRow
@@ -218,7 +215,7 @@ class OpenApiContractTest {
         application {
             val root = routing {
                 with(PublicProductRoutes(cache, guard)) { install() }
-                with(PublicReviewRoutes(mockk<ReviewStore>(), mockk<ProductCatalog>(), guard)) { install() }
+                with(PublicReviewRoutes(mockk<ReviewStore>(), guard)) { install() }
                 with(OpenApiRoutes(guard)) { install() }
                 serviceRoutes().forEach { with(it) { install() } }
             }
@@ -227,6 +224,22 @@ class OpenApiContractTest {
         startApplication()
 
         assertEquals(ApiEndpoint.entries.map { "${it.method} ${it.path}" }.toSet(), installed)
+    }
+
+    @Test
+    fun `the product review route of the removed feed is not installed`() = testApplication {
+        val guard = ApiRateGuard(MutableClock(), trustProxy = false, perClient = 10, total = 10)
+        val cache = CatalogCache(MutableClock()) { emptyList() }
+        application {
+            routing {
+                with(PublicProductRoutes(cache, guard)) { install() }
+                with(PublicReviewRoutes(mockk<ReviewStore>(), guard)) { install() }
+                with(OpenApiRoutes(guard)) { install() }
+                serviceRoutes().forEach { with(it) { install() } }
+            }
+        }
+
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/products/crates/reviews").status)
     }
 
     @Test
@@ -431,15 +444,13 @@ class OpenApiContractTest {
     }
 
     private val posted = Instant.parse("2026-03-01T10:00:00Z")
-    private val aquaReviews = ReviewProduct(7, "aqua", "Aqua")
 
     private fun rated(state: ReviewState = ReviewState.VISIBLE, mark: ModerationMark? = null) = Review(
-        41, ReviewOrigin.MARKETPLACE, Marketplace.BUILTBYBIT, "ref-secret", aquaReviews, 5, "Great plugin", "Kara", posted, posted,
-        "https://example.com/review", true, state, mark, true, posted,
+        41, 5, "Great plugin", "Kara", posted, posted, state, mark, posted,
     )
 
     private fun bare(text: String?) = Review(
-        42, ReviewOrigin.IMPORTED, null, null, null, null, text, null, null, posted, null, false, ReviewState.VISIBLE, null, false, posted,
+        42, null, text, null, null, posted, ReviewState.VISIBLE, null, posted,
     )
 
     private fun isNullable(schema: String, field: String): Boolean {
@@ -459,24 +470,15 @@ class OpenApiContractTest {
     @Test
     fun `the public review pages match their schemas, headers and nullability`() = testApplication {
         val store = mockk<ReviewStore>()
-        val catalog = mockk<ProductCatalog>()
-        val stamp = OffsetDateTime.parse("2026-01-01T00:00:00Z")
-        coEvery { store.publicPage(any(), any(), any()) } returns ReviewPage(listOf(rated(), bare("Fine")), ReviewCursor(posted, 41))
-        coEvery { store.aggregate(any()) } returns ReviewAggregate(2, 1, mapOf(5 to 1))
-        coEvery { store.aggregatesByProduct() } returns mapOf(aquaReviews to ReviewAggregate(2, 1, mapOf(5 to 1)))
-        coEvery { catalog.admin("aqua") } returns Product(7, "aqua", "Aqua", 55L, 66L, null, null, ProductStatus.ACTIVE, stamp, stamp, emptyList())
+        coEvery { store.publicPage(any(), any()) } returns ReviewPage(listOf(rated(), bare("Fine")), ReviewCursor(posted, 41))
+        coEvery { store.aggregate() } returns ReviewAggregate(2, 1, mapOf(5 to 1))
         val guard = ApiRateGuard(MutableClock(), trustProxy = false, perClient = 10, total = 10)
-        application { routing { with(PublicReviewRoutes(store, catalog, guard)) { install() } } }
+        application { routing { with(PublicReviewRoutes(store, guard)) { install() } } }
 
         val all = client.get(ApiEndpoint.LIST_REVIEWS.path)
-        val one = client.get("/api/v1/products/aqua/reviews")
         val page = Json.parseToJsonElement(all.bodyAsText()).jsonObject
-        val product = Json.parseToJsonElement(one.bodyAsText()).jsonObject
 
         assertShape("ReviewPage", page)
-        assertShape("ProductReviewPage", product)
-        assertShape("ReviewProduct", product.getValue("product").jsonObject)
-        assertShape("ReviewProductAggregate", page.getValue("products").jsonArray.single().jsonObject)
         for (review in page.getValue("reviews").jsonArray.map { it.jsonObject }) assertShape("Review", review)
         val aggregate = page.getValue("aggregate").jsonObject
         assertShape("ReviewAggregate", aggregate)
@@ -485,15 +487,10 @@ class OpenApiContractTest {
         assertEquals(setOf("1", "2", "3", "4", "5"), aggregate.getValue("stars").jsonObject.keys)
         assertEquals(setOf("1", "2", "3", "4", "5"), property("ReviewAggregate", "stars").getValue("properties").jsonObject.keys)
         assertEquals(true, isNullable("ReviewAggregate", "average"))
-        val review = page.getValue("reviews").jsonArray.first().jsonObject
-        assertEquals(Marketplace.entries.map { it.name.lowercase() }.toSet(), property("Review", "marketplace").getValue("enum").jsonArray.map { it.jsonPrimitive.content }.toSet())
-        assertEquals(JsonPrimitive("builtbybit"), review.getValue("marketplace"))
-        assertEquals(ReviewOrigin.entries.map { JsonPrimitive(it.name) }.toSet(), property("Review", "origin").getValue("enum").jsonArray.toSet())
 
         val cache = spec.getValue("components").jsonObject.getValue("headers").jsonObject.getValue("ReviewCacheControl").jsonObject
         assertEquals(cache.getValue("description").jsonPrimitive.content, all.headers[HttpHeaders.CacheControl])
-        assertEquals(cache.getValue("description").jsonPrimitive.content, one.headers[HttpHeaders.CacheControl])
-        for (path in listOf("/api/v1/reviews", "/api/v1/products/{slug}/reviews")) {
+        for (path in listOf("/api/v1/reviews")) {
             val responses = spec.getValue("paths").jsonObject.getValue(path).jsonObject.getValue("get").jsonObject.getValue("responses").jsonObject
             assertEquals(setOf("ETag", "Cache-Control"), responses.getValue("200").jsonObject.getValue("headers").jsonObject.keys, path)
             assertEquals(true, "304" in responses, path)
@@ -522,7 +519,6 @@ class OpenApiContractTest {
         assertEquals(true, isNullable("AdminReview", "text"))
         assertEquals(JsonNull, ReviewJson.review(bare("x")).getValue("author"))
         assertEnum("AdminReview", "state", ReviewState.entries)
-        assertEnum("AdminReview", "origin", ReviewOrigin.entries)
         assertEnum("ReviewDeleted", "state", listOf(ReviewState.DELETED))
         assertEquals(
             ReviewImportResult.Status.entries.map { JsonPrimitive(it.name.lowercase()) }.toSet(),
@@ -536,7 +532,6 @@ class OpenApiContractTest {
     fun `the review request schemas list exactly the fields the routes read`() {
         assertEquals(ReviewAdminRoutes.FIELDS, propertyNames("ReviewSearchRequest"))
         assertEnum("ReviewSearchRequest", "state", ReviewState.entries)
-        assertEnum("ReviewSearchRequest", "origin", ReviewOrigin.entries)
         assertEquals(ImportRow.KEYS.toSet(), propertyNames("ReviewImportRow"))
         assertEquals(ImportRow.REQUIRED.toSet(), requiredNames("ReviewImportRow"))
         assertEquals(setOf("reason", "rows", "csv"), propertyNames("ReviewImportRequest"))
@@ -556,10 +551,8 @@ class OpenApiContractTest {
         val sent = listOf(
             Triple("/api/v1/admin/reviews/{reviewId}/hide", "post", ApiError.REVIEW_DELETED),
             Triple("/api/v1/admin/reviews/{reviewId}/restore", "post", ApiError.REVIEW_DELETED),
-            Triple("/api/v1/admin/reviews/{reviewId}", "delete", ApiError.REVIEW_VISIBLE),
             Triple("/api/v1/admin/reviews/import", "post", ApiError.INVALID_ROWS),
             Triple("/api/v1/admin/reviews/import", "post", ApiError.PAYLOAD_TOO_LARGE),
-            Triple("/api/v1/admin/reviews/search", "post", ApiError.NOT_FOUND),
         )
         for ((path, method, error) in sent) {
             assertEquals(true, error.code in documented(path, method, error), "$method $path ${error.code}")
@@ -786,7 +779,6 @@ class OpenApiContractTest {
             ApiError.LISTING_MISSING,
             ApiError.UNAVAILABLE,
             ApiError.RATE_LIMITED,
-            ApiError.REVIEW_VISIBLE,
             ApiError.REVIEW_DELETED,
             ApiError.INVALID_ROWS,
             ApiError.FILE_MISMATCH,

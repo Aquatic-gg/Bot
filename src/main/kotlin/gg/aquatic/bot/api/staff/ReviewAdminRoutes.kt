@@ -13,11 +13,7 @@ import gg.aquatic.bot.api.write.PathParams
 import gg.aquatic.bot.api.write.WriteBody
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.http.HttpRoutes
-import gg.aquatic.bot.product.ProductCatalog
-import gg.aquatic.bot.product.ProductRules
-import gg.aquatic.bot.product.Validation
 import gg.aquatic.bot.reviews.ReviewFilter
-import gg.aquatic.bot.reviews.ReviewOrigin
 import gg.aquatic.bot.reviews.ReviewState
 import gg.aquatic.bot.reviews.importing.ImportBatch
 import gg.aquatic.bot.reviews.importing.ReviewImportResult
@@ -56,7 +52,6 @@ class ReviewAdminRoutes(
     private val search: ReviewSearch,
     private val moderation: ReviewModeration,
     private val importer: ReviewImporter,
-    private val catalog: ProductCatalog,
     private val rejections: RejectionAudit,
     guard: ApiRateGuard,
 ) : HttpRoutes {
@@ -92,7 +87,6 @@ class ReviewAdminRoutes(
                 when (val result = moderation.delete(actor, reason, id)) {
                     is ReviewModerationResult.Changed -> Reply.Ok(ReviewAdminJson.deleted(id, already = false))
                     ReviewModerationResult.AlreadyDeleted -> Reply.Ok(ReviewAdminJson.deleted(id, already = true))
-                    ReviewModerationResult.StillVisible -> Reply.Refused(ApiError.REVIEW_VISIBLE)
                     ReviewModerationResult.NotFound -> Reply.Refused(ApiError.NOT_FOUND)
                     is ReviewModerationResult.Unchanged -> Reply.Ok(ReviewAdminJson.review(result.review))
                 }
@@ -115,7 +109,6 @@ class ReviewAdminRoutes(
         is ReviewModerationResult.Changed -> Reply.Ok(ReviewAdminJson.review(result.review))
         is ReviewModerationResult.Unchanged -> Reply.Ok(ReviewAdminJson.review(result.review))
         ReviewModerationResult.AlreadyDeleted -> Reply.Refused(ApiError.REVIEW_DELETED)
-        ReviewModerationResult.StillVisible -> Reply.Refused(ApiError.REVIEW_VISIBLE)
         ReviewModerationResult.NotFound -> Reply.Refused(ApiError.NOT_FOUND)
     }
 
@@ -135,16 +128,8 @@ class ReviewAdminRoutes(
             if (limit < 1) throw WriteBody.Invalid(ApiError.INVALID_FIELD, LIMIT)
             val rating = body.optionalInt(RATING)?.also { if (it !in 1..5) throw WriteBody.Invalid(ApiError.INVALID_FIELD, RATING) }
             val state = body.optionalString(STATE)?.let { raw -> ReviewState.entries.firstOrNull { it.name == raw } ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, STATE) }
-            val origin = body.optionalString(ORIGIN)?.let { raw -> ReviewOrigin.entries.firstOrNull { it.name == raw } ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, ORIGIN) }
             val after = body.optionalString(CURSOR)?.let { ReviewCursor.parse(it) ?: throw WriteBody.Invalid(ApiError.INVALID_FIELD, CURSOR) }
-            val slug = body.optionalString(PRODUCT)?.let { raw ->
-                when (val checked = ProductRules.slug(raw.trim())) {
-                    is Validation.Valid -> checked.value
-                    is Validation.Invalid -> throw WriteBody.Invalid(ApiError.INVALID_FIELD, PRODUCT)
-                }
-            }
-            val product = slug?.let { catalog.admin(it) ?: return ApiError.NOT_FOUND.respond(call) }
-            val page = search.search(caller.actor, caller.roleIds, ReviewFilter(product?.id, rating, state, origin), limit, after, endpoint.path)
+            val page = search.search(caller.actor, caller.roleIds, ReviewFilter(rating, state), limit, after, endpoint.path)
             call.response.header(HttpHeaders.CacheControl, "no-store")
             call.respondText(ReviewAdminJson.page(page).toString(), ContentType.Application.Json, HttpStatusCode.OK)
         } catch (invalid: WriteBody.Invalid) {
@@ -188,10 +173,8 @@ class ReviewAdminRoutes(
 
     internal companion object {
         private const val REVIEW_ID = "reviewId"
-        private const val PRODUCT = "product"
         private const val RATING = "rating"
         private const val STATE = "state"
-        private const val ORIGIN = "origin"
         private const val LIMIT = "limit"
         private const val CURSOR = "cursor"
         private const val DEFAULT_LIMIT = 20
@@ -199,6 +182,6 @@ class ReviewAdminRoutes(
         const val IMPORT_MAX_BYTES = 512 * 1024
 
         /** The body fields the search reads; the contract test holds the spec to them. */
-        val FIELDS = setOf(PRODUCT, RATING, STATE, ORIGIN, LIMIT, CURSOR)
+        val FIELDS = setOf(RATING, STATE, LIMIT, CURSOR)
     }
 }

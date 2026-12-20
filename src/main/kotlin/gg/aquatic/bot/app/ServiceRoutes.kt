@@ -79,7 +79,7 @@ object ServiceRoutes {
             PunishmentRoutes(signature, replay, directory, permissions, lookup, punishments, standings, catalog, audit, guard()),
             AuditRoutes(signature, replay, directory, permissions, audits, catalog, audit, guard()),
             StaffListRoutes(signature, replay, directory, permissions, lists, catalog, audit, guard()),
-            ReviewAdminRoutes(signature, replay, directory, permissions, reviewSearch, reviewModeration, reviewImporter, catalog, audit, guard()),
+            ReviewAdminRoutes(signature, replay, directory, permissions, reviewSearch, reviewModeration, reviewImporter, audit, guard()),
             MemberSearchRoutes(signature, replay, directory, permissions, memberSearch, audit, guard()),
             AssetAdminRoutes(signature, replay, directory, permissions, assets, catalog, trail, audit, guard(), clock),
         )
