@@ -1098,7 +1098,7 @@
     "/api/v1/admin/assets/search": {
       "post": {
         "operationId": "searchAssets",
-        "summary": "One page of free assets, newest first, archived ones included unless archived is false, narrowed by product, archived, kind and access; needs assets.read. Filters and paging come from the signed body only (a query string has no effect) and the body takes no reason. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. nextCursor is set when the page is full; the next page may be empty. The read is recorded as a staff access (staff.asset_list) that names the filter kinds only",
+        "summary": "One page of free assets, newest first, archived ones included unless archived is false, narrowed by product, archived, kind and access; needs assets.read. Filters and paging come from the signed body only (a query string has no effect) and the body takes no reason. A limit over 50 answers 400 invalid_field and is audited as api.read_denied limit_exceeded. nextCursor is set when the page is full; the next page may be empty. The read is recorded as a staff access (staff.asset_list) that names the filter kinds only; every read writes one row, so a retried read adds a row",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
