@@ -28,10 +28,8 @@ class ReviewSearch(
     suspend fun search(actor: Actor.Staff, roleIds: Set<Long>, filter: ReviewFilter, limit: Int, after: ReviewCursor?, path: String): ReviewPage {
         val page = store.adminPage(filter, limit, after)
         val kinds = listOfNotNull(
-            "product".takeIf { filter.productId != null },
             "rating".takeIf { filter.rating != null },
             "state".takeIf { filter.state != null },
-            "origin".takeIf { filter.origin != null },
         ).joinToString(",")
         try {
             trail.record(

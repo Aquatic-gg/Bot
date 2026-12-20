@@ -7,12 +7,10 @@ data class ImportRow(val fields: Map<String, JsonElement>) {
     companion object {
         const val AUTHOR = "author"
         const val TEXT = "text"
-        const val PRODUCT = "product"
         const val RATING = "rating"
         const val DATE = "date"
-        const val SOURCE_URL = "sourceUrl"
 
         val REQUIRED = listOf(AUTHOR, TEXT)
-        val KEYS = REQUIRED + listOf(PRODUCT, RATING, DATE, SOURCE_URL)
+        val KEYS = REQUIRED + listOf(RATING, DATE)
     }
 }

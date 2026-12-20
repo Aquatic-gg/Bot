@@ -918,7 +918,7 @@
     "/api/v1/reviews": {
       "get": {
         "operationId": "listReviews",
-        "summary": "Visible reviews of active products, newest first, with the overall and per-product aggregates. limit 1 to 50 (default 20) and an opaque cursor; anything else is 400 invalid_field. text and author are untrusted plain text",
+        "summary": "Visible reviews, newest first, with their aggregate. limit 1 to 50 (default 20) and an opaque cursor; anything else is 400 invalid_field. text and author are untrusted plain text",
         "parameters": [
           { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 } },
           { "name": "cursor", "in": "query", "required": false, "schema": { "type": "string" } },
@@ -940,37 +940,10 @@
         }
       }
     },
-    "/api/v1/products/{slug}/reviews": {
-      "get": {
-        "operationId": "listProductReviews",
-        "summary": "Visible reviews of one active product, newest first, with its aggregate; an archived or unknown slug answers 404",
-        "parameters": [
-          { "$ref": "#/components/parameters/Slug" },
-          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 } },
-          { "name": "cursor", "in": "query", "required": false, "schema": { "type": "string" } },
-          { "$ref": "#/components/parameters/IfNoneMatch" }
-        ],
-        "responses": {
-          "200": {
-            "description": "One page of reviews",
-            "headers": {
-              "ETag": { "$ref": "#/components/headers/ETag" },
-              "Cache-Control": { "$ref": "#/components/headers/ReviewCacheControl" }
-            },
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProductReviewPage" } } }
-          },
-          "304": { "$ref": "#/components/responses/NotModified" },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "404": { "$ref": "#/components/responses/NotFoundProduct" },
-          "429": { "$ref": "#/components/responses/RateLimited" },
-          "500": { "$ref": "#/components/responses/Internal" }
-        }
-      }
-    },
     "/api/v1/admin/reviews/search": {
       "post": {
         "operationId": "searchReviews",
-        "summary": "One page of stored reviews of any state, newest first; needs reviews.moderate. Filters (product, rating, state, origin, limit 1 to 50, cursor) come from the signed body only and the body takes no reason. The read is recorded as a staff access (staff.review_list) that names the filter kinds only; every read writes one row, so a retried read adds a row",
+        "summary": "One page of stored reviews of any state, newest first; needs reviews.moderate. Filters (rating, state, limit 1 to 50, cursor) come from the signed body only and the body takes no reason. The read is recorded as a staff access (staff.review_list) that names the filter kinds only; every read writes one row, so a retried read adds a row",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
@@ -983,7 +956,6 @@
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFoundProduct" },
           "413": { "$ref": "#/components/responses/TooLarge" },
           "429": { "$ref": "#/components/responses/RateLimited" },
           "500": { "$ref": "#/components/responses/Internal" },
@@ -994,7 +966,7 @@
     "/api/v1/admin/reviews/{reviewId}/hide": {
       "post": {
         "operationId": "hideReview",
-        "summary": "Take a review off the website and the Discord feed; needs reviews.moderate and a reason. Hiding a hidden review changes nothing and answers 200; a deleted review answers 409 review_deleted",
+        "summary": "Take a review off the website; needs reviews.moderate and a reason. Hiding a hidden review changes nothing and answers 200; a deleted review answers 409 review_deleted",
         "parameters": [
           { "name": "reviewId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" } },
           { "$ref": "#/components/parameters/BotKey" },
@@ -1046,7 +1018,7 @@
     "/api/v1/admin/reviews/{reviewId}": {
       "delete": {
         "operationId": "deleteReview",
-        "summary": "Delete a hidden or imported review for good: its text, author, rating and link are erased and later polls or uploads never bring it back; the audit entry keeps a copy. A visible marketplace review answers 409 review_visible (hide it first); deleting a deleted review answers 200 with alreadyDeleted. Needs reviews.moderate and a reason in the body",
+        "summary": "Delete a review of any state for good: its text, author and rating are erased and a later upload never brings it back; the audit entry keeps a copy. Deleting a deleted review answers 200 with alreadyDeleted. Needs reviews.moderate and a reason in the body",
         "parameters": [
           { "name": "reviewId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9]{1,19}$" } },
           { "$ref": "#/components/parameters/BotKey" },
@@ -1061,7 +1033,6 @@
           "401": { "$ref": "#/components/responses/Unauthenticated" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFoundReview" },
-          "409": { "$ref": "#/components/responses/ReviewVisible" },
           "413": { "$ref": "#/components/responses/TooLarge" },
           "429": { "$ref": "#/components/responses/RateLimited" },
           "500": { "$ref": "#/components/responses/Internal" },
@@ -1072,7 +1043,7 @@
     "/api/v1/admin/reviews/import": {
       "post": {
         "operationId": "importReviews",
-        "summary": "Store 1 to 100 staff-supplied reviews, given as rows or as CSV text with the same rules, in a body of at most 512 KiB (every other signed route keeps 16 KiB); needs reviews.moderate and a reason. Every row is checked first: any problem answers 400 invalid_rows listing row, field and problem, and nothing is written. Each row answers created, existing or deleted. author, text and sourceUrl are stored as given and shown as untrusted plain text. Legacy reviews.json of the old site: name becomes author and review becomes text; id, handle, avatar and discordUserId are dropped (the avatar URL embeds a Discord id), and product, rating, date and sourceUrl stay empty, so such a row is a store-wide, unrated, undated review that lists after the dated ones",
+        "summary": "Store 1 to 100 staff-supplied reviews, given as rows or as CSV text with the same rules, in a body of at most 512 KiB (every other signed route keeps 16 KiB); needs reviews.moderate and a reason. Every row is checked first: any problem answers 400 invalid_rows listing row, field and problem, and nothing is written. Each row answers created, existing or deleted. author and text are stored as given and shown as untrusted plain text. Legacy reviews.json of the old site: name becomes author and review becomes text; id, handle, avatar and discordUserId are dropped (the avatar URL embeds a Discord id), and rating and date stay empty, so such a row is an unrated, undated review that lists after the dated ones",
         "parameters": [
           { "$ref": "#/components/parameters/BotKey" },
           { "$ref": "#/components/parameters/BotTimestamp" },
@@ -1520,10 +1491,6 @@
       },
       "FileMismatch": {
         "description": "file_mismatch (the uploaded object's size or SHA-256 differs from the declared one; the object is deleted and the upload fails) or file_missing (no object in the bucket yet; the upload stays pending)",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
-      },
-      "ReviewVisible": {
-        "description": "review_visible: a visible marketplace review cannot be deleted; hide it first",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "RateLimited": {
@@ -2406,29 +2373,16 @@
           "currency": { "type": "string" }
         }
       },
-      "ReviewProduct": {
-        "type": "object",
-        "required": ["slug", "name"],
-        "properties": {
-          "slug": { "type": "string" },
-          "name": { "type": "string" }
-        }
-      },
       "Review": {
         "type": "object",
-        "required": ["id", "product", "rating", "text", "author", "date", "origin", "marketplace", "verifiedBuyer", "sourceUrl"],
-        "description": "A review the website may show. It carries no buyer id and no marketplace review reference. text and author are untrusted plain text: escape them, never render them as markup",
+        "required": ["id", "rating", "text", "author", "date"],
+        "description": "A review the website may show. It carries no buyer id. text and author are untrusted plain text: escape them, never render them as markup",
         "properties": {
           "id": { "type": "integer", "format": "int64", "description": "Stable review id" },
-          "product": { "allOf": [ { "$ref": "#/components/schemas/ReviewProduct" } ], "nullable": true, "description": "Null for a store-wide review" },
           "rating": { "type": "integer", "minimum": 1, "maximum": 5, "nullable": true, "description": "Null for an unrated review" },
           "text": { "type": "string", "maxLength": 10000, "description": "Plain text, line breaks as \\n" },
-          "author": { "type": "string", "nullable": true, "description": "Display name as the source gave it; null while a marketplace name is unknown" },
-          "date": { "type": "string", "format": "date-time", "nullable": true, "description": "When the review was written; null when unknown. Undated reviews list after the dated ones" },
-          "origin": { "type": "string", "enum": ["MARKETPLACE", "IMPORTED"] },
-          "marketplace": { "type": "string", "enum": ["builtbybit", "spigotmc", "polymart"], "nullable": true, "description": "Null for an imported review" },
-          "verifiedBuyer": { "type": "boolean", "description": "True only for a marketplace review whose author holds a verified purchase badge" },
-          "sourceUrl": { "type": "string", "format": "uri", "nullable": true, "description": "Where the review can be read at its source" }
+          "author": { "type": "string", "nullable": true, "description": "Display name as the staff member entered it" },
+          "date": { "type": "string", "format": "date-time", "nullable": true, "description": "When the review was written; null when unknown. Undated reviews list after the dated ones" }
         }
       },
       "ReviewAggregate": {
@@ -2453,30 +2407,10 @@
           }
         }
       },
-      "ReviewProductAggregate": {
-        "type": "object",
-        "required": ["slug", "name", "aggregate"],
-        "properties": {
-          "slug": { "type": "string" },
-          "name": { "type": "string" },
-          "aggregate": { "$ref": "#/components/schemas/ReviewAggregate" }
-        }
-      },
       "ReviewPage": {
         "type": "object",
-        "required": ["reviews", "nextCursor", "aggregate", "products"],
+        "required": ["reviews", "nextCursor", "aggregate"],
         "properties": {
-          "reviews": { "type": "array", "items": { "$ref": "#/components/schemas/Review" } },
-          "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null on the last page. Opaque" },
-          "aggregate": { "$ref": "#/components/schemas/ReviewAggregate" },
-          "products": { "type": "array", "items": { "$ref": "#/components/schemas/ReviewProductAggregate" }, "description": "The aggregate of every active product that has visible reviews, by slug" }
-        }
-      },
-      "ProductReviewPage": {
-        "type": "object",
-        "required": ["product", "reviews", "nextCursor", "aggregate"],
-        "properties": {
-          "product": { "$ref": "#/components/schemas/ReviewProduct" },
           "reviews": { "type": "array", "items": { "$ref": "#/components/schemas/Review" } },
           "nextCursor": { "type": "string", "nullable": true, "description": "Pass as cursor for the next page; null on the last page. Opaque" },
           "aggregate": { "$ref": "#/components/schemas/ReviewAggregate" }
@@ -2495,23 +2429,16 @@
       },
       "AdminReview": {
         "type": "object",
-        "required": ["id", "product", "rating", "text", "author", "date", "origin", "marketplace", "verifiedBuyer", "sourceUrl", "state", "moderation", "delisted", "contentPending", "firstSeenAt"],
+        "required": ["id", "rating", "text", "author", "date", "state", "moderation", "firstSeenAt"],
         "description": "A review as staff see it: every state, plus the moderation fields. text and author are untrusted plain text",
         "properties": {
           "id": { "type": "integer", "format": "int64" },
-          "product": { "allOf": [ { "$ref": "#/components/schemas/ReviewProduct" } ], "nullable": true },
           "rating": { "type": "integer", "minimum": 1, "maximum": 5, "nullable": true },
-          "text": { "type": "string", "nullable": true, "description": "Null while a marketplace review waits for its next poll and after deletion" },
+          "text": { "type": "string", "nullable": true, "description": "Null after deletion" },
           "author": { "type": "string", "nullable": true },
           "date": { "type": "string", "format": "date-time", "nullable": true },
-          "origin": { "type": "string", "enum": ["MARKETPLACE", "IMPORTED"] },
-          "marketplace": { "type": "string", "enum": ["builtbybit", "spigotmc", "polymart"], "nullable": true },
-          "verifiedBuyer": { "type": "boolean" },
-          "sourceUrl": { "type": "string", "format": "uri", "nullable": true },
           "state": { "type": "string", "enum": ["VISIBLE", "HIDDEN", "DELETED"] },
           "moderation": { "$ref": "#/components/schemas/ReviewModerationMark" },
-          "delisted": { "type": "boolean", "description": "The marketplace no longer lists the review" },
-          "contentPending": { "type": "boolean", "description": "The text has not been fetched yet; such a review is never public" },
           "firstSeenAt": { "type": "string", "format": "date-time" }
         }
       },
@@ -2527,10 +2454,8 @@
         "type": "object",
         "description": "Every field is optional; no field is a reason",
         "properties": {
-          "product": { "type": "string", "description": "Product slug, archived ones included; an unknown slug answers 404" },
           "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
           "state": { "type": "string", "enum": ["VISIBLE", "HIDDEN", "DELETED"] },
-          "origin": { "type": "string", "enum": ["MARKETPLACE", "IMPORTED"] },
           "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "A limit over 50 answers 400 invalid_field and is audited" },
           "cursor": { "type": "string" }
         }
@@ -2542,7 +2467,7 @@
         "properties": {
           "reason": { "$ref": "#/components/schemas/Reason" },
           "rows": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/components/schemas/ReviewImportRow" } },
-          "csv": { "type": "string", "description": "RFC 4180 text with a header line naming the columns author,text,product,rating,date,source_url (in any order, a leading BOM is ignored; author and text are required, source_url is the row key sourceUrl)" }
+          "csv": { "type": "string", "description": "RFC 4180 text with a header line naming the columns author,text,rating,date (in any order, a leading BOM is ignored; author and text are required)" }
         }
       },
       "ReviewImportRow": {
@@ -2552,10 +2477,8 @@
         "properties": {
           "author": { "type": "string", "minLength": 1, "maxLength": 64, "description": "No control characters" },
           "text": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "Plain text, line breaks as \\n" },
-          "product": { "type": "string", "description": "Product slug, archived ones included; absent means store-wide" },
           "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
-          "date": { "type": "string", "description": "YYYY-MM-DD or an instant, from 2000-01-01 to tomorrow" },
-          "sourceUrl": { "type": "string", "maxLength": 512, "description": "https URL with a host and no credentials" }
+          "date": { "type": "string", "description": "YYYY-MM-DD or an instant, from 2000-01-01 to tomorrow" }
         }
       },
       "ReviewImportResult": {

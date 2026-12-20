@@ -40,11 +40,6 @@ class BuiltByBitReviewProvider(private val client: BuiltByBitClient) : ReviewPro
         )
     }
 
-    override suspend fun authorName(review: MarketplaceReview): ProviderResult<String?> {
-        val reviewer = review.reviewerRef.toLongOrNull()?.takeIf { it >= 1 } ?: return ProviderResult.Ok(null)
-        return client.memberName(reviewer)
-    }
-
     override fun manualPayment(review: MarketplaceReview, listing: ListingRef): String? {
         val resource = listing.externalId.toLongOrNull()?.takeIf { it >= 1 } ?: return null
         val reviewer = review.reviewerRef.toLongOrNull()?.takeIf { it >= 1 } ?: return null

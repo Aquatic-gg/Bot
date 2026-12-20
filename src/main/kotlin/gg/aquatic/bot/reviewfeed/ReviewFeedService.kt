@@ -7,21 +7,19 @@ import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.reviewfeed.channel.ReviewFeedChannel
-import gg.aquatic.bot.reviews.ReviewArchive
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 
 /**
- * One pass collects the marketplaces' reviews of the active products into the review archive and, where a [Feed] is
- * configured and its channel is usable, mirrors them into the feed channel. Every listing is asked for its complete list of
- * reviews; an answer that is not complete changes nothing for that listing, a rate limit ends the pass. A listing whose
- * archive write failed is not fed either: without the archive the feed cannot know which reviews staff took down.
+ * One pass asks every active product's marketplace listing for its complete list of reviews and mirrors them into the feed
+ * channel. An answer that is not complete changes nothing for that listing, a rate limit ends the pass, and a channel with
+ * problems pauses the pass before the marketplace is asked at all.
  */
 class ReviewFeedService(
     private val providers: List<ReviewProvider>,
     private val products: suspend () -> List<Product>,
-    private val archive: ReviewArchive,
-    private val feed: Feed? = null,
+    private val badges: BuyerBadgeSource,
+    private val feed: Feed,
 ) {
     /** The Discord side of the pass. */
     class Feed(val channel: ReviewFeedChannel, val planner: ReviewFeedPlanner, val writer: FeedWriter)
@@ -32,24 +30,26 @@ class ReviewFeedService(
     private val sharedReported = HashSet<Pair<Marketplace, String>>()
 
     suspend fun pass() {
-        val active = usableFeed()
+        if (!channelUsable()) return
         val byId = activeProducts().associateBy { it.id }
-        val lookups = archive.lookups()
         val writes = mutableListOf<FeedWrite>()
         collect@ for (provider in providers) {
             for (listing in resources(provider)) {
                 val product = byId[listing.productId] ?: continue
                 when (val answer = provider.reviews(listing)) {
                     is ProviderResult.Ok -> {
-                        val archived = try {
-                            archive.archive(provider, listing, product, answer.value, lookups)
+                        val planned = try {
+                            val reviews = answer.value.distinctBy { it.reviewRef }
+                            val manual = reviews.mapNotNull { review -> provider.manualPayment(review, listing)?.let { review.reviewerRef to it } }.toMap()
+                            val badged = badges.verified(provider.marketplace, listing, reviews.map { it.reviewerRef }.distinct(), manual)
+                            feed.planner.plan(provider, listing, product, answer.value, badged, feed.channel.channelId)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            logger.error("Reviews of {} listing {} could not be archived", provider.marketplace, listing.externalId, e)
+                            logger.error("Reviews of {} listing {} could not be planned", provider.marketplace, listing.externalId, e)
                             continue
                         }
-                        if (active != null) writes += active.planner.plan(provider, listing, product, answer.value, archived, active.channel.channelId)
+                        writes += planned
                     }
                     is ProviderResult.RateLimited -> {
                         logger.info("{} asked the review feed to wait; the pass ends here", provider.marketplace)
@@ -60,19 +60,18 @@ class ReviewFeedService(
                 }
             }
         }
-        active?.writer?.apply(writes)
+        feed.writer.apply(writes)
     }
 
-    private suspend fun usableFeed(): Feed? {
-        val configured = feed ?: return null
-        val problems = configured.channel.problems()
+    private suspend fun channelUsable(): Boolean {
+        val problems = feed.channel.problems()
         if (problems.isNotEmpty()) {
-            if (problems != reportedProblems) logger.warn("Review feed is paused, reviews are still collected: {}", problems.joinToString("; "))
+            if (problems != reportedProblems) logger.warn("Review feed is paused: {}", problems.joinToString("; "))
             reportedProblems = problems
-            return null
+            return false
         }
         reportedProblems = emptyList()
-        return configured
+        return true
     }
 
     /**

@@ -11,10 +11,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertIs
 
 class ImportHashTest {
-    private val validator = ImportValidator(
-        mapOf("crates" to 7L),
-        Clock.fixed(Instant.parse("2026-06-01T10:00:00Z"), ZoneOffset.UTC),
-    )
+    private val validator = ImportValidator(Clock.fixed(Instant.parse("2026-06-01T10:00:00Z"), ZoneOffset.UTC))
 
     private fun review(rows: List<ImportRow>): ImportedReview = assertIs<ValidatedRows.Valid>(validator.validate(rows)).reviews.single()
 
@@ -22,7 +19,6 @@ class ImportHashTest {
         mapOf(
             "author" to JsonPrimitive("Jane"),
             "text" to JsonPrimitive("Great\nplugin"),
-            "product" to JsonPrimitive("crates"),
             "rating" to JsonPrimitive(rating),
             "date" to JsonPrimitive("2026-01-31"),
         ),
@@ -32,7 +28,7 @@ class ImportHashTest {
 
     @Test
     fun `the same review as JSON and as CSV with CRLF and stray spaces has one hash`() {
-        val fromCsv = review(csv("author,text,product,rating,date\r\n  Jane ,\"Great\r\nplugin \",CRATES,5,2026-01-31T00:00:00Z\r\n"))
+        val fromCsv = review(csv("author,text,rating,date\r\n  Jane ,\"Great\r\nplugin \",5,2026-01-31T00:00:00Z\r\n"))
 
         assertEquals(review(listOf(json())).hash, fromCsv.hash)
     }
@@ -48,6 +44,14 @@ class ImportHashTest {
         val decomposed = ImportRow(mapOf("author" to JsonPrimitive("Zoe\u0301"), "text" to JsonPrimitive("Fine")))
 
         assertEquals(review(listOf(composed)).hash, review(listOf(decomposed)).hash)
+    }
+
+    @Test
+    fun `the hash of a review without product or link is the one stored before`() {
+        assertEquals("d8adaa15b4cec5a236d6eb4121f896881b71d50c6f0c93db5a58662d0f9592d2", ImportHash.of("Ann", "Great", 5, Instant.parse("2026-01-31T00:00:00Z")))
+        assertEquals("d381c4ccc851095ba7736c5172c31a5032c06eb71c55b5ad7914c994d29fe0ae", ImportHash.of("Ann", "Great", 5, Instant.parse("2026-01-31T10:00:00.123456Z")))
+        assertEquals("9213cb4a88217bd9171ef8a1aa35d65b3f88c160429452476ba69d7783d721cc", ImportHash.of("Ann", "Great", 5, Instant.parse("2026-01-31T10:00:00.120Z")))
+        assertEquals("c18d081854974f56d5ef4e699ab6eb1a7dc6c4aa05318e9b5f648cee8a0e23f8", ImportHash.of("Ann", "Great", null, null))
     }
 
     @Test

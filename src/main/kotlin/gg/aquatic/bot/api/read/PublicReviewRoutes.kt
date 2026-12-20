@@ -4,10 +4,6 @@ import gg.aquatic.bot.api.ApiEndpoint
 import gg.aquatic.bot.api.ApiError
 import gg.aquatic.bot.api.ApiRateGuard
 import gg.aquatic.bot.http.HttpRoutes
-import gg.aquatic.bot.product.ProductCatalog
-import gg.aquatic.bot.product.ProductRules
-import gg.aquatic.bot.product.ProductStatus
-import gg.aquatic.bot.product.Validation
 import gg.aquatic.bot.reviews.ReviewPage
 import gg.aquatic.bot.reviews.store.ReviewCursor
 import gg.aquatic.bot.reviews.store.ReviewStore
@@ -21,19 +17,16 @@ import io.ktor.server.response.respondBytes
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import org.slf4j.LoggerFactory
 
 /**
  * The public, read-only reviews: visible ones only, newest first, in pages of 1 to 50 with an opaque cursor. A page is
- * answered with a strong ETag and may be cached for a minute; an archived product answers exactly like an unknown one.
+ * answered with a strong ETag and may be cached for a minute.
  */
 class PublicReviewRoutes(
     private val store: ReviewStore,
-    private val catalog: ProductCatalog,
     private val guard: ApiRateGuard,
 ) : HttpRoutes {
     private class Invalid(val field: String) : RuntimeException(field, null, false, false)
@@ -43,53 +36,25 @@ class PublicReviewRoutes(
     override fun Route.install() {
         get(ApiEndpoint.LIST_REVIEWS.path) {
             serve(call) { limit, after ->
-                val page = store.publicPage(null, limit, after)
-                val products = store.aggregatesByProduct().entries.sortedBy { it.key.slug }.map { (product, aggregate) ->
-                    JsonObject(
-                        linkedMapOf(
-                            "slug" to JsonPrimitive(product.slug),
-                            "name" to JsonPrimitive(product.name),
-                            "aggregate" to ReviewJson.aggregate(aggregate),
-                        ),
-                    )
-                }
+                val page = store.publicPage(limit, after)
                 JsonObject(
                     linkedMapOf(
                         "reviews" to ReviewJson.reviews(page.reviews),
                         "nextCursor" to cursor(page),
-                        "aggregate" to ReviewJson.aggregate(store.aggregate(null)),
-                        "products" to JsonArray(products),
-                    ),
-                )
-            }
-        }
-        get(ApiEndpoint.PRODUCT_REVIEWS.path) {
-            val slug = when (val checked = ProductRules.slug(call.pathParameters["slug"].orEmpty())) {
-                is Validation.Valid -> checked.value
-                is Validation.Invalid -> null
-            }
-            serve(call) { limit, after ->
-                val product = slug?.let { catalog.admin(it) }?.takeIf { it.status == ProductStatus.ACTIVE } ?: return@serve null
-                val page = store.publicPage(product.id, limit, after)
-                JsonObject(
-                    linkedMapOf(
-                        "product" to JsonObject(linkedMapOf("slug" to JsonPrimitive(product.slug), "name" to JsonPrimitive(product.name))),
-                        "reviews" to ReviewJson.reviews(page.reviews),
-                        "nextCursor" to cursor(page),
-                        "aggregate" to ReviewJson.aggregate(store.aggregate(product.id)),
+                        "aggregate" to ReviewJson.aggregate(store.aggregate()),
                     ),
                 )
             }
         }
     }
 
-    /** [build] returns null for a product that is not public; the paging query is read and checked before it runs. */
-    private suspend fun serve(call: ApplicationCall, build: suspend (Int, ReviewCursor?) -> JsonObject?) {
+    /** The paging query is read and checked before [build] runs. */
+    private suspend fun serve(call: ApplicationCall, build: suspend (Int, ReviewCursor?) -> JsonObject) {
         if (!guard.admit(call)) return
         val bytes = try {
             val limit = limit(call)
             val after = call.request.queryParameters[CURSOR]?.let { ReviewCursor.parse(it) ?: throw Invalid(CURSOR) }
-            build(limit, after)?.toString()?.toByteArray(Charsets.UTF_8) ?: return ApiError.NOT_FOUND.respond(call)
+            build(limit, after).toString().toByteArray(Charsets.UTF_8)
         } catch (invalid: Invalid) {
             return ApiError.INVALID_FIELD.respond(call, invalid.field)
         } catch (cancelled: CancellationException) {

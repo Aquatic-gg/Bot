@@ -6,17 +6,12 @@ import gg.aquatic.bot.api.service.ReplayGuard
 import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.staff.SignedCalls.STAFF
 import gg.aquatic.bot.api.staff.SignedCalls.call
+import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.config.ServiceKeys
-import gg.aquatic.bot.product.Marketplace
-import gg.aquatic.bot.product.Product
-import gg.aquatic.bot.product.ProductCatalog
-import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.reviews.ModerationMark
 import gg.aquatic.bot.reviews.Review
-import gg.aquatic.bot.reviews.ReviewOrigin
 import gg.aquatic.bot.reviews.ReviewPage
-import gg.aquatic.bot.reviews.ReviewProduct
 import gg.aquatic.bot.reviews.ReviewState
 import gg.aquatic.bot.reviews.importing.ImportProblem
 import gg.aquatic.bot.reviews.importing.ReviewImportResult
@@ -24,6 +19,7 @@ import gg.aquatic.bot.reviews.importing.ReviewImporter
 import gg.aquatic.bot.reviews.moderation.ReviewModeration
 import gg.aquatic.bot.reviews.moderation.ReviewModerationResult
 import gg.aquatic.bot.reviews.moderation.ReviewSearch
+import gg.aquatic.bot.reviews.store.ReviewStore
 import gg.aquatic.bot.staff.MemberRoles
 import gg.aquatic.bot.staff.Permission
 import gg.aquatic.bot.staff.RolePermissions
@@ -40,9 +36,11 @@ import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import java.time.Instant
-import java.time.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -51,36 +49,23 @@ class ReviewAdminRoutesTest {
     private val trail = RecordingAuditTrail()
     private val search = mockk<ReviewSearch>()
     private val moderation = mockk<ReviewModeration>()
-    private val importer = mockk<ReviewImporter>()
-    private val catalog = mockk<ProductCatalog>()
+    private var importer = mockk<ReviewImporter>()
     private var roles: MemberRoles = MemberRoles.Member(setOf(MODERATOR_ROLE))
 
     private val posted = Instant.parse("2026-03-01T10:00:00Z")
     private val hidden = Review(
         id = 41,
-        origin = ReviewOrigin.MARKETPLACE,
-        marketplace = Marketplace.BUILTBYBIT,
-        reviewRef = "ref-secret",
-        product = ReviewProduct(7, "aqua", "Aqua"),
         rating = 5,
         text = "Great plugin",
         author = "Kara",
         reviewedAt = posted,
         sortAt = posted,
-        sourceUrl = null,
-        verifiedBuyer = true,
         state = ReviewState.HIDDEN,
         moderation = ModerationMark(posted, STAFF, "spam"),
-        delisted = false,
         firstSeenAt = posted,
     )
 
     private fun ApplicationTestBuilder.serve(perClient: Int = ApiRateGuard.WRITE_PER_CLIENT) {
-        coEvery { catalog.admin("aqua") } returns Product(
-            7, "aqua", "Aqua", 55L, 66L, null, null, ProductStatus.ARCHIVED,
-            OffsetDateTime.parse("2026-01-01T00:00:00Z"), OffsetDateTime.parse("2026-01-01T00:00:00Z"), emptyList(),
-        )
-        coEvery { catalog.admin("ghost") } returns null
         val routes = ReviewAdminRoutes(
             RequestSignature(ServiceKeys(mapOf(SignedCalls.KEY to SignedCalls.SECRET)), clock),
             ReplayGuard(clock),
@@ -89,7 +74,6 @@ class ReviewAdminRoutesTest {
             search,
             moderation,
             importer,
-            catalog,
             RejectionAudit(trail, clock),
             ApiRateGuard(clock, trustProxy = false, perClient = perClient, total = ApiRateGuard.WRITE_TOTAL),
         )
@@ -106,7 +90,7 @@ class ReviewAdminRoutesTest {
 
     private fun csvOf(rows: Int, textLength: Int): String {
         val text = "x".repeat(textLength)
-        return "author,product,rating,text,date,source_url\n" + (1..rows).joinToString("\n") { "Kara$it,aqua,5,$text,2026-01-01," }
+        return "author,rating,text,date\n" + (1..rows).joinToString("\n") { "Kara$it,5,$text,2026-01-01" }
     }
 
     @Test
@@ -165,9 +149,9 @@ class ReviewAdminRoutesTest {
             """{"limit":51}""" to "limit",
             """{"rating":6}""" to "rating",
             """{"state":"visible"}""" to "state",
-            """{"origin":"SOMEWHERE"}""" to "origin",
             """{"cursor":"garbage!"}""" to "cursor",
-            """{"product":"NOT A SLUG"}""" to "product",
+            """{"product":"aqua"}""" to "product",
+            """{"origin":"IMPORTED"}""" to "origin",
             """{"buyer":"1"}""" to "buyer",
         )
 
@@ -176,32 +160,41 @@ class ReviewAdminRoutesTest {
             assertEquals(HttpStatusCode.BadRequest, answer.status, body)
             assertEquals("""{"error":"invalid_field","field":"$field"}""", answer.bodyAsText(), body)
         }
-        assertEquals(HttpStatusCode.NotFound, call(HttpMethod.Post, SEARCH, """{"product":"ghost"}""").status)
         nothingReachedAService()
     }
 
     @Test
-    fun `a search passes its filters on and answers staff fields without any marketplace reference`() = testApplication {
+    fun `a search passes its filters on and answers the staff fields`() = testApplication {
         serve()
         coEvery { search.search(any(), any(), any(), any(), any(), any()) } returns ReviewPage(listOf(hidden), null)
 
-        val answer = call(HttpMethod.Post, SEARCH, """{"product":"aqua","rating":5,"state":"HIDDEN","origin":"MARKETPLACE","limit":5}""")
+        val answer = call(HttpMethod.Post, SEARCH, """{"rating":5,"state":"HIDDEN","limit":5}""")
 
         assertEquals(HttpStatusCode.OK, answer.status)
         val body = answer.bodyAsText()
-        assertEquals(false, body.contains("ref-secret"))
         assertEquals(true, body.contains(""""state":"HIDDEN""""))
         assertEquals(true, body.contains(""""moderation":{"at":"2026-03-01T10:00:00Z","userId":"$STAFF","reason":"spam"}"""))
         coVerify {
             search.search(
                 match { it.discordUserId == STAFF },
                 setOf(MODERATOR_ROLE),
-                match { it.productId == 7L && it.rating == 5 && it.state == ReviewState.HIDDEN && it.origin == ReviewOrigin.MARKETPLACE },
+                match { it.rating == 5 && it.state == ReviewState.HIDDEN },
                 5,
                 null,
                 "/api/v1/admin/reviews/search",
             )
         }
+    }
+
+    @Test
+    fun `a staff review has exactly the documented keys`() = testApplication {
+        serve()
+        coEvery { search.search(any(), any(), any(), any(), any(), any()) } returns ReviewPage(listOf(hidden), null)
+
+        val answer = call(HttpMethod.Post, SEARCH, "{}")
+
+        val review = Json.parseToJsonElement(answer.bodyAsText()).jsonObject.getValue("reviews").jsonArray.single().jsonObject
+        assertEquals(setOf("id", "rating", "text", "author", "date", "state", "moderation", "firstSeenAt"), review.keys)
     }
 
     @Test
@@ -212,7 +205,6 @@ class ReviewAdminRoutesTest {
         coEvery { moderation.hide(any(), any(), 42) } returns ReviewModerationResult.Unchanged(hidden)
         coEvery { moderation.hide(any(), any(), 43) } returns ReviewModerationResult.AlreadyDeleted
         coEvery { moderation.restore(any(), any(), 44) } returns ReviewModerationResult.NotFound
-        coEvery { moderation.delete(any(), any(), 45) } returns ReviewModerationResult.StillVisible
         coEvery { moderation.delete(any(), any(), 46) } returns ReviewModerationResult.Changed(hidden)
         coEvery { moderation.delete(any(), any(), 47) } returns ReviewModerationResult.AlreadyDeleted
 
@@ -221,7 +213,6 @@ class ReviewAdminRoutesTest {
             call(HttpMethod.Post, "$REVIEWS/42/hide", reason),
             call(HttpMethod.Post, "$REVIEWS/43/hide", reason),
             call(HttpMethod.Post, "$REVIEWS/44/restore", reason),
-            call(HttpMethod.Delete, "$REVIEWS/45", reason),
             call(HttpMethod.Delete, "$REVIEWS/46", reason),
             call(HttpMethod.Delete, "$REVIEWS/47", reason),
         )
@@ -229,14 +220,13 @@ class ReviewAdminRoutesTest {
         assertEquals(
             listOf(
                 HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Conflict, HttpStatusCode.NotFound,
-                HttpStatusCode.Conflict, HttpStatusCode.OK, HttpStatusCode.OK,
+                HttpStatusCode.OK, HttpStatusCode.OK,
             ),
             answers.map { it.status },
         )
         assertEquals("""{"error":"review_deleted"}""", answers[2].bodyAsText())
-        assertEquals("""{"error":"review_visible"}""", answers[4].bodyAsText())
-        assertEquals("""{"id":46,"state":"DELETED","alreadyDeleted":false}""", answers[5].bodyAsText())
-        assertEquals("""{"id":47,"state":"DELETED","alreadyDeleted":true}""", answers[6].bodyAsText())
+        assertEquals("""{"id":46,"state":"DELETED","alreadyDeleted":false}""", answers[4].bodyAsText())
+        assertEquals("""{"id":47,"state":"DELETED","alreadyDeleted":true}""", answers[5].bodyAsText())
     }
 
     @Test
@@ -292,6 +282,24 @@ class ReviewAdminRoutesTest {
         assertEquals(HttpStatusCode.BadRequest, answer.status)
         assertEquals(
             """{"error":"invalid_rows","problems":[{"row":3,"field":"rating","problem":"must be 1 to 5"},{"row":null,"field":"csv","problem":"bad"}]}""",
+            answer.bodyAsText(),
+        )
+    }
+
+    @Test
+    fun `an import row carrying product or sourceUrl is refused as an unknown field with its row number`() = testApplication {
+        importer = ReviewImporter(mockk<AuditedTransactions>(), mockk<ReviewStore>())
+        serve()
+
+        val answer = call(
+            HttpMethod.Post,
+            IMPORT,
+            """{"reason":"for a test","rows":[{"author":"Kara","text":"fine"},{"author":"Ann","text":"hi","product":"aqua"},{"author":"Bo","text":"hi","sourceUrl":"https://example.com/r"}]}""",
+        )
+
+        assertEquals(HttpStatusCode.BadRequest, answer.status)
+        assertEquals(
+            """{"error":"invalid_rows","problems":[{"row":2,"field":"product","problem":"unknown field"},{"row":3,"field":"sourceUrl","problem":"unknown field"}]}""",
             answer.bodyAsText(),
         )
     }

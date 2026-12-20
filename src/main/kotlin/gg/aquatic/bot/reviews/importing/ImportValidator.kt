@@ -4,8 +4,6 @@ import gg.aquatic.bot.reviews.ImportedReview
 import gg.aquatic.bot.reviews.ReviewText
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import java.net.URI
-import java.net.URISyntaxException
 import java.text.Normalizer
 import java.time.Clock
 import java.time.DateTimeException
@@ -14,9 +12,8 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
-/** Applies the row rules to untrusted rows; nothing is stored unless every row passes. [products] maps slug to id, archived ones included. */
+/** Applies the row rules to untrusted rows; nothing is stored unless every row passes. */
 class ImportValidator(
-    private val products: Map<String, Long>,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     fun validate(rows: List<ImportRow>): ValidatedRows {
@@ -46,14 +43,11 @@ class ImportValidator(
             row.fields.keys.filter { it !in ImportRow.KEYS }.forEach { fail(it.take(40), "unknown field") }
             val author = author()
             val text = text()
-            val slug = optionalText(ImportRow.PRODUCT)?.trim()?.lowercase()
-            val productId = slug?.let { products[it] ?: null.also { _ -> fail(ImportRow.PRODUCT, "unknown product") } }
             val rating = rating()
             val date = date()
-            val sourceUrl = sourceUrl()
             if (problems.isNotEmpty() || author == null || text == null) return RowResult(problems, null)
-            val hash = ImportHash.of(author, text, slug, rating, date, sourceUrl)
-            return RowResult(problems, ImportedReview(hash, author, productId, rating, text, date, sourceUrl))
+            val hash = ImportHash.of(author, text, rating, date)
+            return RowResult(problems, ImportedReview(hash, author, rating, text, date))
         }
 
         private fun fail(field: String, problem: String) {
@@ -114,18 +108,6 @@ class ImportValidator(
             }
             return parsed.truncatedTo(ChronoUnit.MICROS)
         }
-
-        private fun sourceUrl(): String? {
-            val value = optionalText(ImportRow.SOURCE_URL)?.trim() ?: return null
-            val uri = try {
-                URI(value)
-            } catch (_: URISyntaxException) {
-                return null.also { fail(ImportRow.SOURCE_URL, "must be a valid https link") }
-            }
-            val valid = value.length <= MAX_URL && uri.scheme.equals("https", ignoreCase = true) &&
-                !uri.host.isNullOrEmpty() && uri.userInfo == null && value.none { Character.isISOControl(it) }
-            return if (valid) value else null.also { fail(ImportRow.SOURCE_URL, "must be an https link of at most $MAX_URL characters without credentials") }
-        }
     }
 
     private fun plain(point: Int): Boolean =
@@ -133,7 +115,6 @@ class ImportValidator(
 
     private companion object {
         const val MAX_TEXT = 2000
-        const val MAX_URL = 512
         const val MAX_PROBLEMS = 100
         val DAY = Regex("""\d{4}-\d{2}-\d{2}""")
         val EARLIEST: Instant = Instant.parse("2000-01-01T00:00:00Z")

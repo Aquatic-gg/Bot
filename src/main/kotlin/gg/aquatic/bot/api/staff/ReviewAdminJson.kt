@@ -29,8 +29,6 @@ internal object ReviewAdminJson {
                 ),
             )
         } ?: JsonNull
-        fields["delisted"] = JsonPrimitive(review.delisted)
-        fields["contentPending"] = JsonPrimitive(review.contentPending)
         fields["firstSeenAt"] = JsonPrimitive(review.firstSeenAt.toString())
         return JsonObject(fields)
     }

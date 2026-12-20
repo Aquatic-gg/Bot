@@ -27,7 +27,6 @@ enum class ApiEndpoint(val method: String, val path: String) {
     SEARCH_SUBUSERS("POST", "/api/v1/admin/subusers/search"),
     SEARCH_PUNISHMENTS("POST", "/api/v1/admin/punishments/search"),
     LIST_REVIEWS("GET", "/api/v1/reviews"),
-    PRODUCT_REVIEWS("GET", "/api/v1/products/{slug}/reviews"),
     SEARCH_REVIEWS("POST", "/api/v1/admin/reviews/search"),
     HIDE_REVIEW("POST", "/api/v1/admin/reviews/{reviewId}/hide"),
     RESTORE_REVIEW("POST", "/api/v1/admin/reviews/{reviewId}/restore"),
