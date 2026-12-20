@@ -9,7 +9,6 @@ import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.audit.Snapshot
 import gg.aquatic.bot.reviews.Review
-import gg.aquatic.bot.reviews.ReviewOrigin
 import gg.aquatic.bot.reviews.ReviewState
 import gg.aquatic.bot.reviews.store.ReviewStore
 import java.time.Clock
@@ -26,15 +25,13 @@ class ReviewModeration(
     suspend fun restore(actor: Actor.Staff, reason: Reason, id: Long): ReviewModerationResult =
         switch(actor, reason, id, ReviewState.VISIBLE, RESTORE)
 
-    /** Deletes a hidden or imported review for good; the audit entry keeps what it said. */
+    /** Deletes a review, visible or hidden, for good; the audit entry keeps what it said. */
     suspend fun delete(actor: Actor.Staff, reason: Reason, id: Long): ReviewModerationResult {
         val outcome = audited.write(actor, reason) { scope ->
             val review = store.lock(scope, id)
             when {
                 review == null -> scope.noChange().let { ReviewModerationResult.NotFound }
                 review.state == ReviewState.DELETED -> scope.noChange().let { ReviewModerationResult.AlreadyDeleted }
-                review.state == ReviewState.VISIBLE && review.origin == ReviewOrigin.MARKETPLACE ->
-                    scope.noChange().let { ReviewModerationResult.StillVisible }
                 else -> {
                     store.erase(scope, id, scope.subject(actor.discordUserId), reason.text, clock.instant())
                     scope.record(DELETE, target(id), copyOf(review), Snapshot(mapOf("state" to ReviewState.DELETED.name)))
@@ -78,15 +75,10 @@ class ReviewModeration(
     /** Everything the review said, so the entry can answer what was deleted; no buyer id exists to leave out. */
     private fun copyOf(review: Review) = Snapshot(
         mapOf(
-            "origin" to review.origin.name,
-            "marketplace" to review.marketplace?.name,
-            "reviewRef" to review.reviewRef,
-            "product" to review.product?.slug,
             "rating" to review.rating?.toString(),
             "author" to review.author,
             "text" to review.text,
             "date" to review.reviewedAt?.toString(),
-            "sourceUrl" to review.sourceUrl,
             "state" to review.state.name,
         ),
     )

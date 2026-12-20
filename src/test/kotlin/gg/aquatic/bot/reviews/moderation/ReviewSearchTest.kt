@@ -24,13 +24,13 @@ class ReviewSearchTest {
     fun `a search records one access naming the filter kinds and never their values`() = runTest {
         coEvery { store.adminPage(any(), any(), any()) } returns ReviewPage(emptyList(), null)
 
-        search.search(Actor.Staff(5), setOf(9), ReviewFilter(productId = 77, rating = 1, state = ReviewState.HIDDEN), 10, null, "/api/v1/admin/reviews/search")
+        search.search(Actor.Staff(5), setOf(9), ReviewFilter(rating = 1, state = ReviewState.HIDDEN), 10, null, "/api/v1/admin/reviews/search")
 
         val entry = trail.events.single()
         assertEquals(StaffAuditAction.REVIEW_LIST, entry.action)
         assertEquals(StaffAuditOutcome.SUCCEEDED, entry.outcome)
         assertEquals(5L, entry.actorId)
-        assertEquals("product,rating,state", entry.detail)
+        assertEquals("rating,state", entry.detail)
     }
 
     @Test

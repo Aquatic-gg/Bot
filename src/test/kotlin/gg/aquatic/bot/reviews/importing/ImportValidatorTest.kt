@@ -2,7 +2,6 @@ package gg.aquatic.bot.reviews.importing
 
 import gg.aquatic.bot.reviews.ImportedReview
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.params.ParameterizedTest
@@ -18,7 +17,7 @@ import kotlin.test.assertNull
 
 class ImportValidatorTest {
     private val clock = Clock.fixed(Instant.parse("2026-06-01T10:00:00Z"), ZoneOffset.UTC)
-    private val validator = ImportValidator(mapOf("crates" to 7L, "old-plugin" to 9L), clock)
+    private val validator = ImportValidator(clock)
 
     private fun row(vararg fields: Pair<String, JsonElement>) = ImportRow(mapOf("author" to JsonPrimitive("Jane"), "text" to JsonPrimitive("Great")) + fields)
 
@@ -48,10 +47,9 @@ class ImportValidatorTest {
             row("text" to JsonPrimitive("x".repeat(2000)), "author" to JsonPrimitive("a".repeat(64)), "rating" to JsonPrimitive(1)),
             row("text" to JsonPrimitive("y"), "rating" to JsonPrimitive(5), "date" to JsonPrimitive("2000-01-01")),
             row("text" to JsonPrimitive("z"), "date" to JsonPrimitive("2026-06-02T10:00:00Z")),
-            row("text" to JsonPrimitive("w"), "sourceUrl" to JsonPrimitive("https://example.com/" + "p".repeat(492))),
         )
 
-        assertEquals(4, rows.size)
+        assertEquals(3, rows.size)
     }
 
     @Test
@@ -65,34 +63,36 @@ class ImportValidatorTest {
     fun `a legacy shaped row with only an author and a text is valid and store-wide, unrated and undated`() {
         val review = valid(row()).single()
 
-        assertEquals(ImportedReview(review.hash, "Jane", null, null, "Great", null, null), review)
+        assertEquals(ImportedReview(review.hash, "Jane", null, "Great", null), review)
     }
 
     @Test
-    fun `a full row resolves its product, also an archived one, and keeps its date`() {
-        val review = valid(
-            row(
-                "product" to JsonPrimitive(" Old-Plugin "),
-                "rating" to JsonPrimitive("4"),
-                "date" to JsonPrimitive("2026-01-31"),
-                "sourceUrl" to JsonPrimitive("https://example.com/r/1"),
-            ),
-        ).single()
+    fun `a full row keeps its rating and date`() {
+        val review = valid(row("rating" to JsonPrimitive("4"), "date" to JsonPrimitive("2026-01-31"))).single()
 
-        assertEquals(9L, review.productId)
         assertEquals(4, review.rating)
         assertEquals(Instant.parse("2026-01-31T00:00:00Z"), review.reviewedAt)
-        assertEquals("https://example.com/r/1", review.sourceUrl)
+    }
+
+    @Test
+    fun `a row with product is refused as unknown field with its row number`() {
+        assertEquals(listOf(ImportProblem(2, "product", "unknown field")), problems(row(), row("product" to JsonPrimitive("crates"))))
+    }
+
+    @Test
+    fun `a row with sourceUrl is refused as unknown field with its row number`() {
+        assertEquals(
+            listOf(ImportProblem(2, "sourceUrl", "unknown field")),
+            problems(row(), row("sourceUrl" to JsonPrimitive("https://example.com/r"))),
+        )
     }
 
     @Test
     fun `empty optional cells count as absent`() {
-        val review = valid(row("product" to JsonPrimitive(""), "rating" to JsonPrimitive(""), "date" to JsonPrimitive(" "), "sourceUrl" to JsonNull)).single()
+        val review = valid(row("rating" to JsonPrimitive(""), "date" to JsonPrimitive(" "))).single()
 
-        assertNull(review.productId)
         assertNull(review.rating)
         assertNull(review.reviewedAt)
-        assertNull(review.sourceUrl)
     }
 
     @Test
@@ -123,13 +123,6 @@ class ImportValidatorTest {
             bad("date past tomorrow", "date", JsonPrimitive("2026-06-02T10:00:01Z"), "between"),
             bad("date as words", "date", JsonPrimitive("soon"), "YYYY-MM-DD"),
             bad("date 31 February", "date", JsonPrimitive("2026-02-31"), "YYYY-MM-DD"),
-            bad("http link", "sourceUrl", JsonPrimitive("http://example.com/r"), "https"),
-            bad("javascript link", "sourceUrl", JsonPrimitive("javascript:alert(1)"), "https"),
-            bad("link with credentials", "sourceUrl", JsonPrimitive("https://user:pw@example.com/"), "credentials"),
-            bad("link without a host", "sourceUrl", JsonPrimitive("https:///path"), "https"),
-            bad("link of 513", "sourceUrl", JsonPrimitive("https://example.com/" + "p".repeat(493)), "512"),
-            bad("link with a space", "sourceUrl", JsonPrimitive("https://example.com/a b"), "https"),
-            bad("unknown product", "product", JsonPrimitive("nope"), "unknown product"),
             bad("unknown key", "stars", JsonPrimitive(5), "unknown field"),
             bad("object as a value", "author", JsonObject(emptyMap()), "single value"),
         )

@@ -13,8 +13,5 @@ sealed interface ReviewModerationResult {
     /** The review is deleted for good: it can be neither hidden, restored nor deleted again. */
     data object AlreadyDeleted : ReviewModerationResult
 
-    /** A visible marketplace review is hidden first; deleting it would only let the next poll bring it back. */
-    data object StillVisible : ReviewModerationResult
-
     data object NotFound : ReviewModerationResult
 }
