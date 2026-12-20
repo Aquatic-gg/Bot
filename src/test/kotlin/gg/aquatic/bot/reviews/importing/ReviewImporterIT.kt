@@ -8,6 +8,7 @@ import gg.aquatic.bot.audit.AuditedTransactions
 import gg.aquatic.bot.audit.Reason
 import gg.aquatic.bot.persistence.PostgresTestDatabase
 import gg.aquatic.bot.reviews.Review
+import gg.aquatic.bot.reviews.ReviewFilter
 import gg.aquatic.bot.reviews.ReviewState
 import gg.aquatic.bot.reviews.moderation.ReviewModeration
 import gg.aquatic.bot.reviews.store.DatabaseReviewStore

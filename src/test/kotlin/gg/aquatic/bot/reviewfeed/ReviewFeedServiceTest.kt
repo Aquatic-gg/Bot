@@ -9,8 +9,6 @@ import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
 import gg.aquatic.bot.reconcile.RoleChangeLimiter
 import gg.aquatic.bot.reviewfeed.store.FeedState
-import gg.aquatic.bot.reviews.InMemoryReviewStore
-import gg.aquatic.bot.reviews.ReviewArchive
 import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.test.runTest
 import java.time.Duration
@@ -32,12 +30,10 @@ class ReviewFeedServiceTest {
         1L, "crates", "Crates", null, null, null, null, ProductStatus.ACTIVE, OffsetDateTime.MIN, OffsetDateTime.MIN,
         listOf(Listing(Marketplace.BUILTBYBIT, "https://builtbybit.com/resources/crates.100/", 500, ListingCurrency.USD)),
     )
-    private val reviewStore = InMemoryReviewStore()
-    private val archive = ReviewArchive(reviewStore, BuyerBadgeSource { _, _, reviewers, _ -> reviewers.filter { it in buyers }.toSet() })
     private val service = ReviewFeedService(
         listOf(provider),
         { listOf(product) },
-        archive,
+        BuyerBadgeSource { _, _, reviewers, _ -> reviewers.filter { it in buyers }.toSet() },
         ReviewFeedService.Feed(
             channel,
             ReviewFeedPlanner(store, clock = clock),
@@ -391,16 +387,17 @@ class ReviewFeedServiceTest {
     }
 
     @Test
-    fun `a channel with problems pauses the feed but the archive still gets the answer`() = runTest {
+    fun `a channel with problems pauses the pass without asking the marketplace`() = runTest {
         seededWith()
         lists(review("3"))
         channel.problems = listOf("missing permission")
+        val askedBefore = provider.asked
 
         service.pass()
 
         assertEquals(0, channel.sends)
+        assertEquals(askedBefore, provider.asked)
         assertTrue(store.rows.values.none { it.reviewRef == "3" })
-        assertEquals(setOf("3"), reviewStore.recorded.keys.map { it.second }.toSet())
 
         channel.problems = emptyList()
         service.pass()
@@ -409,49 +406,31 @@ class ReviewFeedServiceTest {
     }
 
     @Test
-    fun `without a feed the reviews are collected and nothing is sent or remembered by the feed`() = runTest {
-        val collecting = ReviewFeedService(listOf(provider), { listOf(product) }, archive)
-        lists(review("1"), review("2"))
+    fun `a badge lookup that fails skips the listing and feeds the others`() = runTest {
+        val second = Product(
+            2L, "kits", "Kits", null, null, null, null, ProductStatus.ACTIVE, OffsetDateTime.MIN, OffsetDateTime.MIN,
+            listOf(Listing(Marketplace.BUILTBYBIT, "https://builtbybit.com/resources/kits.200/", 500, ListingCurrency.USD)),
+        )
+        var lookupDown = false
+        val failing = ReviewFeedService(
+            listOf(provider),
+            { listOf(product, second) },
+            BuyerBadgeSource { _, listing, reviewers, _ ->
+                if (lookupDown && listing.externalId == "100") error("badge lookup down")
+                reviewers.toSet()
+            },
+            ReviewFeedService.Feed(channel, ReviewFeedPlanner(store, clock = clock), FeedWriter(store, channel, RoleChangeLimiter(4, 5_000, { now }, { now += it }))),
+        )
+        failing.pass()
 
-        collecting.pass()
+        provider.byListing = mapOf(
+            "100" to ProviderResult.Ok(listOf(review("3"))),
+            "200" to ProviderResult.Ok(listOf(review("4"))),
+        )
+        lookupDown = true
+        failing.pass()
 
-        assertEquals(setOf("1", "2"), reviewStore.recorded.keys.map { it.second }.toSet())
-        assertEquals(0, channel.sends)
-        assertTrue(store.rows.isEmpty())
-    }
-
-    @Test
-    fun `a listing that could not be archived is not fed until it can be`() = runTest {
-        seededWith()
-        lists(review("3"))
-        reviewStore.failRecords = true
-
-        service.pass()
-
-        assertEquals(0, channel.sends)
-        reviewStore.failRecords = false
-        service.pass()
-        assertEquals(1, channel.sends)
-    }
-
-    @Test
-    fun `a review staff hid is deleted from the channel and posted again once restored`() = runTest {
-        seededWith()
-        lists(review("3"), review("4"))
-        service.pass()
-        assertEquals(2, channel.messages.size)
-
-        reviewStore.suppressedRefs += "3"
-        service.pass()
-
-        assertEquals(FeedState.REMOVED, store.row("3").state)
         assertEquals(listOf(footer("4")), channel.messages.values.map { it.footer })
-
-        reviewStore.suppressedRefs.clear()
-        service.pass()
-
-        assertEquals(FeedState.POSTED, store.row("3").state)
-        assertEquals(setOf(footer("3"), footer("4")), channel.messages.values.map { it.footer }.toSet())
     }
 
     @Test
@@ -514,7 +493,7 @@ class ReviewFeedServiceTest {
         val archived = ReviewFeedService(
             listOf(provider),
             { listOf(product.copy(status = ProductStatus.ARCHIVED)) },
-            archive,
+            BuyerBadgeSource { _, _, reviewers, _ -> reviewers.filter { it in buyers }.toSet() },
             ReviewFeedService.Feed(channel, ReviewFeedPlanner(store), FeedWriter(store, channel)),
         )
 
@@ -556,7 +535,7 @@ class ReviewFeedServiceTest {
         val shared = ReviewFeedService(
             listOf(provider),
             { listOf(twin, product) },
-            archive,
+            BuyerBadgeSource { _, _, reviewers, _ -> reviewers.filter { it in buyers }.toSet() },
             ReviewFeedService.Feed(channel, ReviewFeedPlanner(store), FeedWriter(store, channel, RoleChangeLimiter(4, 5_000, { now }, { now += it }))),
         )
         lists()

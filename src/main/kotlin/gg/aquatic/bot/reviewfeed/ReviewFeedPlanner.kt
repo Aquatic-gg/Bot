@@ -5,7 +5,6 @@ import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.reviewfeed.store.FeedEntry
 import gg.aquatic.bot.reviewfeed.store.FeedState
 import gg.aquatic.bot.reviewfeed.store.ReviewFeedStore
-import gg.aquatic.bot.reviews.ArchivedListing
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
@@ -23,15 +22,14 @@ class ReviewFeedPlanner(
 
     /**
      * [channelId] is the feed channel now configured: a message in any other channel is left as it is, never edited or deleted.
-     * A review in [archived]'s suppressed set is never claimed or posted, and its posted message is deleted; once staff restore
-     * it, it is claimed and posted again like a returned review.
+     * [badged] holds the reviewer refs of the answer that are verified buyers.
      */
     suspend fun plan(
         provider: ReviewProvider,
         listing: ListingRef,
         product: Product,
         answer: List<MarketplaceReview>,
-        archived: ArchivedListing,
+        badged: Set<String>,
         channelId: Long,
     ): List<FeedWrite> {
         val marketplace = provider.marketplace
@@ -43,24 +41,14 @@ class ReviewFeedPlanner(
         val entries = store.entriesOf(marketplace, listing).associateBy { it.reviewRef }
         val listed = reviews.mapTo(HashSet()) { it.reviewRef }
         val writes = mutableListOf<FeedWrite>()
-        val suppressed = archived.suppressed
-        for (entry in entries.values) {
-            if (entry.reviewRef !in suppressed) continue
-            val messageId = entry.messageId
-            val posted = entry.state == FeedState.POSTED && messageId != null && entry.channelId == channelId
-            if (posted || entry.state == FeedState.PENDING) {
-                writes += FeedWrite.Delete(marketplace, entry.reviewRef, messageId.takeIf { posted }, ReviewFeedCard.footer(marketplace, entry.reviewRef), entry.state)
-            }
-        }
-        planMisses(provider, listing, entries.values, listed, suppressed, channelId, writes)
+        planMisses(provider, listing, entries.values, listed, channelId, writes)
 
         val url = product.listings.filter { it.marketplace == marketplace }.singleOrNull()?.url
         val retryBefore = clock.instant().minus(FAILURE_DELAY)
         for (review in reviews) {
-            if (review.reviewRef in suppressed) continue
             val entry = entries[review.reviewRef]
             if (entry != null && entry.misses > 0) store.clearMisses(marketplace, review.reviewRef)
-            fun card() = renderer.render(review, marketplace, product.name, url, review.reviewerRef in archived.badged)
+            fun card() = renderer.render(review, marketplace, product.name, url, review.reviewerRef in badged)
             when (entry?.state) {
                 null, FeedState.REMOVED ->
                     if (store.claim(marketplace, listing, review.reviewRef)) {
@@ -93,7 +81,6 @@ class ReviewFeedPlanner(
         listing: ListingRef,
         entries: Collection<FeedEntry>,
         listed: Set<String>,
-        suppressed: Set<String>,
         channelId: Long,
         writes: MutableList<FeedWrite>,
     ) {
@@ -105,7 +92,7 @@ class ReviewFeedPlanner(
             return
         }
         for (entry in absent) {
-            if (entry.state == FeedState.SEEDED || entry.reviewRef in suppressed) continue
+            if (entry.state == FeedState.SEEDED) continue
             if (store.recordMiss(marketplace, entry.reviewRef) < MISSES_TO_REMOVE) continue
             val messageId = entry.messageId
             val ours = entry.state == FeedState.PENDING || (entry.state == FeedState.POSTED && messageId != null && entry.channelId == channelId)

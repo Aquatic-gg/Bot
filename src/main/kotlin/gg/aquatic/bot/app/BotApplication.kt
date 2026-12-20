@@ -100,7 +100,6 @@ import gg.aquatic.bot.reviewfeed.ReviewFeedService
 import gg.aquatic.bot.reviewfeed.ReviewFeedStartup
 import gg.aquatic.bot.reviewfeed.channel.JdaReviewFeedChannel
 import gg.aquatic.bot.reviewfeed.store.DatabaseReviewFeedStore
-import gg.aquatic.bot.reviews.ReviewArchive
 import gg.aquatic.bot.reviews.importing.ReviewImporter
 import gg.aquatic.bot.reviews.moderation.ReviewModeration
 import gg.aquatic.bot.reviews.moderation.ReviewSearch
@@ -317,21 +316,20 @@ class BotApplication(private val config: BotConfig) {
         )
     }
 
-    // Collects reviews into the review store whenever BUILTBYBIT_API_TOKEN is set; mirrors them into Discord only with REVIEW_FEED_CHANNEL_ID too. Its own stateless client shares the stats fetcher, so api.builtbybit.com is still paced once.
+    // Mirrors the BuiltByBit reviews into Discord, only with BUILTBYBIT_API_TOKEN and REVIEW_FEED_CHANNEL_ID. Its own stateless client shares the stats fetcher, so api.builtbybit.com is still paced once.
     private val storedReviews = DatabaseReviewStore(database)
     private val reviewFeedStartup = ReviewFeedStartup.decide(config.reviewFeed?.channelId, config.stats.builtByBitToken != null)
-    private val reviewFeed: ReviewFeedService? = config.stats.builtByBitToken?.takeUnless { reviewFeedStartup is ReviewFeedStartup.Off }?.let { token ->
-        val feed = (reviewFeedStartup as? ReviewFeedStartup.On)?.let { on ->
+    private val reviewFeed: ReviewFeedService? = (reviewFeedStartup as? ReviewFeedStartup.On)?.let { on ->
+        config.stats.builtByBitToken?.let { token ->
             val store = DatabaseReviewFeedStore(database)
             val channel = JdaReviewFeedChannel(on.channelId) { discord.guild() }
-            ReviewFeedService.Feed(channel, ReviewFeedPlanner(store), FeedWriter(store, channel))
+            ReviewFeedService(
+                listOf(BuiltByBitReviewProvider(BuiltByBitClient(stats.fetcher, token, config.marketplace.authScheme))),
+                { productCatalog.adminList() },
+                BuyerBadges(database),
+                ReviewFeedService.Feed(channel, ReviewFeedPlanner(store), FeedWriter(store, channel)),
+            )
         }
-        ReviewFeedService(
-            listOf(BuiltByBitReviewProvider(BuiltByBitClient(stats.fetcher, token, config.marketplace.authScheme))),
-            { productCatalog.adminList() },
-            ReviewArchive(storedReviews, BuyerBadges(database)),
-            feed,
-        )
     }
 
     private val analysis = AnalysisModule(config.guildId, productCatalog)
@@ -524,7 +522,6 @@ class BotApplication(private val config: BotConfig) {
         if (verify == null) logger.info("Verification disabled: VERIFY_REVIEW_CHANNEL_ID is not set")
         when (val startup = reviewFeedStartup) {
             is ReviewFeedStartup.Off -> logger.info(startup.reason)
-            is ReviewFeedStartup.Collect -> logger.info(startup.reason)
             is ReviewFeedStartup.On -> Unit
         }
     }

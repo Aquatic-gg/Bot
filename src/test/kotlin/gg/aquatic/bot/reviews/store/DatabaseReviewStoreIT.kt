@@ -109,7 +109,7 @@ class DatabaseReviewStoreIT {
         } while (cursor != null)
 
         assertEquals(3, pages)
-        assertEquals(listOf("Great b", "Great d", "Great c", "Great a", "Great e"), seen)
+        assertEquals(listOf<String?>("Great b", "Great d", "Great c", "Great a", "Great e"), seen)
     }
 
     @Test
