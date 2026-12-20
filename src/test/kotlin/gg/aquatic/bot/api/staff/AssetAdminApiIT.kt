@@ -8,7 +8,10 @@ import gg.aquatic.bot.api.staff.SignedCalls.STAFF
 import gg.aquatic.bot.api.staff.SignedCalls.call
 import gg.aquatic.bot.assets.AssetAccess
 import gg.aquatic.bot.assets.AssetFixture
-import gg.aquatic.bot.assets.storage.UnconfiguredAssetStorage
+import gg.aquatic.bot.assets.AssetUploadState
+import gg.aquatic.bot.assets.storage.AssetStorage
+import gg.aquatic.bot.assets.storage.StoredCheck
+import gg.aquatic.bot.assets.storage.UploadTarget
 import gg.aquatic.bot.assets.unlock.ReviewCheckOutcome
 import gg.aquatic.bot.audit.Actor
 import gg.aquatic.bot.audit.AuditEntry
@@ -38,7 +41,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
+import java.net.URI
+import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -48,6 +54,13 @@ class AssetAdminApiIT {
     private val fixture = AssetFixture()
     private val clock = MutableClock(Instant.ofEpochSecond(1_700_000_000))
     private val trail = RecordingAuditTrail()
+    private var check = StoredCheck.MISSING
+    private val storage = object : AssetStorage {
+        override suspend fun uploadTarget(key: String, size: Long, sha256: String, contentType: String, ttl: Duration): UploadTarget? = null
+        override suspend fun verify(key: String, size: Long, sha256: String): StoredCheck = check
+        override fun downloadUrl(key: String, fileName: String, downloadId: UUID, ttl: Duration): URI? = null
+        override suspend fun delete(key: String): Boolean = true
+    }
 
     private fun ApplicationTestBuilder.serve() {
         val routes = AssetAdminRoutes(
@@ -55,7 +68,7 @@ class AssetAdminApiIT {
             ReplayGuard(clock),
             StaffDirectory { MemberRoles.Member(setOf(ROLE)) },
             RolePermissions(mapOf(ROLE to setOf(Permission.ASSETS_READ, Permission.ASSETS_MANAGE))),
-            AssetAdminServices(fixture.store, fixture.grants, fixture.checks, UnconfiguredAssetStorage, 1_000_000L),
+            AssetAdminServices(fixture.store, fixture.grants, fixture.checks, storage, 1_000_000L),
             ProductCatalog(fixture.database),
             trail,
             RejectionAudit(trail, clock),
@@ -188,6 +201,61 @@ class AssetAdminApiIT {
         assertEquals(HttpStatusCode.NotFound, call(HttpMethod.Post, CHECKS, """{"product":"nothing"}""").status)
         val audited = trail.events.filter { it.action == StaffAuditAction.ASSET_REVIEW_CHECK_LIST }
         assertEquals(listOf("userId", "product", "product"), audited.map { it.detail })
+    }
+
+    @Test
+    fun `a complete for an object that is not in the bucket yet is 422 file_missing, stays pending and succeeds after the upload`() = testApplication {
+        serve()
+        val product = runBlocking { fixture.product() }
+        val asset = runBlocking { fixture.asset(product, withFile = false) }
+        val upload = runBlocking { checkNotNull(fixture.store.beginUpload(asset.id, "assets/${asset.id}/k", "a.zip", 10, "a".repeat(64), "application/zip", fixture.later())) }
+        val path = "$ASSETS/${asset.id}/uploads/${upload.id}/complete"
+        check = StoredCheck.MISSING
+
+        val missing = call(HttpMethod.Post, path, """{"reason":"upload finished"}""")
+
+        assertEquals(HttpStatusCode.UnprocessableEntity, missing.status)
+        assertEquals("""{"error":"file_missing"}""", missing.bodyAsText())
+        assertEquals(AssetUploadState.PENDING, runBlocking { fixture.store.upload(upload.id) }?.state)
+
+        check = StoredCheck.OK
+        assertEquals(HttpStatusCode.OK, call(HttpMethod.Post, path, """{ "reason": "upload finished" }""").status)
+        assertEquals(AssetUploadState.DONE, runBlocking { fixture.store.upload(upload.id) }?.state)
+    }
+
+    @Test
+    fun `a complete for an object that differs is 422 file_mismatch and the upload fails`() = testApplication {
+        serve()
+        val product = runBlocking { fixture.product() }
+        val asset = runBlocking { fixture.asset(product, withFile = false) }
+        val upload = runBlocking { checkNotNull(fixture.store.beginUpload(asset.id, "assets/${asset.id}/k", "a.zip", 10, "a".repeat(64), "application/zip", fixture.later())) }
+        check = StoredCheck.MISMATCH
+
+        val answer = call(HttpMethod.Post, "$ASSETS/${asset.id}/uploads/${upload.id}/complete", """{"reason":"upload finished"}""")
+
+        assertEquals(HttpStatusCode.UnprocessableEntity, answer.status)
+        assertEquals("""{"error":"file_mismatch"}""", answer.bodyAsText())
+        assertEquals(AssetUploadState.FAILED, runBlocking { fixture.store.upload(upload.id) }?.state)
+    }
+
+    @Test
+    fun `the asset search filters by kind and access and every read is one audit row naming the filter kinds`() = testApplication {
+        serve()
+        val product = runBlocking { fixture.product() }
+        val open = runBlocking { fixture.asset(product) }
+        val locked = runBlocking { fixture.asset(product, AssetAccess.REVIEW_LOCKED, Marketplace.BUILTBYBIT) }
+        suspend fun ids(body: String): List<String> = json(call(HttpMethod.Post, "$ASSETS/search", body).bodyAsText())
+            .getValue("assets").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+
+        assertEquals(listOf(locked.id.toString()), ids("""{"access":"REVIEW_LOCKED"}"""))
+        assertEquals(listOf(locked.id.toString()), ids("""{ "access": "REVIEW_LOCKED" }"""))
+        assertEquals(listOf(locked.id.toString(), open.id.toString()), ids("""{"kind":"CONFIG","product":"crates"}"""))
+        assertEquals(emptyList(), ids("""{"kind":"MODEL"}"""))
+        assertEquals(HttpStatusCode.BadRequest, call(HttpMethod.Post, "$ASSETS/search", """{"kind":"NOPE"}""").status)
+        assertEquals(HttpStatusCode.BadRequest, call(HttpMethod.Post, "$ASSETS/search", """{"access":"open"}""").status)
+
+        val audited = trail.events.filter { it.action == StaffAuditAction.ASSET_LIST }
+        assertEquals(listOf("access", "access", "product,kind", "kind"), audited.map { it.detail })
     }
 
     private companion object {

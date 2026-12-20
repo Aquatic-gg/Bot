@@ -223,6 +223,27 @@ class AssetStoreIT {
     }
 
     @Test
+    fun `the staff list filters by kind and by access, alone and with product, archived and paging`() = runBlocking {
+        val crates = fixture.product("crates")
+        val other = fixture.product("other")
+        val open = fixture.asset(crates)
+        val locked = fixture.asset(crates, AssetAccess.REVIEW_LOCKED, Marketplace.BUILTBYBIT)
+        val foreign = fixture.asset(other, AssetAccess.REVIEW_LOCKED, Marketplace.POLYMART)
+        val model = store.create(fixture.staff, fixture.reason, AssetInput(crates, "Model", kind = AssetKind.MODEL, access = AssetAccess.OPEN))
+        store.archive(fixture.staff, fixture.reason, locked.id)
+
+        fun ids(filter: AssetFilter) = runBlocking { store.staffList(filter).map { it.asset.id } }
+
+        assertEquals(listOf(model.id), ids(AssetFilter(kind = AssetKind.MODEL)))
+        assertEquals(listOf(foreign.id, locked.id), ids(AssetFilter(access = AssetAccess.REVIEW_LOCKED)))
+        assertEquals(listOf(locked.id), ids(AssetFilter(productId = crates, access = AssetAccess.REVIEW_LOCKED)))
+        assertEquals(listOf(foreign.id), ids(AssetFilter(access = AssetAccess.REVIEW_LOCKED, archived = false)))
+        assertEquals(listOf(model.id, open.id), ids(AssetFilter(kind = null, access = AssetAccess.OPEN)))
+        assertEquals(listOf(open.id), ids(AssetFilter(kind = AssetKind.CONFIG, access = AssetAccess.OPEN, before = model.id)))
+        assertEquals(listOf(foreign.id), ids(AssetFilter(access = AssetAccess.REVIEW_LOCKED, limit = 1)))
+    }
+
+    @Test
     fun `a review grant counts only for the assets locked to its marketplace and a staff product grant for all`() = runBlocking {
         val crates = fixture.product("crates")
         val bbb = fixture.asset(crates, AssetAccess.REVIEW_LOCKED, Marketplace.BUILTBYBIT)

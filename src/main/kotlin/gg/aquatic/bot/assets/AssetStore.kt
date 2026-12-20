@@ -286,7 +286,9 @@ class AssetStore(
                         false -> AssetTable.archivedAt.isNull()
                     }) and
                     (filter.before?.let { AssetTable.id less it } ?: Op.TRUE) and
-                    (filter.assetId?.let { AssetTable.id eq it } ?: Op.TRUE)
+                    (filter.assetId?.let { AssetTable.id eq it } ?: Op.TRUE) and
+                    (filter.kind?.let { AssetTable.kind eq it.name } ?: Op.TRUE) and
+                    (filter.access?.let { AssetTable.access eq it.name } ?: Op.TRUE)
             }
             .orderBy(AssetTable.id, SortOrder.DESC)
             .limit(filter.limit)

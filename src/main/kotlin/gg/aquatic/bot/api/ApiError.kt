@@ -39,6 +39,7 @@ enum class ApiError(val code: String, val status: HttpStatusCode) {
     REVIEW_DELETED("review_deleted", HttpStatusCode.Conflict),
     INVALID_ROWS("invalid_rows", HttpStatusCode.BadRequest),
     FILE_MISMATCH("file_mismatch", HttpStatusCode.UnprocessableEntity),
+    FILE_MISSING("file_missing", HttpStatusCode.UnprocessableEntity),
     UPLOAD_EXPIRED("upload_expired", HttpStatusCode.Conflict),
     ;
 

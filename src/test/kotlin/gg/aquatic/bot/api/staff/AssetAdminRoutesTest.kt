@@ -7,6 +7,7 @@ import gg.aquatic.bot.api.service.RequestSignature
 import gg.aquatic.bot.api.staff.SignedCalls.call
 import gg.aquatic.bot.assets.Asset
 import gg.aquatic.bot.assets.AssetAccess
+import gg.aquatic.bot.assets.AssetFilter
 import gg.aquatic.bot.assets.AssetKind
 import gg.aquatic.bot.assets.AssetStore
 import gg.aquatic.bot.assets.grant.AssetGrants
@@ -32,6 +33,7 @@ import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import java.time.Instant
 import java.time.OffsetDateTime
 import kotlin.test.Test
@@ -55,6 +57,7 @@ class AssetAdminRoutesTest {
             OffsetDateTime.parse("2026-01-01T00:00:00Z"), OffsetDateTime.parse("2026-01-01T00:00:00Z"), emptyList(),
         )
         coEvery { store.get(5) } returns existing
+        coEvery { catalog.adminList() } returns emptyList()
         val routes = AssetAdminRoutes(
             RequestSignature(ServiceKeys(mapOf(SignedCalls.KEY to SignedCalls.SECRET)), clock),
             ReplayGuard(clock),
@@ -189,6 +192,52 @@ class AssetAdminRoutesTest {
         coVerify(exactly = 0) { store.staffList(any()) }
         coVerify(exactly = 0) { grants.search(any()) }
         coVerify(exactly = 0) { checks.search(any()) }
+    }
+
+    @Test
+    fun `a search passes kind and access to the store and names them in the audit detail`() = testApplication {
+        roles = MemberRoles.Member(setOf(READER_ROLE))
+        val filter = slot<AssetFilter>()
+        coEvery { store.staffList(capture(filter)) } returns emptyList()
+        serve()
+
+        val answer = call(HttpMethod.Post, "$ASSETS/search", """{"kind":"MODEL","access":"REVIEW_LOCKED"}""")
+
+        assertEquals(HttpStatusCode.OK, answer.status)
+        assertEquals(AssetKind.MODEL, filter.captured.kind)
+        assertEquals(AssetAccess.REVIEW_LOCKED, filter.captured.access)
+        assertEquals(listOf("kind,access"), trail.events.map { it.detail })
+    }
+
+    @Test
+    fun `an unknown kind or access in a search is 400 naming the field and reads nothing`() = testApplication {
+        roles = MemberRoles.Member(setOf(READER_ROLE))
+        serve()
+
+        val answers = listOf(
+            call(HttpMethod.Post, "$ASSETS/search", """{"kind":"config"}""") to "kind",
+            call(HttpMethod.Post, "$ASSETS/search", """{"access":"LOCKED"}""") to "access",
+        )
+
+        for ((answer, field) in answers) {
+            assertEquals(HttpStatusCode.BadRequest, answer.status)
+            assertEquals("""{"error":"invalid_field","field":"$field"}""", answer.bodyAsText())
+        }
+        coVerify(exactly = 0) { store.staffList(any()) }
+    }
+
+    @Test
+    fun `two identical searches write two list rows each naming the filter kinds`() = testApplication {
+        roles = MemberRoles.Member(setOf(READER_ROLE))
+        coEvery { store.staffList(any()) } returns emptyList()
+        serve()
+
+        // the fixed timestamp makes byte-identical bodies a replay, so the same search is spelled twice
+        call(HttpMethod.Post, "$ASSETS/search", """{"kind":"CONFIG"}""")
+        call(HttpMethod.Post, "$ASSETS/search", """{ "kind": "CONFIG" }""")
+
+        assertEquals(List(2) { StaffAuditAction.ASSET_LIST }, trail.events.map { it.action })
+        assertEquals(List(2) { "kind" }, trail.events.map { it.detail })
     }
 
     @Test
