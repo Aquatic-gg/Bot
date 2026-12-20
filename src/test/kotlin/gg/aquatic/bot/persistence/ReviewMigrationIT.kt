@@ -246,12 +246,44 @@ class ReviewMigrationIT {
                 "INSERT INTO reviews (origin, marketplace, review_ref, listing_ref, product_id, sort_at, state) " +
                     "SELECT 'MARKETPLACE', 'BUILTBYBIT', '5', '42', id, now(), 'HIDDEN' FROM products",
             )
+            for ((ref, entryState, reviewState) in listOf(
+                Triple("6", "PENDING", "HIDDEN"),
+                Triple("7", "FAILED", "DELETED"),
+                Triple("8", "PENDING", "VISIBLE"),
+                Triple("9", "FAILED", "VISIBLE"),
+            )) {
+                execute(
+                    connection,
+                    "INSERT INTO review_feed_entries (marketplace, review_ref, listing_ref, product_id, state) " +
+                        "SELECT 'BUILTBYBIT', '$ref', '42', id, '$entryState' FROM products",
+                    "INSERT INTO reviews (origin, marketplace, review_ref, listing_ref, product_id, sort_at, state) " +
+                        "SELECT 'MARKETPLACE', 'BUILTBYBIT', '$ref', '42', id, now(), '$reviewState' FROM products",
+                )
+            }
+            // the same ref on another marketplace: a hidden review of BUILTBYBIT must not touch it
+            execute(
+                connection,
+                "INSERT INTO review_feed_entries (marketplace, review_ref, listing_ref, product_id, state) " +
+                    "SELECT 'SPIGOTMC', '1', '42', id, 'REMOVED' FROM products",
+            )
 
             PostgresTestDatabase.startedService(config)
 
             assertEquals(
-                listOf("1" to "HIDDEN", "2" to "HIDDEN", "3" to "REMOVED", "4" to "REMOVED", "5" to "POSTED"),
-                rows(connection, "SELECT review_ref, state FROM review_feed_entries ORDER BY review_ref").map { it[0]!! to it[1]!! },
+                listOf(
+                    Triple("BUILTBYBIT", "1", "HIDDEN"),
+                    Triple("BUILTBYBIT", "2", "HIDDEN"),
+                    Triple("BUILTBYBIT", "3", "REMOVED"),
+                    Triple("BUILTBYBIT", "4", "REMOVED"),
+                    Triple("BUILTBYBIT", "5", "POSTED"),
+                    Triple("BUILTBYBIT", "6", "HIDDEN"),
+                    Triple("BUILTBYBIT", "7", "HIDDEN"),
+                    Triple("BUILTBYBIT", "8", "PENDING"),
+                    Triple("BUILTBYBIT", "9", "FAILED"),
+                    Triple("SPIGOTMC", "1", "REMOVED"),
+                ),
+                rows(connection, "SELECT marketplace, review_ref, state FROM review_feed_entries ORDER BY marketplace, review_ref")
+                    .map { Triple(it[0]!!, it[1]!!, it[2]!!) },
             )
         }
     }
@@ -268,17 +300,27 @@ class ReviewMigrationIT {
                     "SELECT 'IMPORTED', '${hash('b')}', id, 5, 'Active visible', 'Bob', now() FROM products WHERE slug = 'crates'",
                 "INSERT INTO reviews (origin, import_hash, product_id, sort_at, state) " +
                     "SELECT 'IMPORTED', '${hash('c')}', id, now(), 'DELETED' FROM products WHERE slug = 'old'",
+                "INSERT INTO subjects (discord_user_id) VALUES (111)",
+                "INSERT INTO reviews (origin, import_hash, product_id, rating, body, author_name, sort_at, state, moderated_at, moderated_by, " +
+                    "moderation_reason) SELECT 'IMPORTED', '${hash('d')}', p.id, 4, 'Archived hidden by staff', 'Dee', now(), 'HIDDEN', " +
+                    "'2026-03-03T10:00:00Z', s.id, 'spam' FROM products p, subjects s WHERE p.slug = 'old'",
             )
 
             PostgresTestDatabase.startedService(config)
 
             assertEquals(
                 listOf(
-                    listOf("HIDDEN", "true", "product archived before V30"),
-                    listOf("VISIBLE", "false", null),
-                    listOf("DELETED", "false", null),
+                    listOf("HIDDEN", "true", "product archived before V30", null),
+                    listOf("VISIBLE", "false", null, null),
+                    listOf("DELETED", "false", null, null),
+                    listOf("HIDDEN", "true", "spam", "2026-03-03 10:00:00+00"),
                 ),
-                rows(connection, "SELECT state, (moderated_at IS NOT NULL)::text, moderation_reason FROM reviews ORDER BY id"),
+                rows(
+                    connection,
+                    "SELECT state, (moderated_at IS NOT NULL)::text, moderation_reason, " +
+                        "CASE WHEN moderation_reason = 'spam' THEN to_char(moderated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS+00') END " +
+                        "FROM reviews ORDER BY id",
+                ),
             )
         }
     }
