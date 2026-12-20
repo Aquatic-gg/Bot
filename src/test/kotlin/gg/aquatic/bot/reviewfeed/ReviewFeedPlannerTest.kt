@@ -6,6 +6,7 @@ import gg.aquatic.bot.product.ListingCurrency
 import gg.aquatic.bot.product.Marketplace
 import gg.aquatic.bot.product.Product
 import gg.aquatic.bot.product.ProductStatus
+import gg.aquatic.bot.reviewfeed.store.FeedEntry
 import gg.aquatic.bot.reviewfeed.store.FeedState
 import gg.aquatic.bot.testkit.MutableClock
 import kotlinx.coroutines.test.runTest
@@ -62,6 +63,32 @@ class ReviewFeedPlannerTest {
         store.markPosted(Marketplace.BUILTBYBIT, "3", OTHER_CHANNEL, 13L, "h")
 
         assertTrue(plan(listOf(review("3")), badged = setOf("7")).isEmpty())
+    }
+
+    /** The row V30 adds for a review staff hid or deleted that the feed never held. */
+    private fun hiddenWithoutMessage(ref: String) {
+        store.rows[Marketplace.BUILTBYBIT to ref] =
+            FeedEntry(Marketplace.BUILTBYBIT, ref, "100", 1L, FeedState.HIDDEN, null, null, null, 0, 0, OffsetDateTime.MIN)
+    }
+
+    @Test
+    fun `a hidden entry without a message is not claimed or posted when listed`() = runTest {
+        seeded()
+        hiddenWithoutMessage("5")
+
+        assertEquals(emptyList<FeedWrite>(), plan(listOf(review("5"))))
+        assertEquals(FeedState.HIDDEN, store.row("5").state)
+    }
+
+    @Test
+    fun `a hidden entry without a message counts no miss when the marketplace stops listing it`() = runTest {
+        seeded()
+        hiddenWithoutMessage("5")
+
+        plan(emptyList())
+        plan(emptyList())
+
+        assertEquals(FeedState.HIDDEN to 0, store.row("5").state to store.row("5").misses)
     }
 
     private companion object {

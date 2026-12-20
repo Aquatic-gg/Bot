@@ -2,14 +2,19 @@
 -- (irreversible: the way back is a backup taken before this migration), and every column, constraint and index that only
 -- they or the catalog used goes. The audit_log rows of deleted reviews stay: audit_log.target_id has no foreign key.
 
--- (0) what the dropped rows decided must survive them. A feed entry REMOVED, PENDING or FAILED for a review staff hid or deleted
--- would be posted again once the planner no longer consults the reviews table (it retries FAILED and recovers PENDING);
--- HIDDEN is its "never post again" state. A POSTED entry keeps its message and is never posted a second time.
-UPDATE review_feed_entries f
-SET state = 'HIDDEN', updated_at = now()
+-- (0) The moderation the dropped rows held must survive them. Every marketplace review staff hid or deleted gets a HIDDEN feed
+-- entry; HIDDEN is never claimed, posted, edited or deleted again. Without it the planner, which no longer reads this table,
+-- would post a review it holds no entry for, recover a PENDING one, retry a FAILED one, claim a REMOVED one, and edit, or delete
+-- and repost, a POSTED one. SEEDED (never posted) and HIDDEN entries stay as they are. A POSTED entry keeps its channel and
+-- message ids, but its message, like one a PENDING entry may already have sent, stays in the channel: nothing deletes it after
+-- this migration. List those messages before it runs (README, Review feed, Data).
+INSERT INTO review_feed_entries AS f (marketplace, review_ref, listing_ref, product_id, state)
+SELECT r.marketplace, r.review_ref, r.listing_ref, r.product_id, 'HIDDEN'
 FROM reviews r
 WHERE r.origin = 'MARKETPLACE' AND r.state IN ('HIDDEN', 'DELETED')
-  AND f.marketplace = r.marketplace AND f.review_ref = r.review_ref AND f.state IN ('REMOVED', 'PENDING', 'FAILED');
+ON CONFLICT (marketplace, review_ref) DO UPDATE
+SET state = 'HIDDEN', updated_at = now()
+WHERE f.state IN ('PENDING', 'POSTED', 'REMOVED', 'FAILED');
 
 -- An imported review of an archived product was never public; without product_id nothing would keep it so. Staff can restore it.
 UPDATE reviews r

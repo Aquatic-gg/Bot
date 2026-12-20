@@ -9,12 +9,15 @@ enum class FeedState {
     PENDING,
     POSTED,
 
-    /** Staff deleted the message in Discord; moderation wins, so it is never posted again. */
+    /**
+     * Staff deleted the message in Discord, or (migration V30) had hidden or deleted the review on the website; moderation
+     * wins, so it is never claimed, posted, edited or deleted again.
+     */
     HIDDEN,
 
     /**
-     * The message was taken down: the marketplace no longer lists the review, or staff hid or deleted it in the review
-     * store. A review that is listed and visible again is posted again.
+     * The marketplace no longer lists the review: its message was deleted, was not found for a claim whose post may never have
+     * gone out, or is left in a channel the feed no longer uses. A review that is listed again is posted again.
      */
     REMOVED,
 
