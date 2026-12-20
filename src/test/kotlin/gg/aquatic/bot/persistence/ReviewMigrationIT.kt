@@ -122,7 +122,7 @@ class ReviewMigrationIT {
 
             val kept = rows(
                 connection,
-                "SELECT id, import_hash, state, rating, body, author_name, moderated_by IS NOT NULL, moderation_reason " +
+                "SELECT id, import_hash, state, rating, body, author_name, (moderated_by IS NOT NULL)::text, moderation_reason " +
                     "FROM reviews ORDER BY id",
             )
             assertEquals(
@@ -216,6 +216,90 @@ class ReviewMigrationIT {
                     "9213cb4a88217bd9171ef8a1aa35d65b3f88c160429452476ba69d7783d721cc",
                     "c18d081854974f56d5ef4e699ab6eb1a7dc6c4aa05318e9b5f648cee8a0e23f8",
                 ),
+                rows(connection, "SELECT import_hash FROM reviews ORDER BY id").map { it.single() },
+            )
+        }
+    }
+
+    @Test
+    fun `V30 keeps a feed entry removed for a hidden or deleted review from being posted again`() {
+        before(30) { config, connection ->
+            execute(connection, "INSERT INTO products (slug, name, status) VALUES ('crates', 'Crates', 'ACTIVE')")
+            for ((ref, reviewState) in listOf("1" to "HIDDEN", "2" to "DELETED", "3" to "VISIBLE", "4" to null)) {
+                execute(
+                    connection,
+                    "INSERT INTO review_feed_entries (marketplace, review_ref, listing_ref, product_id, state) " +
+                        "SELECT 'BUILTBYBIT', '$ref', '42', id, 'REMOVED' FROM products",
+                )
+                if (reviewState != null) {
+                    execute(
+                        connection,
+                        "INSERT INTO reviews (origin, marketplace, review_ref, listing_ref, product_id, sort_at, state) " +
+                            "SELECT 'MARKETPLACE', 'BUILTBYBIT', '$ref', '42', id, now(), '$reviewState' FROM products",
+                    )
+                }
+            }
+            execute(
+                connection,
+                "INSERT INTO review_feed_entries (marketplace, review_ref, listing_ref, product_id, state) " +
+                    "SELECT 'BUILTBYBIT', '5', '42', id, 'POSTED' FROM products",
+                "INSERT INTO reviews (origin, marketplace, review_ref, listing_ref, product_id, sort_at, state) " +
+                    "SELECT 'MARKETPLACE', 'BUILTBYBIT', '5', '42', id, now(), 'HIDDEN' FROM products",
+            )
+
+            PostgresTestDatabase.startedService(config)
+
+            assertEquals(
+                listOf("1" to "HIDDEN", "2" to "HIDDEN", "3" to "REMOVED", "4" to "REMOVED", "5" to "POSTED"),
+                rows(connection, "SELECT review_ref, state FROM review_feed_entries ORDER BY review_ref").map { it[0]!! to it[1]!! },
+            )
+        }
+    }
+
+    @Test
+    fun `V30 hides a visible imported review of an archived product and leaves the rest`() {
+        before(30) { config, connection ->
+            execute(
+                connection,
+                "INSERT INTO products (slug, name, status) VALUES ('old', 'Old', 'ARCHIVED'), ('crates', 'Crates', 'ACTIVE')",
+                "INSERT INTO reviews (origin, import_hash, product_id, rating, body, author_name, sort_at) " +
+                    "SELECT 'IMPORTED', '${hash('a')}', id, 5, 'Archived visible', 'Ann', now() FROM products WHERE slug = 'old'",
+                "INSERT INTO reviews (origin, import_hash, product_id, rating, body, author_name, sort_at) " +
+                    "SELECT 'IMPORTED', '${hash('b')}', id, 5, 'Active visible', 'Bob', now() FROM products WHERE slug = 'crates'",
+                "INSERT INTO reviews (origin, import_hash, product_id, sort_at, state) " +
+                    "SELECT 'IMPORTED', '${hash('c')}', id, now(), 'DELETED' FROM products WHERE slug = 'old'",
+            )
+
+            PostgresTestDatabase.startedService(config)
+
+            assertEquals(
+                listOf(
+                    listOf("HIDDEN", "true", "product archived before V30"),
+                    listOf("VISIBLE", "false", null),
+                    listOf("DELETED", "false", null),
+                ),
+                rows(connection, "SELECT state, (moderated_at IS NOT NULL)::text, moderation_reason FROM reviews ORDER BY id"),
+            )
+        }
+    }
+
+    @Test
+    fun `V30 keeps the old hash of a review whose new hash a product-less twin already holds`() {
+        before(30) { config, connection ->
+            execute(
+                connection,
+                "INSERT INTO products (slug, name, status) VALUES ('crates', 'Crates', 'ACTIVE')",
+                "INSERT INTO reviews (origin, import_hash, rating, body, author_name, reviewed_at, sort_at) VALUES " +
+                    "('IMPORTED', 'd8adaa15b4cec5a236d6eb4121f896881b71d50c6f0c93db5a58662d0f9592d2', 5, 'Great', 'Ann', " +
+                    "'2026-01-31T00:00:00Z', '2026-01-31T00:00:00Z')",
+                "INSERT INTO reviews (origin, import_hash, product_id, rating, body, author_name, reviewed_at, sort_at) " +
+                    "SELECT 'IMPORTED', '${hash('b')}', id, 5, 'Great', 'Ann', '2026-01-31T00:00:00Z', '2026-01-31T00:00:00Z' FROM products",
+            )
+
+            PostgresTestDatabase.startedService(config)
+
+            assertEquals(
+                listOf("d8adaa15b4cec5a236d6eb4121f896881b71d50c6f0c93db5a58662d0f9592d2", hash('b')),
                 rows(connection, "SELECT import_hash FROM reviews ORDER BY id").map { it.single() },
             )
         }

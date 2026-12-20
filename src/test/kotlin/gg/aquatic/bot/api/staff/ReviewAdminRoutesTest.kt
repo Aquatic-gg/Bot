@@ -205,7 +205,7 @@ class ReviewAdminRoutesTest {
         coEvery { moderation.hide(any(), any(), 42) } returns ReviewModerationResult.Unchanged(hidden)
         coEvery { moderation.hide(any(), any(), 43) } returns ReviewModerationResult.AlreadyDeleted
         coEvery { moderation.restore(any(), any(), 44) } returns ReviewModerationResult.NotFound
-                coEvery { moderation.delete(any(), any(), 46) } returns ReviewModerationResult.Changed(hidden)
+        coEvery { moderation.delete(any(), any(), 46) } returns ReviewModerationResult.Changed(hidden)
         coEvery { moderation.delete(any(), any(), 47) } returns ReviewModerationResult.AlreadyDeleted
 
         val answers = listOf(

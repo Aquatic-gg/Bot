@@ -2,6 +2,20 @@
 -- (irreversible: the way back is a backup taken before this migration), and every column, constraint and index that only
 -- they or the catalog used goes. The audit_log rows of deleted reviews stay: audit_log.target_id has no foreign key.
 
+-- (0) what the dropped rows decided must survive them. A feed entry REMOVED for a review staff hid or deleted would be posted
+-- again once the planner no longer consults the reviews table; HIDDEN is its "never post again" state.
+UPDATE review_feed_entries f
+SET state = 'HIDDEN', updated_at = now()
+FROM reviews r
+WHERE r.origin = 'MARKETPLACE' AND r.state IN ('HIDDEN', 'DELETED')
+  AND f.marketplace = r.marketplace AND f.review_ref = r.review_ref AND f.state = 'REMOVED';
+
+-- An imported review of an archived product was never public; without product_id nothing would keep it so. Staff can restore it.
+UPDATE reviews r
+SET state = 'HIDDEN', moderated_at = now(), moderation_reason = 'product archived before V30'
+FROM products p
+WHERE r.product_id = p.id AND p.status = 'ARCHIVED' AND r.origin = 'IMPORTED' AND r.state = 'VISIBLE';
+
 -- (a) the marketplace rows; they have no import_hash, so this must precede SET NOT NULL
 DELETE FROM reviews WHERE origin = 'MARKETPLACE';
 

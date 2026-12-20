@@ -108,7 +108,6 @@ class ImportValidator(
             }
             return parsed.truncatedTo(ChronoUnit.MICROS)
         }
-
     }
 
     private fun plain(point: Int): Boolean =

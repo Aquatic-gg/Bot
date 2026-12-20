@@ -49,6 +49,7 @@ class ImportHashTest {
     @Test
     fun `the hash of a review without product or link is the one stored before`() {
         assertEquals("d8adaa15b4cec5a236d6eb4121f896881b71d50c6f0c93db5a58662d0f9592d2", ImportHash.of("Ann", "Great", 5, Instant.parse("2026-01-31T00:00:00Z")))
+        assertEquals("d381c4ccc851095ba7736c5172c31a5032c06eb71c55b5ad7914c994d29fe0ae", ImportHash.of("Ann", "Great", 5, Instant.parse("2026-01-31T10:00:00.123456Z")))
         assertEquals("9213cb4a88217bd9171ef8a1aa35d65b3f88c160429452476ba69d7783d721cc", ImportHash.of("Ann", "Great", 5, Instant.parse("2026-01-31T10:00:00.120Z")))
         assertEquals("c18d081854974f56d5ef4e699ab6eb1a7dc6c4aa05318e9b5f648cee8a0e23f8", ImportHash.of("Ann", "Great", null, null))
     }
