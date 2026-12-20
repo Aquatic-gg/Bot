@@ -6,9 +6,7 @@ import java.time.Instant
 data class ImportedReview(
     val hash: String,
     val author: String,
-    val productId: Long?,
     val rating: Int?,
     val text: String,
     val reviewedAt: Instant?,
-    val sourceUrl: String?,
 )
